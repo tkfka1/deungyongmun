@@ -3,7 +3,7 @@ import { createApp, fontDir, packageVersion } from './app.js';
 import { HELP, isLoopbackHost, parseArgs, resolveConfig } from './config.js';
 import { Store } from './db.js';
 import { PdfRenderer } from './pdf.js';
-import { AiNotConfiguredError, type AiService } from './ai/types.js';
+import { AiManager } from './ai/manager.js';
 
 function displayHost(host: string): string {
   if (host === '0.0.0.0' || host === '::') return 'localhost';
@@ -25,8 +25,7 @@ export async function main(argv: string[]): Promise<void> {
   const store = Store.open(config.dataDir);
   store.seedIfEmpty();
   const pdf = new PdfRenderer(fontDir());
-  // TODO(ai): 실제 AI 관리자로 교체
-  const ai: AiService = { complete: async () => { throw new AiNotConfiguredError(); } };
+  const ai = new AiManager(store.db);
   const app = createApp({ config, store, pdf, ai });
 
   const server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, () => {

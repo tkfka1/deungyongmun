@@ -3,8 +3,10 @@ import { api, type ServerInfo } from './api';
 import { ChatPanel } from './ChatPanel';
 import { JobsView } from './jobs/JobsView';
 import { ProfileView } from './profile/ProfileView';
-import { ResumeView, type Checked } from './ResumeView';
+import { ResumeView } from './ResumeView';
+import { Settings } from './Settings';
 import { TrackerView } from './tracker/TrackerView';
+import { useWorkspace } from './workspace';
 
 type Tab = 'jobs' | 'resume' | 'tracker' | 'profile' | 'settings';
 
@@ -15,47 +17,27 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'profile', label: '내 경력', icon: '🧠' },
 ];
 
-function Placeholder({ title, text }: { title: string; text: string }) {
-  return (
-    <div className="placeholder">
-      <h2>{title}</h2>
-      <p>{text}</p>
-    </div>
-  );
-}
-
-function Settings({ info }: { info: ServerInfo | null }) {
-  if (!info) return <Placeholder title="설정" text="불러오는 중…" />;
-  return (
-    <div className="settings">
-      <h2>설정</h2>
-      <dl>
-        <dt>버전</dt>
-        <dd>{info.version}</dd>
-        <dt>접속 주소</dt>
-        <dd>{info.host}</dd>
-        <dt>인증</dt>
-        <dd>{info.auth ? '접속 토큰 사용' : '없음 (이 컴퓨터에서만 접속 가능)'}</dd>
-        <dt>데이터 위치</dt>
-        <dd>
-          <code>{info.dataDir}</code>
-        </dd>
-      </dl>
-      <p className="muted">AI 연결 설정은 다음 단계에서 추가됩니다.</p>
-    </div>
-  );
-}
-
 export function App() {
   const [tab, setTab] = useState<Tab>('resume');
   const [info, setInfo] = useState<ServerInfo | null>(null);
-  const [checked, setChecked] = useState<Checked[]>([]);
   /** 공고 탭에서 고른 맞춤 대상 공고 */
   const [jobId, setJobId] = useState<string | null>(null);
+  const ws = useWorkspace(jobId);
 
   useEffect(() => {
     api.info().then(setInfo).catch(() => setInfo(null));
   }, []);
+
+  // 다른 탭에서 이력서를 만들거나 고쳤을 수 있으니 이력서 탭으로 돌아오면 다시 읽는다.
+  const { reloadList, selectResume, record } = ws;
+  useEffect(() => {
+    if (tab !== 'resume') return;
+    reloadList().then((rs) => {
+      const keep = record && rs.some((r) => r.id === record.id) ? record.id : rs[0]?.id;
+      if (keep) selectResume(keep);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
 
   return (
     <div className="layout">
@@ -68,6 +50,7 @@ export function App() {
           <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
             <span className="icon">{t.icon}</span>
             {t.label}
+            {t.id === 'resume' && ws.pending.length > 0 && <span className="dot">{ws.pending.length}</span>}
           </button>
         ))}
         <div className="spacer" />
@@ -77,7 +60,7 @@ export function App() {
       </nav>
 
       <main className="main">
-        {tab === 'resume' && <ResumeView onCheckedChange={setChecked} jobId={jobId} onJobChange={setJobId} />}
+        {tab === 'resume' && <ResumeView ws={ws} onClearJob={() => setJobId(null)} />}
         {tab === 'jobs' && (
           <JobsView
             onTailor={(id) => {
@@ -87,11 +70,14 @@ export function App() {
           />
         )}
         {tab === 'tracker' && <TrackerView />}
-        {tab === 'profile' && <ProfileView />}
-        {tab === 'settings' && <Settings info={info} />}
+        {/* 편집 중인 내용이 탭 이동으로 사라지지 않도록 항상 띄워 두고 숨긴다. */}
+        <div className="tab-keep" hidden={tab !== 'profile'}>
+          <ProfileView />
+        </div>
+        {tab === 'settings' && <Settings info={info} providers={ws.providers} onChange={ws.reloadProviders} />}
       </main>
 
-      <ChatPanel checked={tab === 'resume' ? checked : []} />
+      <ChatPanel ws={ws} active={tab === 'resume'} onOpenSettings={() => setTab('settings')} />
     </div>
   );
 }

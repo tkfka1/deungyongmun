@@ -1,12 +1,118 @@
 // 이력서 편집·가져오기. /api/editor 아래에 붙는다.
-import { Hono } from 'hono';
+// 이력서 내용 저장(PUT /api/resumes/:id)은 app.ts에 있다. 여기는 만들기, 복제, 삭제, 가져오기, 내보내기.
+import { Hono, type Context } from 'hono';
 import type { DatabaseSync } from 'node:sqlite';
+import { validateResume, type Resume } from '../../shared/resume.js';
+import { AiNotConfiguredError } from '../ai/types.js';
 import type { AppContext, FeatureModule } from '../context.js';
+import { coerceResume, emptyResume, extractJsonObject, IMPORT_SYSTEM_PROMPT, importPrompt, reassignIds } from './importer.js';
+
+const MAX_TITLE = 200;
+const MAX_IMPORT_TEXT = 60_000;
+
+const NOT_FOUND = '이력서를 찾을 수 없습니다.';
+
+async function readBody(c: Context): Promise<Record<string, unknown> | null> {
+  const body = await c.req.json().catch(() => null);
+  return body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
+}
+
+function cleanTitle(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const t = v.trim().slice(0, MAX_TITLE);
+  return t || null;
+}
+
+/** 느슨한 값 → 새 id가 붙은, 검사를 통과한 Resume. 실패하면 이유. */
+function toImported(value: unknown): { data: Resume } | { error: string } {
+  const coerced = coerceResume(value);
+  if (!coerced) return { error: '이력서 형식이 아닙니다.' };
+  const data = reassignIds(coerced);
+  const problem = validateResume(data);
+  return problem ? { error: problem } : { data };
+}
+
+function downloadName(title: string): string {
+  const safe = title.replace(/[\\/:*?"<>|\r\n]/g, '').trim() || 'resume';
+  return `${safe}.json`;
+}
 
 export const profileModule: FeatureModule = {
   name: 'editor',
   migrate(_db: DatabaseSync) {},
-  routes(_ctx: AppContext) {
-    return new Hono();
+  routes(ctx: AppContext) {
+    const { store, db, ai } = ctx;
+    const app = new Hono();
+
+    app.post('/resumes', async (c) => {
+      const body = await readBody(c);
+      const title = cleanTitle(body?.title);
+      if (!title) return c.json({ error: 'title이 필요합니다.' }, 400);
+      let data: Resume = emptyResume();
+      if (body?.data !== undefined) {
+        const problem = validateResume(body.data);
+        if (problem) return c.json({ error: problem }, 400);
+        data = body.data as Resume;
+      }
+      return c.json(store.createResume(title, data), 201);
+    });
+
+    app.post('/resumes/:id/duplicate', async (c) => {
+      const src = store.getResume(c.req.param('id'));
+      if (!src) return c.json({ error: NOT_FOUND }, 404);
+      const body = await readBody(c);
+      const title = cleanTitle(body?.title) ?? `${src.title} (복사본)`.slice(0, MAX_TITLE);
+      return c.json(store.createResume(title, structuredClone(src.data)), 201);
+    });
+
+    app.delete('/resumes/:id', (c) => {
+      // 체크·메모(annotations)는 외래 키 ON DELETE CASCADE로 같이 지워진다.
+      const res = db.prepare('DELETE FROM resumes WHERE id = ?').run(c.req.param('id'));
+      return res.changes ? c.body(null, 204) : c.json({ error: NOT_FOUND }, 404);
+    });
+
+    app.get('/resumes/:id/export', (c) => {
+      const r = store.getResume(c.req.param('id'));
+      if (!r) return c.json({ error: NOT_FOUND }, 404);
+      const name = downloadName(r.title);
+      return c.body(JSON.stringify(r.data, null, 2), 200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Disposition': `attachment; filename="resume.json"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      });
+    });
+
+    app.post('/import/json', async (c) => {
+      const body = await readBody(c);
+      const value = body?.data;
+      if (!value || typeof value !== 'object' || (value as { version?: unknown }).version !== 1) {
+        return c.json({ error: '등용문 이력서 JSON이 아닙니다. (version: 1이 필요합니다)' }, 400);
+      }
+      const out = toImported(value);
+      return 'error' in out ? c.json({ error: out.error }, 400) : c.json(out);
+    });
+
+    app.post('/import/text', async (c) => {
+      const body = await readBody(c);
+      const text = typeof body?.text === 'string' ? body.text.trim() : '';
+      if (!text) return c.json({ error: '가져올 이력서 내용을 붙여 넣으세요.' }, 400);
+      if (text.length > MAX_IMPORT_TEXT) {
+        return c.json({ error: `내용이 너무 깁니다. ${MAX_IMPORT_TEXT.toLocaleString('ko-KR')}자 이하로 줄여 주세요.` }, 400);
+      }
+      let reply: string;
+      try {
+        reply = (await ai.complete({ system: IMPORT_SYSTEM_PROMPT, prompt: importPrompt(text) })).text;
+      } catch (err) {
+        if (err instanceof AiNotConfiguredError) return c.json({ error: err.message }, 409);
+        console.error('[editor/import]', err);
+        return c.json({ error: 'AI 호출에 실패했습니다. 잠시 후 다시 시도하세요.' }, 502);
+      }
+      const parsed = extractJsonObject(reply);
+      if (!parsed) return c.json({ error: 'AI 응답에서 이력서 JSON을 찾지 못했습니다. 다시 시도하세요.' }, 502);
+      const out = toImported(parsed);
+      if ('error' in out) return c.json({ error: `AI가 만든 이력서 형식이 올바르지 않습니다: ${out.error}` }, 502);
+      return c.json(out);
+    });
+
+    return app;
   },
 };
