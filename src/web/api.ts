@@ -1,0 +1,57 @@
+import type { Annotation, ResumeRecord } from '../shared/resume.js';
+
+export interface ServerInfo {
+  name: string;
+  version: string;
+  host: string;
+  auth: boolean;
+  dataDir: string;
+}
+
+export type ResumeSummary = Omit<ResumeRecord, 'data'>;
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    ...init,
+    headers: init?.body ? { 'Content-Type': 'application/json', ...init.headers } : init?.headers,
+  });
+  if (res.status === 401) {
+    window.location.href = '/login';
+    throw new Error('로그인이 필요합니다.');
+  }
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(body?.error ?? `요청 실패 (${res.status})`);
+  }
+  return (res.status === 204 ? undefined : await res.json()) as T;
+}
+
+export const api = {
+  info: () => request<ServerInfo>('/api/info'),
+  resumes: () => request<ResumeSummary[]>('/api/resumes'),
+  resume: (id: string) => request<ResumeRecord>(`/api/resumes/${encodeURIComponent(id)}`),
+  annotations: (id: string) => request<Annotation[]>(`/api/resumes/${encodeURIComponent(id)}/annotations`),
+  saveAnnotation: (id: string, itemId: string, comment: string) =>
+    request<Annotation>(`/api/resumes/${encodeURIComponent(id)}/annotations/${encodeURIComponent(itemId)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ comment }),
+    }),
+  deleteAnnotation: (id: string, itemId: string) =>
+    request<void>(`/api/resumes/${encodeURIComponent(id)}/annotations/${encodeURIComponent(itemId)}`, { method: 'DELETE' }),
+  async downloadPdf(id: string): Promise<void> {
+    const res = await fetch(`/api/resumes/${encodeURIComponent(id)}/pdf`);
+    if (!res.ok) {
+      const body = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(body?.error ?? `PDF 생성 실패 (${res.status})`);
+    }
+    const disposition = res.headers.get('content-disposition') ?? '';
+    const match = /filename\*=UTF-8''([^;]+)/.exec(disposition);
+    const name = match ? decodeURIComponent(match[1]!) : 'resume.pdf';
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  },
+};

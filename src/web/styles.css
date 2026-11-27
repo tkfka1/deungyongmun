@@ -1,0 +1,69 @@
+:root {
+  --line: #e5e7eb;
+  --muted: #6b7280;
+  --ink: #111827;
+  --accent: #0f766e;
+  --mark: #fef3c7;
+  font-family: 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif;
+  color: var(--ink);
+}
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+button { font: inherit; cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: 0.6; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.spacer { flex: 1; }
+
+.layout { height: 100%; display: grid; grid-template-columns: 76px minmax(0, 1fr) 360px; background: #f3f4f6; }
+
+/* 왼쪽 탭 */
+.nav { background: #111827; color: #d1d5db; display: flex; flex-direction: column; align-items: center; padding: 14px 0; gap: 4px; }
+.nav .logo { color: #fff; font-weight: 800; font-size: 13px; text-align: center; margin-bottom: 14px; line-height: 1.3; }
+.nav .logo span { display: block; font-weight: 400; color: #9ca3af; font-size: 11px; }
+.nav button { width: 64px; padding: 9px 0; border: 0; border-radius: 10px; background: none; color: inherit; font-size: 11px; }
+.nav button .icon { display: block; font-size: 18px; margin-bottom: 2px; }
+.nav button.on, .nav button:hover { background: #1f2937; color: #fff; }
+
+/* 가운데 */
+.main { min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+.resume-view { display: flex; flex-direction: column; height: 100%; }
+.bar { height: 52px; flex: none; background: #fff; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; padding: 0 18px; font-size: 13px; }
+.bar .title { font-weight: 700; font-size: 14px; }
+.bar select { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; }
+.chip { border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; font-size: 12px; color: var(--muted); background: #fff; white-space: nowrap; }
+.chip.selected { background: var(--mark); border-color: #fcd34d; color: #92400e; }
+.btn { border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 6px 14px; font-size: 13px; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.error { background: #fef2f2; color: #991b1b; border-bottom: 1px solid #fecaca; padding: 8px 18px; font-size: 13px; display: flex; gap: 8px; align-items: center; }
+.error button { margin-left: auto; border: 0; background: none; font-size: 16px; color: inherit; }
+
+.canvas-wrap { flex: 1; display: flex; min-height: 0; }
+.canvas { flex: 1; overflow: auto; padding: 28px; display: flex; justify-content: center; align-items: flex-start; }
+.page-frame { width: 794px; min-height: 1123px; border: 0; background: #fff; box-shadow: 0 2px 12px rgba(0, 0, 0, 0.08); flex: none; }
+
+.notes { width: 280px; flex: none; border-left: 1px solid var(--line); background: #fff; overflow: auto; padding: 14px; }
+.notes h3 { margin: 0 0 4px; font-size: 14px; }
+.note { border: 1px solid var(--line); border-radius: 10px; padding: 10px; margin-top: 10px; background: #fffbeb; }
+.note.active { border-color: #f59e0b; }
+.note-text { font-size: 12.5px; line-height: 1.5; display: flex; gap: 6px; }
+.note-text .x { margin-left: auto; border: 0; background: none; color: var(--muted); font-size: 15px; line-height: 1; align-self: flex-start; }
+.note textarea { margin-top: 8px; width: 100%; min-height: 54px; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font: inherit; font-size: 12.5px; resize: vertical; }
+
+.placeholder, .settings { padding: 40px; }
+.placeholder h2, .settings h2 { margin-top: 0; }
+.settings dl { display: grid; grid-template-columns: 110px 1fr; gap: 8px 16px; font-size: 14px; }
+.settings dt { color: var(--muted); }
+.settings dd { margin: 0; }
+
+/* 오른쪽 채팅 */
+.chat { background: #fff; border-left: 1px solid var(--line); display: flex; flex-direction: column; min-width: 0; }
+.chat header { height: 52px; flex: none; border-bottom: 1px solid var(--line); display: flex; align-items: center; padding: 0 16px; font-weight: 700; font-size: 14px; }
+.chat header .model { margin-left: auto; font-weight: 400; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; }
+.messages { flex: 1; overflow: auto; padding: 16px; font-size: 13px; line-height: 1.6; }
+.msg { padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); }
+.composer { border-top: 1px solid var(--line); padding: 12px; }
+.context { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.context .chip { font-size: 11px; }
+.composer textarea { width: 100%; height: 64px; border: 1px solid var(--line); border-radius: 10px; padding: 10px; font: inherit; font-size: 13px; resize: none; }
+.send { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; font-size: 11px; color: var(--muted); }

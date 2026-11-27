@@ -1,0 +1,51 @@
+{
+  "name": "deungyongmun",
+  "version": "0.1.0",
+  "description": "등용문: 로컬에서 돌아가는 AI 이력서 작업실",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "deungyongmun": "bin/deungyongmun.js"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "vite build && tsc -p tsconfig.server.json",
+    "start": "node bin/deungyongmun.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "test": "node --import tsx --test \"src/**/*.test.ts\"",
+    "prepack": "npm run build"
+  },
+  "keywords": [
+    "resume",
+    "이력서",
+    "ai",
+    "local-first",
+    "korean"
+  ],
+  "dependencies": {
+    "@fontsource/noto-sans-kr": "^5.3.1",
+    "@hono/node-server": "^2.1.11",
+    "hono": "^4.13.23",
+    "playwright": "^1.65.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0"
+  }
+}

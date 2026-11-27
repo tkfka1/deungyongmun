@@ -1,0 +1,183 @@
+import { readFile } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, extname, join, normalize, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { renderResumeHtml } from '../shared/render.js';
+import { collectItems, validateResume, type Resume } from '../shared/resume.js';
+import { authMiddleware, loginRoutes } from './auth.js';
+import type { Config } from './config.js';
+import type { Store } from './db.js';
+import { PDF_FONT_BASE, PdfUnavailableError, readFontFile, type PdfRenderer } from './pdf.js';
+
+/** package.json이 있는 폴더. 소스(tsx)로 돌 때와 빌드본(dist)으로 돌 때 모두 찾는다. */
+export function packageRoot(): string {
+  let dir = dirname(fileURLToPath(import.meta.url));
+  for (let i = 0; i < 6; i++) {
+    const pkg = join(dir, 'package.json');
+    if (existsSync(pkg) && JSON.parse(readFileSync(pkg, 'utf8')).name === 'deungyongmun') return dir;
+    dir = dirname(dir);
+  }
+  throw new Error('package.json을 찾지 못했습니다.');
+}
+
+export function packageVersion(): string {
+  return JSON.parse(readFileSync(join(packageRoot(), 'package.json'), 'utf8')).version;
+}
+
+export function fontDir(): string {
+  const require = createRequire(import.meta.url);
+  return dirname(require.resolve('@fontsource/noto-sans-kr/package.json'));
+}
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.json': 'application/json',
+  '.woff2': 'font/woff2',
+};
+
+const CSP = [
+  "default-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "font-src 'self'",
+  "frame-ancestors 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+].join('; ');
+
+export interface AppDeps {
+  config: Pick<Config, 'host' | 'token' | 'dataDir'>;
+  store: Store;
+  pdf: Pick<PdfRenderer, 'render'>;
+  webDir?: string;
+}
+
+function pdfFileName(name: string): string {
+  const safe = name.replace(/[\\/:*?"<>|\r\n]/g, '').trim() || 'resume';
+  return `${safe}_이력서.pdf`;
+}
+
+export function createApp({ config, store, pdf, webDir = join(packageRoot(), 'dist', 'web') }: AppDeps): Hono {
+  const app = new Hono();
+  const fonts = fontDir();
+
+  app.use('*', async (c, next) => {
+    await next();
+    c.header('X-Content-Type-Options', 'nosniff');
+    c.header('Referrer-Policy', 'no-referrer');
+    c.header('Content-Security-Policy', CSP);
+  });
+  app.use('*', authMiddleware({ bindHost: config.host, token: config.token }));
+
+  const login = loginRoutes(config.token);
+  app.get('/login', login.get);
+  app.post('/login', login.post);
+
+  const api = new Hono();
+  api.use('*', bodyLimit({ maxSize: 1024 * 1024, onError: (c) => c.json({ error: '요청이 너무 큽니다.' }, 413) }));
+  api.use('*', async (c, next) => {
+    if (['POST', 'PUT', 'PATCH'].includes(c.req.method) && !c.req.header('content-type')?.startsWith('application/json')) {
+      return c.json({ error: 'Content-Type은 application/json이어야 합니다.' }, 415);
+    }
+    return next();
+  });
+
+  api.get('/info', (c) =>
+    c.json({ name: 'deungyongmun', version: packageVersion(), host: config.host, auth: !!config.token, dataDir: config.dataDir }),
+  );
+
+  api.get('/resumes', (c) => c.json(store.listResumes()));
+
+  api.get('/resumes/:id', (c) => {
+    const r = store.getResume(c.req.param('id'));
+    return r ? c.json(r) : c.json({ error: '이력서를 찾을 수 없습니다.' }, 404);
+  });
+
+  api.put('/resumes/:id', async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { title?: unknown; data?: unknown } | null;
+    if (!body || typeof body.title !== 'string' || !body.title.trim()) return c.json({ error: 'title이 필요합니다.' }, 400);
+    const problem = validateResume(body.data);
+    if (problem) return c.json({ error: problem }, 400);
+    const r = store.updateResume(c.req.param('id'), body.title.trim(), body.data as Resume);
+    return r ? c.json(r) : c.json({ error: '이력서를 찾을 수 없습니다.' }, 404);
+  });
+
+  api.get('/resumes/:id/annotations', (c) => {
+    const id = c.req.param('id');
+    if (!store.getResume(id)) return c.json({ error: '이력서를 찾을 수 없습니다.' }, 404);
+    return c.json(store.listAnnotations(id));
+  });
+
+  api.put('/resumes/:id/annotations/:itemId', async (c) => {
+    const { id, itemId } = c.req.param();
+    const resume = store.getResume(id);
+    if (!resume) return c.json({ error: '이력서를 찾을 수 없습니다.' }, 404);
+    if (!collectItems(resume.data).has(itemId)) return c.json({ error: '이 이력서에 없는 문장입니다.' }, 400);
+    const body = (await c.req.json().catch(() => null)) as { comment?: unknown } | null;
+    const comment = typeof body?.comment === 'string' ? body.comment.slice(0, 2000) : '';
+    return c.json(store.upsertAnnotation(id, itemId, comment));
+  });
+
+  api.delete('/resumes/:id/annotations/:itemId', (c) => {
+    const { id, itemId } = c.req.param();
+    store.deleteAnnotation(id, itemId);
+    return c.body(null, 204);
+  });
+
+  api.get('/resumes/:id/pdf', async (c) => {
+    const r = store.getResume(c.req.param('id'));
+    if (!r) return c.json({ error: '이력서를 찾을 수 없습니다.' }, 404);
+    try {
+      const file = await pdf.render(renderResumeHtml(r.data, { fontBase: PDF_FONT_BASE }));
+      const name = pdfFileName(r.data.basics.name);
+      return c.body(new Uint8Array(file), 200, {
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': `attachment; filename="resume.pdf"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      });
+    } catch (err) {
+      if (err instanceof PdfUnavailableError) return c.json({ error: err.message }, 503);
+      console.error('[pdf]', err);
+      return c.json({ error: 'PDF를 만들지 못했습니다.' }, 500);
+    }
+  });
+
+  api.all('*', (c) => c.json({ error: '없는 API입니다.' }, 404));
+  app.route('/api', api);
+
+  app.get('/fonts/*', async (c) => {
+    const file = await readFontFile(fonts, decodeURIComponent(c.req.path.slice('/fonts/'.length)));
+    if (!file) return c.notFound();
+    return c.body(new Uint8Array(file.body), 200, { 'Content-Type': file.type, 'Cache-Control': 'public, max-age=31536000, immutable' });
+  });
+
+  // 빌드된 웹 화면. 모르는 경로는 index.html로 보낸다 (SPA).
+  app.get('*', async (c) => {
+    const rel = decodeURIComponent(c.req.path).replace(/^\/+/, '');
+    const full = normalize(join(webDir, rel));
+    if (rel && full.startsWith(webDir + sep) && extname(full)) {
+      try {
+        const body = await readFile(full);
+        const cache = rel.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache';
+        return c.body(new Uint8Array(body), 200, { 'Content-Type': MIME[extname(full)] ?? 'application/octet-stream', 'Cache-Control': cache });
+      } catch {
+        return c.notFound();
+      }
+    }
+    try {
+      return c.html(await readFile(join(webDir, 'index.html'), 'utf8'));
+    } catch {
+      return c.text('웹 화면이 빌드되지 않았습니다. `npm run build`를 먼저 실행하세요.', 500);
+    }
+  });
+
+  return app;
+}
