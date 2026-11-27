@@ -8,8 +8,13 @@ import { bodyLimit } from 'hono/body-limit';
 import { renderResumeHtml } from '../shared/render.js';
 import { collectItems, validateResume, type Resume } from '../shared/resume.js';
 import { authMiddleware, loginRoutes } from './auth.js';
+import type { AiService } from './ai/types.js';
 import type { Config } from './config.js';
+import type { AppContext, FeatureModule } from './context.js';
 import type { Store } from './db.js';
+import { aiModule } from './ai/routes.js';
+import { jobsModule } from './jobs/index.js';
+import { profileModule } from './profile/index.js';
 import { PDF_FONT_BASE, PdfUnavailableError, readFontFile, type PdfRenderer } from './pdf.js';
 
 /** package.json이 있는 폴더. 소스(tsx)로 돌 때와 빌드본(dist)으로 돌 때 모두 찾는다. */
@@ -58,17 +63,24 @@ export interface AppDeps {
   config: Pick<Config, 'host' | 'token' | 'dataDir'>;
   store: Store;
   pdf: Pick<PdfRenderer, 'render'>;
+  ai: AiService;
   webDir?: string;
+  /** 추가로 붙일 기능 모듈 (테스트용). 기본은 jobs, editor */
+  features?: FeatureModule[];
 }
+
+export const FEATURES: FeatureModule[] = [aiModule, jobsModule, profileModule];
 
 function pdfFileName(name: string): string {
   const safe = name.replace(/[\\/:*?"<>|\r\n]/g, '').trim() || 'resume';
   return `${safe}_이력서.pdf`;
 }
 
-export function createApp({ config, store, pdf, webDir = join(packageRoot(), 'dist', 'web') }: AppDeps): Hono {
+export function createApp({ config, store, pdf, ai, webDir = join(packageRoot(), 'dist', 'web'), features = FEATURES }: AppDeps): Hono {
   const app = new Hono();
   const fonts = fontDir();
+  const ctx: AppContext = { config, store, db: store.db, ai };
+  for (const f of features) f.migrate(store.db);
 
   app.use('*', async (c, next) => {
     await next();
@@ -149,6 +161,8 @@ export function createApp({ config, store, pdf, webDir = join(packageRoot(), 'di
       return c.json({ error: 'PDF를 만들지 못했습니다.' }, 500);
     }
   });
+
+  for (const f of features) api.route(`/${f.name}`, f.routes(ctx));
 
   api.all('*', (c) => c.json({ error: '없는 API입니다.' }, 404));
   app.route('/api', api);

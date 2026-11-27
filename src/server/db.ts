@@ -36,7 +36,8 @@ const toAnnotation = (r: AnnotationRow): Annotation => ({
 });
 
 export class Store {
-  private db: DatabaseSync;
+  /** 기능 모듈이 자기 테이블에 쓰는 연결. */
+  readonly db: DatabaseSync;
 
   constructor(path: string) {
     this.db = new DatabaseSync(path);

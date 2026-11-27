@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
 import { api, type ServerInfo } from './api';
 import { ChatPanel } from './ChatPanel';
+import { JobsView } from './jobs/JobsView';
+import { ProfileView } from './profile/ProfileView';
 import { ResumeView, type Checked } from './ResumeView';
+import { TrackerView } from './tracker/TrackerView';
 
 type Tab = 'jobs' | 'resume' | 'tracker' | 'profile' | 'settings';
 
@@ -47,6 +50,8 @@ export function App() {
   const [tab, setTab] = useState<Tab>('resume');
   const [info, setInfo] = useState<ServerInfo | null>(null);
   const [checked, setChecked] = useState<Checked[]>([]);
+  /** 공고 탭에서 고른 맞춤 대상 공고 */
+  const [jobId, setJobId] = useState<string | null>(null);
 
   useEffect(() => {
     api.info().then(setInfo).catch(() => setInfo(null));
@@ -72,10 +77,17 @@ export function App() {
       </nav>
 
       <main className="main">
-        {tab === 'resume' && <ResumeView onCheckedChange={setChecked} />}
-        {tab === 'jobs' && <Placeholder title="공고" text="원티드 등에서 공고를 모아 보여 주는 화면입니다. 다음 단계에서 추가됩니다." />}
-        {tab === 'tracker' && <Placeholder title="지원 현황" text="지원한 회사와 진행 단계를 관리하는 화면입니다. 다음 단계에서 추가됩니다." />}
-        {tab === 'profile' && <Placeholder title="내 경력" text="이력서의 바탕이 되는 경력 원본을 관리하는 화면입니다. 다음 단계에서 추가됩니다." />}
+        {tab === 'resume' && <ResumeView onCheckedChange={setChecked} jobId={jobId} onJobChange={setJobId} />}
+        {tab === 'jobs' && (
+          <JobsView
+            onTailor={(id) => {
+              setJobId(id);
+              setTab('resume');
+            }}
+          />
+        )}
+        {tab === 'tracker' && <TrackerView />}
+        {tab === 'profile' && <ProfileView />}
         {tab === 'settings' && <Settings info={info} />}
       </main>
 

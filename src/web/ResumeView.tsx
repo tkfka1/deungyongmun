@@ -20,9 +20,12 @@ const PREVIEW_STYLE = `
 
 interface Props {
   onCheckedChange: (checked: Checked[]) => void;
+  /** 맞춤 대상 공고 id. null이면 공고 없이 다듬기 */
+  jobId: string | null;
+  onJobChange: (jobId: string | null) => void;
 }
 
-export function ResumeView({ onCheckedChange }: Props) {
+export function ResumeView({ onCheckedChange, jobId: _jobId, onJobChange: _onJobChange }: Props) {
   const [list, setList] = useState<ResumeSummary[]>([]);
   const [record, setRecord] = useState<ResumeRecord | null>(null);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);

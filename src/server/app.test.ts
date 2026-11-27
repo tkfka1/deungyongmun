@@ -19,12 +19,13 @@ const tempDir = () => {
 after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
 
 const fakePdf = { render: async () => Buffer.from('%PDF-fake') };
+const fakeAi = { complete: async () => ({ text: '', providerId: 'fake', model: null }) };
 
 function setup(host: string, token: string | null) {
   const dataDir = tempDir();
   const store = Store.open(dataDir);
   store.seedIfEmpty();
-  const app = createApp({ config: { host, token, dataDir }, store, pdf: fakePdf });
+  const app = createApp({ config: { host, token, dataDir }, store, pdf: fakePdf, ai: fakeAi });
   const id = store.listResumes()[0]!.id;
   return { app, store, id };
 }
