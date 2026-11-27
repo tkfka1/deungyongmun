@@ -2,7 +2,33 @@
 
 내 컴퓨터에서 돌아가는 AI 이력서 작업실입니다. 이력서 미리보기에서 고칠 문장을 체크하고 메모를 남기면, AI가 체크한 곳만 고쳐 제안합니다. 제안은 원문과 비교해 보고 수락하거나 거절합니다. 결과는 한글 PDF로 내려받습니다.
 
-> 현재 0.1.0은 뼈대 단계입니다. 이력서 미리보기, 문장 체크와 메모, 한글 PDF 출력이 됩니다. AI 연결, 채용공고 대시보드, 이력서 편집은 다음 단계에서 추가됩니다.
+## 기능
+
+- **이력서 작업실**: 가운데 미리보기에서 고칠 문장을 눌러 체크하고 메모를 남깁니다. 오른쪽 AI 채팅에 요청하면 AI가 체크한 문장만 고쳐 제안합니다.
+- **수정 제안 검토**: 제안은 원문과 단어 단위로 비교해 보여 줍니다. 수락, 거절, 고쳐서 수락 중에서 고르고, 수락하기 전에는 이력서가 바뀌지 않습니다.
+- **사실 검증**: 이력서와 대화에 없는 숫자나 기술명이 들어간 제안은 "확인 필요"로 표시하고 일괄 수락에서 뺍니다. 근거가 부족하면 AI가 선택지가 붙은 질문으로 먼저 묻습니다.
+- **공고 맞춤**: 공고 탭에서 원티드 공고를 모으거나 직접 붙여 넣고, 내 이력서와 맞는 정도를 점수로 봅니다. "이 공고에 맞춰 이력서 고치기"를 누르면 AI가 공고 요구사항을 기준으로 다듬고, 이력서에 없는 요구사항을 알려 줍니다.
+- **지원 현황**: 지원한 회사를 단계별로 관리합니다.
+- **내 경력**: 이력서를 직접 편집하고, 붙여 넣은 텍스트나 JSON에서 가져옵니다.
+- **한글 PDF**: 미리보기와 같은 HTML로 A4 PDF를 만듭니다. Noto Sans KR 폰트가 들어갑니다.
+
+## AI 연결
+
+설정 탭에서 켭니다. 이 컴퓨터에 설치된 CLI는 자동으로 찾습니다.
+
+| 방식 | 제공자 | 비용 |
+|---|---|---|
+| 구독 CLI | Claude Code, Codex CLI, Grok Build | 각자의 구독 사용량 |
+| 구독 CLI (ACP) | Gemini CLI, Qwen Code, GitHub Copilot CLI, Cursor CLI, Kiro CLI, OpenCode, Kimi, Amp, Auggie, Cline, Kilo, Junie, Factory Droid, Qoder, CodeBuddy, TRAE, Devin, Mistral Vibe, MiniMax, goose 등 | 각자의 구독/계정 |
+| API 키 | OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, Upstage Solar, xAI, Mistral, Groq, Together, Moonshot, Zhipu GLM, 직접 입력 | 사용량 과금 |
+| 로컬 모델 | Ollama, LM Studio | 무료 |
+
+ACP(Agent Client Protocol) 연결 방식은 [Paseo](https://github.com/getpaseo/paseo)를 참고했습니다.
+
+- CLI 제공자는 사용자가 직접 설치하고 로그인한 공식 CLI를 실행합니다. 등용문은 로그인 정보를 읽거나 저장하지 않습니다.
+- CLI는 매번 빈 임시 폴더에서 도구를 끈 채로 실행합니다. ACP 에이전트가 요청하는 파일 읽기·쓰기, 명령 실행은 모두 거절합니다.
+- 구독 사용량은 각 서비스의 한도에 포함됩니다. 다른 앱에서 구독을 쓰는 것을 제한하는 서비스도 있으니(예: Anthropic) 각 서비스의 약관을 확인하세요.
+- API 키는 데이터 폴더의 SQLite 파일에만 저장되고 화면으로 다시 보내지 않습니다.
 
 ## 설치와 실행
 
@@ -71,7 +97,11 @@ npm run build
 bin/            CLI 진입점
 src/shared/     이력서 데이터 모델, HTML 렌더러 (미리보기와 PDF가 같이 씀)
 src/server/     Hono 서버, 인증, SQLite, PDF
+  ai/           AI 제공자(CLI·ACP·API), 수정 제안, 사실 검증
+  jobs/         공고 수집(원티드), 적합도 점수, 지원 현황
+  profile/      이력서 편집·가져오기
 src/web/        React 화면 (왼쪽 탭, 가운데 미리보기, 오른쪽 AI 채팅)
+scripts/        개발용 스크립트 (ai-probe.ts: 설치된 AI 제공자 확인)
 ```
 
 ## 라이선스

@@ -1,12 +1,281 @@
 // 공고 대시보드 + 지원 현황. /api/jobs 아래에 붙는다.
 import { Hono } from 'hono';
 import type { DatabaseSync } from 'node:sqlite';
+import type { JobPosting } from '../../shared/job.js';
+import type { Resume } from '../../shared/resume.js';
 import type { AppContext, FeatureModule } from '../context.js';
+import { scoreFit, type FitResult } from './fit.js';
+import { APPLICATION_STATUSES, JobsRepo, migrateJobs, type Application, type ApplicationStatus } from './repo.js';
+import { fetchWantedListings, WantedBlockedError, type FetchLike } from './wanted.js';
 
-export const jobsModule: FeatureModule = {
-  name: 'jobs',
-  migrate(_db: DatabaseSync) {},
-  routes(_ctx: AppContext) {
-    return new Hono();
-  },
-};
+export interface JobsModuleOptions {
+  /** 원티드 요청에 쓸 fetch. 테스트에서 가짜로 바꾼다. */
+  fetch?: FetchLike;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => Date;
+}
+
+const STATUSES: JobPosting['status'][] = ['new', 'saved', 'hidden'];
+const LIMITS = { company: 200, title: 300, url: 2000, location: 200, experience: 200, description: 50_000, keyword: 50, note: 5000, nextStep: 500 };
+
+type Body = Record<string, unknown>;
+
+async function readBody(c: { req: { json(): Promise<unknown> } }): Promise<Body | null> {
+  const body = await c.req.json().catch(() => null);
+  return body && typeof body === 'object' && !Array.isArray(body) ? (body as Body) : null;
+}
+
+/** 문자열이면 다듬어 돌려주고, 없으면 undefined, 형식이 틀리면 Error. */
+function optText(body: Body, key: string, max: number): string | null | undefined | Error {
+  const v = body[key];
+  if (v === undefined) return undefined;
+  if (v === null) return null;
+  if (typeof v !== 'string') return new Error(`${key}는 문자열이어야 합니다.`);
+  const t = v.trim();
+  if (t.length > max) return new Error(`${key}가 너무 깁니다 (최대 ${max}자).`);
+  return t;
+}
+
+function safeUrl(v: string | null | undefined): string | null | Error {
+  if (!v) return null;
+  try {
+    const u = new URL(v);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return new Error('url은 http(s) 주소여야 합니다.');
+    return u.toString();
+  } catch {
+    return new Error('url 형식이 올바르지 않습니다.');
+  }
+}
+
+const isDate = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
+
+/** 인덱스 라우트(`/`, `/applications`)를 끝 슬래시 경로로도 등록한다. */
+function aliasTrailingSlash(app: Hono): void {
+  const extras = app.routes
+    .filter((r) => r.path === '/' || r.path === '/applications')
+    .map((r) => ({ ...r, path: r.path === '/' ? '' : `${r.path}/` }));
+  app.routes.push(...extras);
+}
+
+export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
+  return {
+    name: 'jobs',
+    migrate(db: DatabaseSync) {
+      migrateJobs(db);
+    },
+    routes(ctx: AppContext) {
+      const repo = new JobsRepo(ctx.db);
+      const now = opts.now ?? (() => new Date());
+      const fetchFn: FetchLike = opts.fetch ?? ((url, init) => fetch(url, init));
+
+      /** 가장 최근에 고친 이력서 */
+      const latestResume = (): { id: string; data: Resume } | null => {
+        const first = ctx.store.listResumes()[0];
+        const r = first ? ctx.store.getResume(first.id) : null;
+        return r ? { id: r.id, data: r.data } : null;
+      };
+      const fitOf = (job: Pick<JobPosting, 'title' | 'experience' | 'description'>, resume = latestResume()): FitResult | null =>
+        resume ? scoreFit(job, resume.data, now()) : null;
+
+      const app = new Hono();
+
+      // ---- 지원 현황 (/:id 보다 먼저 붙인다) ----
+      const apps = new Hono();
+
+      const readAppFields = (body: Body): Partial<Omit<Application, 'id' | 'jobId' | 'createdAt' | 'updatedAt'>> | Error => {
+        const out: Partial<Omit<Application, 'id' | 'jobId' | 'createdAt' | 'updatedAt'>> = {};
+        for (const [key, max] of [['company', LIMITS.company], ['title', LIMITS.title], ['nextStep', LIMITS.nextStep], ['note', LIMITS.note]] as const) {
+          const v = optText(body, key, max);
+          if (v instanceof Error) return v;
+          if (v !== undefined) out[key] = v ?? '';
+        }
+        if (out.company === '' || out.title === '') return new Error('회사명과 공고명은 비울 수 없습니다.');
+        if (body.status !== undefined) {
+          if (!APPLICATION_STATUSES.includes(body.status as ApplicationStatus)) {
+            return new Error(`status는 ${APPLICATION_STATUSES.join(', ')} 중 하나여야 합니다.`);
+          }
+          out.status = body.status as ApplicationStatus;
+        }
+        const applied = optText(body, 'appliedAt', 10);
+        if (applied instanceof Error) return applied;
+        if (applied !== undefined) {
+          if (applied && !isDate(applied)) return new Error('appliedAt은 YYYY-MM-DD 형식이어야 합니다.');
+          out.appliedAt = applied || null;
+        }
+        const resumeId = optText(body, 'resumeId', 100);
+        if (resumeId instanceof Error) return resumeId;
+        if (resumeId !== undefined) {
+          if (resumeId && !ctx.store.getResume(resumeId)) return new Error('없는 이력서입니다.');
+          out.resumeId = resumeId || null;
+        }
+        return out;
+      };
+
+      apps.get('/', (c) => c.json(repo.listApplications()));
+
+      apps.post('/', async (c) => {
+        const body = await readBody(c);
+        if (!body) return c.json({ error: 'JSON 본문이 필요합니다.' }, 400);
+        const fields = readAppFields(body);
+        if (fields instanceof Error) return c.json({ error: fields.message }, 400);
+        let jobId: string | null = null;
+        let company = fields.company;
+        let title = fields.title;
+        if (body.jobId !== undefined && body.jobId !== null) {
+          if (typeof body.jobId !== 'string') return c.json({ error: 'jobId는 문자열이어야 합니다.' }, 400);
+          const job = repo.get(body.jobId);
+          if (!job) return c.json({ error: '공고를 찾을 수 없습니다.' }, 404);
+          const existing = repo.findApplicationByJob(job.id);
+          if (existing) return c.json({ error: '이미 지원 현황에 있는 공고입니다.', application: existing }, 409);
+          jobId = job.id;
+          company ||= job.company;
+          title ||= job.title;
+          if (job.status === 'new') repo.update(job.id, { status: 'saved' });
+        }
+        if (!company || !title) return c.json({ error: '회사명과 공고명이 필요합니다.' }, 400);
+        const created = repo.createApplication({
+          jobId,
+          company,
+          title,
+          status: fields.status ?? '지원 예정',
+          appliedAt: fields.appliedAt ?? null,
+          nextStep: fields.nextStep ?? '',
+          note: fields.note ?? '',
+          resumeId: fields.resumeId ?? null,
+        });
+        return c.json(created, 201);
+      });
+
+      apps.patch('/:id', async (c) => {
+        const body = await readBody(c);
+        if (!body) return c.json({ error: 'JSON 본문이 필요합니다.' }, 400);
+        const fields = readAppFields(body);
+        if (fields instanceof Error) return c.json({ error: fields.message }, 400);
+        const updated = repo.updateApplication(c.req.param('id'), fields);
+        return updated ? c.json(updated) : c.json({ error: '지원 기록을 찾을 수 없습니다.' }, 404);
+      });
+
+      apps.delete('/:id', (c) =>
+        repo.deleteApplication(c.req.param('id')) ? c.body(null, 204) : c.json({ error: '지원 기록을 찾을 수 없습니다.' }, 404),
+      );
+
+      app.route('/applications', apps);
+
+      // ---- 공고 ----
+
+      app.get('/', (c) => {
+        const status = c.req.query('status') || null;
+        if (status && status !== 'all' && !STATUSES.includes(status as JobPosting['status'])) {
+          return c.json({ error: 'status는 new, saved, hidden, all 중 하나여야 합니다.' }, 400);
+        }
+        const sort = c.req.query('sort') === 'fit' ? 'fit' : 'recent';
+        return c.json(repo.list({ status: status as JobPosting['status'] | 'all' | null, q: c.req.query('q')?.slice(0, 100), sort }));
+      });
+
+      app.post('/collect', async (c) => {
+        const body = (await readBody(c)) ?? {};
+        const keyword = typeof body.keyword === 'string' ? body.keyword.trim() : '';
+        if (!keyword) return c.json({ error: '검색어(keyword)가 필요합니다.' }, 400);
+        if (keyword.length > LIMITS.keyword) return c.json({ error: '검색어가 너무 깁니다.' }, 400);
+        const maxPages = body.maxPages === undefined ? 1 : Number(body.maxPages);
+        if (!Number.isInteger(maxPages) || maxPages < 1 || maxPages > 5) return c.json({ error: 'maxPages는 1~5 사이 정수여야 합니다.' }, 400);
+        const years = body.years === undefined || body.years === null ? -1 : Number(body.years);
+        if (!Number.isInteger(years) || years < -1 || years > 30) return c.json({ error: 'years는 -1(전체) 또는 0~30 사이 정수여야 합니다.' }, 400);
+
+        let result;
+        try {
+          result = await fetchWantedListings({ keyword, maxPages, years, fetch: fetchFn, sleep: opts.sleep });
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          if (!(err instanceof WantedBlockedError)) console.error('[jobs] wanted:', message);
+          return c.json({ error: message, blocked: err instanceof WantedBlockedError, added: 0, skipped: 0, errors: [message] }, 502);
+        }
+
+        const resume = latestResume();
+        let added = 0;
+        let skipped = 0;
+        for (const item of result.listings) {
+          const draft = { ...item, source: 'wanted', description: '' };
+          const outcome = repo.insert({ ...draft, fitScore: fitOf(draft, resume)?.score ?? null });
+          if (outcome.kind === 'added') added++;
+          else skipped++;
+        }
+        return c.json({ added, skipped, errors: result.errors });
+      });
+
+      app.post('/rescore', (c) => {
+        const resume = latestResume();
+        if (!resume) return c.json({ error: '비교할 이력서가 없습니다.' }, 400);
+        const jobs = repo.all();
+        for (const j of jobs) repo.setScore(j.id, fitOf(j, resume)!.score);
+        return c.json({ rescored: jobs.length, resumeId: resume.id });
+      });
+
+      app.post('/', async (c) => {
+        const body = await readBody(c);
+        if (!body) return c.json({ error: 'JSON 본문이 필요합니다.' }, 400);
+        const f: Record<string, string | null | undefined> = {};
+        for (const key of ['company', 'title', 'url', 'location', 'experience', 'description'] as const) {
+          const v = optText(body, key, LIMITS[key]);
+          if (v instanceof Error) return c.json({ error: v.message }, 400);
+          f[key] = v;
+        }
+        if (!f.company) return c.json({ error: '회사명(company)이 필요합니다.' }, 400);
+        if (!f.title) return c.json({ error: '공고명(title)이 필요합니다.' }, 400);
+        if (!f.description) return c.json({ error: '공고 본문(description)이 필요합니다.' }, 400);
+        const url = safeUrl(f.url);
+        if (url instanceof Error) return c.json({ error: url.message }, 400);
+        const draft = {
+          source: 'manual',
+          sourceId: null,
+          url,
+          company: f.company,
+          title: f.title,
+          location: f.location || null,
+          experience: f.experience || null,
+          description: f.description,
+        };
+        const outcome = repo.insert({ ...draft, fitScore: fitOf(draft)?.score ?? null });
+        if (outcome.kind === 'duplicate') return c.json({ error: '같은 회사의 같은 공고가 이미 있습니다.', job: outcome.existing }, 409);
+        return c.json(outcome.job, 201);
+      });
+
+      app.get('/:id', (c) => {
+        const job = repo.get(c.req.param('id'));
+        if (!job) return c.json({ error: '공고를 찾을 수 없습니다.' }, 404);
+        const resume = latestResume();
+        const fit = fitOf(job, resume);
+        return c.json({ ...job, fit: fit ? { ...fit, resumeId: resume!.id } : null, application: repo.findApplicationByJob(job.id) });
+      });
+
+      app.patch('/:id', async (c) => {
+        const id = c.req.param('id');
+        const job = repo.get(id);
+        if (!job) return c.json({ error: '공고를 찾을 수 없습니다.' }, 404);
+        const body = await readBody(c);
+        if (!body) return c.json({ error: 'JSON 본문이 필요합니다.' }, 400);
+        const patch: Partial<Pick<JobPosting, 'status' | 'description' | 'fitScore'>> = {};
+        if (body.status !== undefined) {
+          if (!STATUSES.includes(body.status as JobPosting['status'])) return c.json({ error: 'status는 new, saved, hidden 중 하나여야 합니다.' }, 400);
+          patch.status = body.status as JobPosting['status'];
+        }
+        const desc = optText(body, 'description', LIMITS.description);
+        if (desc instanceof Error) return c.json({ error: desc.message }, 400);
+        if (desc !== undefined) {
+          patch.description = desc ?? '';
+          patch.fitScore = fitOf({ ...job, description: patch.description })?.score ?? null;
+        }
+        return c.json(repo.update(id, patch));
+      });
+
+      app.delete('/:id', (c) => (repo.delete(c.req.param('id')) ? c.body(null, 204) : c.json({ error: '공고를 찾을 수 없습니다.' }, 404)));
+
+      // route('/jobs')가 `GET /`를 `/jobs`로 합치면서 끝 슬래시를 버린다.
+      // `/api/jobs/`처럼 슬래시가 붙은 요청도 같은 핸들러로 받는다.
+      aliasTrailingSlash(app);
+      return app;
+    },
+  };
+}
+
+export const jobsModule: FeatureModule = createJobsModule();

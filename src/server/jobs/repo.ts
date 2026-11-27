@@ -1,0 +1,285 @@
+// jobs, applications 테이블 접근.
+import { randomUUID } from 'node:crypto';
+import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import type { JobPosting } from '../../shared/job.js';
+
+export const APPLICATION_STATUSES = ['지원 예정', '서류 제출', '과제', '1차 면접', '2차 면접', '최종 합격', '불합격', '보류'] as const;
+export type ApplicationStatus = (typeof APPLICATION_STATUSES)[number];
+
+export interface Application {
+  id: string;
+  jobId: string | null;
+  company: string;
+  title: string;
+  status: ApplicationStatus;
+  /** YYYY-MM-DD */
+  appliedAt: string | null;
+  nextStep: string;
+  note: string;
+  resumeId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export function migrateJobs(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS jobs (
+      id TEXT PRIMARY KEY,
+      source TEXT NOT NULL,
+      source_id TEXT,
+      url TEXT,
+      company TEXT NOT NULL,
+      title TEXT NOT NULL,
+      location TEXT,
+      experience TEXT,
+      description TEXT NOT NULL DEFAULT '',
+      fit_score INTEGER,
+      status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'saved', 'hidden')),
+      dedupe_key TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE (source, source_id)
+    );
+    CREATE INDEX IF NOT EXISTS jobs_dedupe_key ON jobs (dedupe_key);
+    CREATE TABLE IF NOT EXISTS applications (
+      id TEXT PRIMARY KEY,
+      job_id TEXT REFERENCES jobs(id) ON DELETE SET NULL,
+      company TEXT NOT NULL,
+      title TEXT NOT NULL,
+      status TEXT NOT NULL,
+      applied_at TEXT,
+      next_step TEXT NOT NULL DEFAULT '',
+      note TEXT NOT NULL DEFAULT '',
+      resume_id TEXT REFERENCES resumes(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS applications_job ON applications (job_id);
+  `);
+}
+
+/** 회사명+공고명 중복 판별 키. "(주)", "주식회사", 공백, 기호를 지운다. based on chaeyong-ops normalizeTextKey, MIT. */
+export function dedupeKey(company: string, title: string): string {
+  const norm = (s: string) =>
+    s
+      .normalize('NFKC')
+      .toLowerCase()
+      .replace(/\(주\)|㈜|주식회사|\(유\)|유한회사|\binc\.?|\bcorp\.?|\bco\.,?\s*ltd\.?|\bltd\.?/g, '')
+      .replace(/[^\p{L}\p{N}]+/gu, '');
+  return `${norm(company)}|${norm(title)}`;
+}
+
+interface JobRow {
+  id: string;
+  source: string;
+  source_id: string | null;
+  url: string | null;
+  company: string;
+  title: string;
+  location: string | null;
+  experience: string | null;
+  description: string;
+  fit_score: number | null;
+  status: JobPosting['status'];
+  created_at: string;
+  updated_at: string;
+}
+
+const toJob = (r: JobRow): JobPosting => ({
+  id: r.id,
+  source: r.source,
+  sourceId: r.source_id,
+  url: r.url,
+  company: r.company,
+  title: r.title,
+  location: r.location,
+  experience: r.experience,
+  description: r.description,
+  fitScore: r.fit_score,
+  status: r.status,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+});
+
+interface AppRow {
+  id: string;
+  job_id: string | null;
+  company: string;
+  title: string;
+  status: ApplicationStatus;
+  applied_at: string | null;
+  next_step: string;
+  note: string;
+  resume_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+const toApp = (r: AppRow): Application => ({
+  id: r.id,
+  jobId: r.job_id,
+  company: r.company,
+  title: r.title,
+  status: r.status,
+  appliedAt: r.applied_at,
+  nextStep: r.next_step,
+  note: r.note,
+  resumeId: r.resume_id,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+});
+
+export type NewJob = Pick<JobPosting, 'source' | 'sourceId' | 'url' | 'company' | 'title' | 'location' | 'experience' | 'description'> & {
+  fitScore: number | null;
+};
+
+export type InsertOutcome = { kind: 'added'; job: JobPosting } | { kind: 'duplicate'; existing: JobPosting };
+
+export class JobsRepo {
+  constructor(private readonly db: DatabaseSync) {}
+
+  // ---- jobs ----
+
+  get(id: string): JobPosting | null {
+    const row = this.db.prepare('SELECT * FROM jobs WHERE id = ?').get(id) as JobRow | undefined;
+    return row ? toJob(row) : null;
+  }
+
+  list(filter: { status?: JobPosting['status'] | 'all' | null; q?: string | null; sort?: 'fit' | 'recent' }): JobPosting[] {
+    const where: string[] = [];
+    const args: SQLInputValue[] = [];
+    if (filter.status && filter.status !== 'all') {
+      where.push('status = ?');
+      args.push(filter.status);
+    } else if (!filter.status) {
+      where.push("status != 'hidden'");
+    }
+    const q = filter.q?.trim();
+    if (q) {
+      const like = `%${q.replace(/[\\%_]/g, (m) => '\\' + m)}%`;
+      where.push("(company LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' OR IFNULL(location, '') LIKE ? ESCAPE '\\')");
+      args.push(like, like, like, like);
+    }
+    const order = filter.sort === 'fit' ? 'fit_score IS NULL, fit_score DESC, created_at DESC' : 'created_at DESC, rowid DESC';
+    const sql = `SELECT * FROM jobs ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY ${order} LIMIT 1000`;
+    return (this.db.prepare(sql).all(...args) as unknown as JobRow[]).map(toJob);
+  }
+
+  all(): JobPosting[] {
+    return (this.db.prepare('SELECT * FROM jobs').all() as unknown as JobRow[]).map(toJob);
+  }
+
+  findBySource(source: string, sourceId: string): JobPosting | null {
+    const row = this.db.prepare('SELECT * FROM jobs WHERE source = ? AND source_id = ?').get(source, sourceId) as JobRow | undefined;
+    return row ? toJob(row) : null;
+  }
+
+  findByKey(company: string, title: string): JobPosting | null {
+    const row = this.db.prepare('SELECT * FROM jobs WHERE dedupe_key = ? LIMIT 1').get(dedupeKey(company, title)) as JobRow | undefined;
+    return row ? toJob(row) : null;
+  }
+
+  /** 같은 수집처 id나 같은 회사+공고명이 이미 있으면 넣지 않는다. */
+  insert(job: NewJob): InsertOutcome {
+    const existing = (job.sourceId ? this.findBySource(job.source, job.sourceId) : null) ?? this.findByKey(job.company, job.title);
+    if (existing) return { kind: 'duplicate', existing };
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO jobs (id, source, source_id, url, company, title, location, experience, description, fit_score, status, dedupe_key, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?)`,
+      )
+      .run(id, job.source, job.sourceId, job.url, job.company, job.title, job.location, job.experience, job.description, job.fitScore,
+        dedupeKey(job.company, job.title), now, now);
+    return { kind: 'added', job: this.get(id)! };
+  }
+
+  update(id: string, patch: Partial<Pick<JobPosting, 'status' | 'description' | 'fitScore'>>): JobPosting | null {
+    const sets: string[] = [];
+    const args: SQLInputValue[] = [];
+    if (patch.status !== undefined) {
+      sets.push('status = ?');
+      args.push(patch.status);
+    }
+    if (patch.description !== undefined) {
+      sets.push('description = ?');
+      args.push(patch.description);
+    }
+    if (patch.fitScore !== undefined) {
+      sets.push('fit_score = ?');
+      args.push(patch.fitScore);
+    }
+    if (!sets.length) return this.get(id);
+    sets.push('updated_at = ?');
+    args.push(new Date().toISOString(), id);
+    const res = this.db.prepare(`UPDATE jobs SET ${sets.join(', ')} WHERE id = ?`).run(...args);
+    return res.changes ? this.get(id) : null;
+  }
+
+  /** 점수만 바꾼다 (updated_at은 그대로). */
+  setScore(id: string, score: number | null): void {
+    this.db.prepare('UPDATE jobs SET fit_score = ? WHERE id = ?').run(score, id);
+  }
+
+  delete(id: string): boolean {
+    return this.db.prepare('DELETE FROM jobs WHERE id = ?').run(id).changes > 0;
+  }
+
+  // ---- applications ----
+
+  listApplications(): Application[] {
+    return (this.db.prepare('SELECT * FROM applications ORDER BY updated_at DESC').all() as unknown as AppRow[]).map(toApp);
+  }
+
+  getApplication(id: string): Application | null {
+    const row = this.db.prepare('SELECT * FROM applications WHERE id = ?').get(id) as AppRow | undefined;
+    return row ? toApp(row) : null;
+  }
+
+  findApplicationByJob(jobId: string): Application | null {
+    const row = this.db.prepare('SELECT * FROM applications WHERE job_id = ? LIMIT 1').get(jobId) as AppRow | undefined;
+    return row ? toApp(row) : null;
+  }
+
+  createApplication(a: Omit<Application, 'id' | 'createdAt' | 'updatedAt'>): Application {
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO applications (id, job_id, company, title, status, applied_at, next_step, note, resume_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(id, a.jobId, a.company, a.title, a.status, a.appliedAt, a.nextStep, a.note, a.resumeId, now, now);
+    return this.getApplication(id)!;
+  }
+
+  updateApplication(id: string, patch: Partial<Omit<Application, 'id' | 'jobId' | 'createdAt' | 'updatedAt'>>): Application | null {
+    const cols: Record<string, string> = {
+      company: 'company',
+      title: 'title',
+      status: 'status',
+      appliedAt: 'applied_at',
+      nextStep: 'next_step',
+      note: 'note',
+      resumeId: 'resume_id',
+    };
+    const sets: string[] = [];
+    const args: SQLInputValue[] = [];
+    for (const [key, col] of Object.entries(cols)) {
+      const v = (patch as Record<string, string | null | undefined>)[key];
+      if (v === undefined) continue;
+      sets.push(`${col} = ?`);
+      args.push(v);
+    }
+    if (!sets.length) return this.getApplication(id);
+    sets.push('updated_at = ?');
+    args.push(new Date().toISOString(), id);
+    const res = this.db.prepare(`UPDATE applications SET ${sets.join(', ')} WHERE id = ?`).run(...args);
+    return res.changes ? this.getApplication(id) : null;
+  }
+
+  deleteApplication(id: string): boolean {
+    return this.db.prepare('DELETE FROM applications WHERE id = ?').run(id).changes > 0;
+  }
+}

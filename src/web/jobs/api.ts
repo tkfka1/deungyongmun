@@ -1,0 +1,113 @@
+// 공고·지원 현황 화면이 쓰는 API. 401이면 로그인으로 보낸다.
+import type { JobPosting } from '../../shared/job.js';
+
+export const APPLICATION_STATUSES = ['지원 예정', '서류 제출', '과제', '1차 면접', '2차 면접', '최종 합격', '불합격', '보류'] as const;
+export type ApplicationStatus = (typeof APPLICATION_STATUSES)[number];
+
+export interface Application {
+  id: string;
+  jobId: string | null;
+  company: string;
+  title: string;
+  status: ApplicationStatus;
+  /** YYYY-MM-DD */
+  appliedAt: string | null;
+  nextStep: string;
+  note: string;
+  resumeId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FitView {
+  score: number;
+  matched: string[];
+  missing: string[];
+  requiredYears: number | null;
+  resumeYears: number | null;
+  notes: string[];
+  resumeId: string;
+}
+
+export interface JobDetail extends JobPosting {
+  fit: FitView | null;
+  application: Application | null;
+}
+
+export type JobListFilter = 'all' | JobPosting['status'];
+
+export interface CollectResult {
+  added: number;
+  skipped: number;
+  errors: string[];
+}
+
+export interface NewJobInput {
+  company: string;
+  title: string;
+  description: string;
+  location?: string;
+  experience?: string;
+  url?: string;
+}
+
+export class JobsApiError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'JobsApiError';
+    this.status = status;
+  }
+}
+
+export function errorMessage(err: unknown): string {
+  return err instanceof Error && err.message ? err.message : '요청에 실패했습니다.';
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    ...init,
+    headers: init?.body ? { 'Content-Type': 'application/json', ...init.headers } : init?.headers,
+  });
+  if (res.status === 401) {
+    window.location.href = '/login';
+    throw new JobsApiError('로그인이 필요합니다.', 401);
+  }
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { error?: string } | null;
+    throw new JobsApiError(body?.error ?? `요청 실패 (${res.status})`, res.status);
+  }
+  return (res.status === 204 ? undefined : await res.json()) as T;
+}
+
+const enc = encodeURIComponent;
+
+export const jobsApi = {
+  list(filter: JobListFilter, q: string, sort: 'recent' | 'fit') {
+    const params = new URLSearchParams();
+    // 전체는 숨김을 빼는 기본 목록. 숨김만 보려면 status=hidden.
+    if (filter !== 'all') params.set('status', filter);
+    const query = q.trim();
+    if (query) params.set('q', query);
+    if (sort === 'fit') params.set('sort', 'fit');
+    const qs = params.toString();
+    return request<JobPosting[]>(qs ? `/api/jobs?${qs}` : '/api/jobs');
+  },
+  get: (id: string) => request<JobDetail>(`/api/jobs/${enc(id)}`),
+  collect(keyword: string, maxPages: number, years?: number) {
+    const body: { keyword: string; maxPages: number; years?: number } = { keyword, maxPages };
+    if (years !== undefined) body.years = years;
+    return request<CollectResult>('/api/jobs/collect', { method: 'POST', body: JSON.stringify(body) });
+  },
+  create: (input: NewJobInput) => request<JobPosting>('/api/jobs', { method: 'POST', body: JSON.stringify(input) }),
+  patch: (id: string, patch: { status?: JobPosting['status']; description?: string }) =>
+    request<JobPosting>(`/api/jobs/${enc(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  remove: (id: string) => request<void>(`/api/jobs/${enc(id)}`, { method: 'DELETE' }),
+  rescore: () => request<{ rescored: number; resumeId: string }>('/api/jobs/rescore', { method: 'POST', body: '{}' }),
+  applications: () => request<Application[]>('/api/jobs/applications'),
+  addApplication: (body: { jobId: string }) =>
+    request<Application>('/api/jobs/applications', { method: 'POST', body: JSON.stringify(body) }),
+  patchApplication: (id: string, patch: Partial<Pick<Application, 'status' | 'appliedAt' | 'nextStep' | 'note'>>) =>
+    request<Application>(`/api/jobs/applications/${enc(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+  deleteApplication: (id: string) => request<void>(`/api/jobs/applications/${enc(id)}`, { method: 'DELETE' }),
+};

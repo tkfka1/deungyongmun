@@ -1,0 +1,36 @@
+{
+  "links": { "prev": null, "next": "/api/v4/jobs?country=kr&limit=20&offset=20" },
+  "data": [
+    {
+      "id": 301001,
+      "position": "  백엔드 엔지니어 (Kotlin/Spring)  ",
+      "company": { "id": 11, "name": "  (주)테스트페이  ", "industry_name": "IT, 컨텐츠" },
+      "address": { "country": "한국", "location": "서울", "district": "강남구", "full_location": "서울 강남구 테헤란로 1" },
+      "annual_from": 3,
+      "annual_to": 7,
+      "is_newbie": false,
+      "due_time": null,
+      "status": "active"
+    },
+    {
+      "id": 301002,
+      "position": "프론트엔드 개발자 (React)",
+      "company": { "id": 12, "name": "샘플커머스" },
+      "address": { "location": "경기", "district": "성남시" },
+      "annual_from": 0,
+      "annual_to": 3,
+      "is_newbie": true
+    },
+    {
+      "id": 301003,
+      "position": "시니어 데이터 엔지니어",
+      "company": { "id": 13, "name": "데이터랩" },
+      "address": null,
+      "annual_from": 7,
+      "annual_to": 100
+    },
+    { "id": 301001, "position": "백엔드 엔지니어 (Kotlin/Spring)", "company": { "name": "(주)테스트페이" } },
+    { "id": 301004 },
+    { "position": "id 없는 공고", "company": { "name": "X" } }
+  ]
+}
