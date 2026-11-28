@@ -1,7 +1,12 @@
-// 내 경력 탭: 이력서 목록 관리, 구조 편집, 가져오기.
-import { useCallback, useEffect, useRef, useState } from 'react';
+// 내 경력: 이력서 목록(#/profile), 편집(#/profile/<id>), 가져오기(#/profile/import).
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { validateResume, type Resume, type ResumeRecord } from '../../shared/resume.js';
 import { api, type ResumeSummary } from '../api';
+import { useDialogs } from '../ui/dialogs';
+import { Icon } from '../ui/Icon';
+import { toast, withHk } from '../ui/hk';
+import { ErrorBanner } from '../ui/parts';
+import { go, href } from '../ui/route';
 import { ImportPanel } from './ImportPanel';
 import { profileApi } from './profileApi';
 import { ResumeEditor } from './ResumeEditor';
@@ -11,31 +16,34 @@ interface Draft {
   data: Resume;
 }
 
-const UNSAVED = '저장하지 않은 변경이 있습니다. 버리고 계속할까요?';
-
 const snapshot = (d: Draft | null) => (d ? JSON.stringify(d) : '');
 
 function formatTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  const now = new Date();
-  const sameDay = d.toDateString() === now.toDateString();
-  return sameDay
-    ? `오늘 ${d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}`
-    : d.toLocaleDateString('ko-KR', { year: 'numeric', month: 'short', day: 'numeric' });
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-export function ProfileView() {
+interface Props {
+  /** undefined: 다른 화면이 보이는 중 (상태만 유지), null: 목록, 'import': 가져오기, 그 밖: 편집할 이력서 id */
+  sub: string | null | undefined;
+  /** 머리글 경로에 보일 이름 */
+  onTitle: (title: string | null) => void;
+}
+
+export function ProfileView({ sub, onTitle }: Props) {
+  const dialogs = useDialogs();
   const [list, setList] = useState<ResumeSummary[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saved, setSaved] = useState('');
-  const [mode, setMode] = useState<'edit' | 'import'>('edit');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [flash, setFlash] = useState<string | null>(null);
+  const root = useRef<HTMLDivElement>(null);
 
+  const view: 'list' | 'import' | 'edit' | 'hidden' = sub === undefined ? 'hidden' : sub === null ? 'list' : sub === 'import' ? 'import' : 'edit';
   const dirty = !!draft && snapshot(draft) !== saved;
 
   const refreshList = useCallback(async () => {
@@ -44,14 +52,9 @@ export function ProfileView() {
     return rs;
   }, []);
 
-  const open = useCallback(async (id: string | null) => {
+  const open = useCallback(async (id: string) => {
     setSelected(id);
     setError(null);
-    if (!id) {
-      setDraft(null);
-      setSaved('');
-      return;
-    }
     try {
       const r = await api.resume(id);
       const d = { title: r.title, data: r.data };
@@ -59,24 +62,54 @@ export function ProfileView() {
       setSaved(snapshot(d));
     } catch (e) {
       setError((e as Error).message);
+      setDraft(null);
     }
   }, []);
 
-  /** 저장 기록이 있는 레코드를 열린 상태로 만든다 (만들기, 복제, 가져오기 직후). */
+  /** 저장된 레코드를 바로 편집 화면으로 연다 (만들기, 복제, 가져오기 직후). */
   const openRecord = (r: ResumeRecord) => {
     const d = { title: r.title, data: r.data };
     setSelected(r.id);
     setDraft(d);
     setSaved(snapshot(d));
-    setMode('edit');
+    go('profile', r.id);
   };
 
   useEffect(() => {
     refreshList()
-      .then((rs) => open(rs[0]?.id ?? null))
       .catch((e: Error) => setError(e.message))
       .finally(() => setLoaded(true));
-  }, [refreshList, open]);
+  }, [refreshList]);
+
+  const confirmDiscard = () =>
+    dialogs.confirm({
+      title: '저장하지 않은 변경을 버릴까요?',
+      body: `「${draft?.title || '이 이력서'}」에 저장하지 않은 변경이 있습니다. 버리면 되돌릴 수 없습니다.`,
+      action: '변경 버리기',
+      danger: true,
+    });
+
+  // 주소로 다른 이력서를 열 때 (목록 클릭, 뒤로 가기)
+  const pendingNav = useRef(false);
+  useEffect(() => {
+    if (view !== 'edit' || !sub || sub === selected || pendingNav.current) return;
+    if (!dirty) {
+      void open(sub);
+      return;
+    }
+    pendingNav.current = true;
+    void confirmDiscard().then((ok) => {
+      pendingNav.current = false;
+      if (ok) void open(sub);
+      else if (selected) go('profile', selected, { replace: true });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sub]);
+
+  useEffect(() => {
+    if (view === 'hidden') return;
+    onTitle(view === 'edit' && draft ? draft.title.trim() || '이름 없는 이력서' : view === 'import' ? '가져오기' : null);
+  }, [view, draft?.title, onTitle]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 저장 안 된 변경이 있으면 창을 닫기 전에 묻는다.
   useEffect(() => {
@@ -89,19 +122,18 @@ export function ProfileView() {
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [dirty]);
 
+  // 행마다 있는 「더 보기」 메뉴를 hk.js에 알린다.
   useEffect(() => {
-    if (!flash) return;
-    const t = setTimeout(() => setFlash(null), 2500);
-    return () => clearTimeout(t);
-  }, [flash]);
-
-  const guard = (): boolean => !dirty || window.confirm(UNSAVED);
+    if (view === 'hidden' || !root.current) return;
+    const el = root.current;
+    withHk((hk) => hk.initMenus(el));
+  }, [view, list, selected]);
 
   const save = useCallback(async () => {
     if (!draft || !selected || saving) return;
     const title = draft.title.trim();
     if (!title) {
-      setError('이력서 이름을 입력하세요.');
+      setError('이력서 이름을 입력해 주세요.');
       return;
     }
     const problem = validateResume(draft.data);
@@ -116,7 +148,7 @@ export function ProfileView() {
       const d = { title: r.title, data: r.data };
       setDraft(d);
       setSaved(snapshot(d));
-      setFlash('저장했습니다.');
+      toast('변경 사항을 저장했습니다.');
       await refreshList();
     } catch (e) {
       setError((e as Error).message);
@@ -125,11 +157,14 @@ export function ProfileView() {
     }
   }, [draft, selected, saving, refreshList]);
 
-  // Ctrl+S / Cmd+S
+  // Ctrl+S / Cmd+S (편집 화면에서만)
   const saveRef = useRef(save);
   saveRef.current = save;
+  const viewRef = useRef(view);
+  viewRef.current = view;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (viewRef.current !== 'edit') return;
       if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
         e.preventDefault();
         void saveRef.current();
@@ -148,140 +183,249 @@ export function ProfileView() {
     }
   };
 
-  const select = (id: string) => {
-    if (id === selected && mode === 'edit') return;
-    if (!guard()) return;
-    setMode('edit');
-    void open(id);
+  /** 편집 중인 변경을 버려도 되는지 묻고 진행한다. */
+  const guarded = async (fn: () => Promise<void> | void) => {
+    if (dirty && !(await confirmDiscard())) return;
+    if (dirty) setSaved(snapshot(draft)); // 버리기로 했으니 다음 화면에서 다시 묻지 않는다.
+    await fn();
   };
 
   const createNew = () =>
-    guard() &&
-    run(async () => {
-      const r = await profileApi.create('새 이력서');
-      await refreshList();
-      openRecord(r);
-      setFlash('새 이력서를 만들었습니다.');
-    });
+    guarded(() =>
+      run(async () => {
+        const r = await profileApi.create('새 이력서');
+        await refreshList();
+        openRecord(r);
+        toast('새 이력서를 만들었습니다.');
+      }),
+    );
 
-  const duplicate = () =>
-    selected &&
-    guard() &&
-    run(async () => {
-      const r = await profileApi.duplicate(selected);
-      await refreshList();
-      openRecord(r);
-      setFlash('복제했습니다.');
-    });
+  const duplicate = (id: string) =>
+    guarded(() =>
+      run(async () => {
+        const r = await profileApi.duplicate(id);
+        await refreshList();
+        openRecord(r);
+        toast('복제했습니다.');
+      }),
+    );
 
-  const remove = () => {
-    if (!selected) return;
-    const title = list.find((r) => r.id === selected)?.title ?? '이 이력서';
-    if (!window.confirm(`"${title}"을(를) 삭제할까요?\n체크와 메모도 함께 지워지고 되돌릴 수 없습니다.`)) return;
+  const remove = async (id: string) => {
+    const title = list.find((r) => r.id === id)?.title ?? '이 이력서';
+    const ok = await dialogs.confirm({
+      title: '이력서를 삭제할까요?',
+      body: `「${title}」과 체크, 메모, AI 대화가 함께 삭제됩니다. 삭제한 뒤에는 되돌릴 수 없습니다.`,
+      action: '삭제',
+      danger: true,
+    });
+    if (!ok) return;
     void run(async () => {
-      await profileApi.remove(selected);
-      const rs = await refreshList();
-      setSaved('');
-      setDraft(null);
-      await open(rs[0]?.id ?? null);
-      setFlash('삭제했습니다.');
+      await profileApi.remove(id);
+      await refreshList();
+      if (selected === id) {
+        setSelected(null);
+        setDraft(null);
+        setSaved('');
+      }
+      go('profile', null, { replace: view === 'edit' });
+      toast('삭제했습니다.');
     });
   };
 
-  const exportJson = () => selected && run(() => profileApi.exportJson(selected));
+  const exportJson = (id: string) => run(() => profileApi.exportJson(id));
 
-  const startImport = () => {
-    if (mode === 'import' || !guard()) return;
-    // 편집 중이던 변경은 버린다.
-    if (dirty) setDraft(saved ? (JSON.parse(saved) as Draft) : null);
-    setMode('import');
+  const onRowClick = (e: MouseEvent, id: string) => {
+    if (id === selected || !dirty) return; // 주소가 바뀌면 effect가 연다
+    e.preventDefault();
+    void guarded(() => {
+      void open(id);
+      go('profile', id);
+    });
   };
 
   const onImported = async (r: ResumeRecord) => {
     await refreshList().catch(() => undefined);
+    if (dirty && !(await confirmDiscard())) {
+      go('profile', null);
+      toast('가져온 이력서를 저장했습니다.');
+      return;
+    }
     openRecord(r);
-    setFlash('가져온 이력서를 저장했습니다.');
+    toast('가져온 이력서를 저장했습니다.');
   };
 
-  return (
-    <div className="pf-view">
-      <aside className="pf-side">
-        <div className="pf-side-head">
-          <h2>내 이력서</h2>
-          <button className="btn primary" onClick={() => void createNew()}>
-            새 이력서
-          </button>
-        </div>
-        <ul className="pf-list">
-          {list.map((r) => (
-            <li key={r.id}>
-              <button className={`pf-item${r.id === selected && mode === 'edit' ? ' on' : ''}`} onClick={() => select(r.id)}>
-                <span className="pf-item-title">{r.title}</span>
-                <span className="pf-item-time">{formatTime(r.updatedAt)}</span>
-              </button>
-            </li>
-          ))}
-          {loaded && list.length === 0 && <li className="muted small pf-empty">이력서가 없습니다. 새로 만들거나 가져오세요.</li>}
-        </ul>
-        <div className="pf-side-actions">
-          <button className="btn" onClick={() => void duplicate()} disabled={!selected || mode !== 'edit'}>
-            복제
-          </button>
-          <button className="btn" onClick={() => void exportJson()} disabled={!selected || mode !== 'edit'}>
-            JSON 내보내기
-          </button>
-          <button className="btn pf-danger-btn" onClick={remove} disabled={!selected || mode !== 'edit'}>
-            삭제
-          </button>
-        </div>
-        <button className={`btn pf-import-btn${mode === 'import' ? ' on' : ''}`} onClick={startImport}>
-          ⤓ 가져오기 (글 붙여 넣기 · JSON)
+  const rowMenu = (r: ResumeSummary, prefix: string) => (
+    <>
+      <button
+        className="hk-btn hk-btn--icon"
+        type="button"
+        popoverTarget={`${prefix}-${r.id}`}
+        aria-haspopup="menu"
+        aria-expanded="false"
+        aria-label={`${r.title} 더 보기`}
+      >
+        <Icon name="more" />
+      </button>
+      <div className="hk-menu" id={`${prefix}-${r.id}`} popover="auto" role="menu" aria-label={`${r.title} 작업`}>
+        <button className="hk-menu__item" type="button" role="menuitem" onClick={() => void duplicate(r.id)}>
+          <Icon name="copy" small />
+          복제
         </button>
-      </aside>
+        <button className="hk-menu__item" type="button" role="menuitem" onClick={() => void exportJson(r.id)}>
+          <Icon name="download" small />
+          JSON 내보내기
+        </button>
+        <button className="hk-menu__item hk-menu__item--danger" type="button" role="menuitem" onClick={() => void remove(r.id)}>
+          <Icon name="trash" small />
+          삭제
+        </button>
+      </div>
+    </>
+  );
 
-      <section className="pf-main">
-        {error && (
-          <div className="error" role="alert">
-            {error}
-            <button onClick={() => setError(null)} aria-label="닫기">
-              ×
-            </button>
-          </div>
-        )}
-        {mode === 'import' ? (
-          <div className="pf-scroll">
-            <ImportPanel onSaved={(r) => void onImported(r)} onCancel={() => setMode('edit')} />
-          </div>
-        ) : draft ? (
-          <>
-            <div className="bar">
-              <input
-                className="pf-title-input"
-                value={draft.title}
-                aria-label="이력서 이름"
-                maxLength={200}
-                onChange={(e) => { const title = e.target.value; setDraft((d) => d && { ...d, title }); }}
-              />
-              <span className={`chip${dirty ? ' selected' : ''}`}>{dirty ? '저장 안 된 변경' : '저장됨'}</span>
-              {flash && <span className="pf-flash">{flash}</span>}
-              <span className="spacer" />
-              <span className="muted small">Ctrl+S</span>
-              <button className="btn primary" onClick={() => void save()} disabled={!dirty || saving}>
-                {saving ? '저장 중…' : '저장'}
+  if (view === 'hidden') return null;
+
+  return (
+    <div className="hk-content" ref={root}>
+      {view === 'import' && (
+        <ImportPanel
+          error={error}
+          onError={setError}
+          onSaved={(r) => void onImported(r)}
+        />
+      )}
+
+      {view === 'list' && (
+        <>
+          <div className="hk-page-header">
+            <div className="hk-page-header__text">
+              <h1>내 경력</h1>
+              <p className="hk-page-header__desc">이력서를 직접 고치거나, 붙여 넣은 글과 JSON 파일에서 가져옵니다.</p>
+            </div>
+            <div className="hk-page-header__actions">
+              <a className="hk-btn" href={href('profile', 'import')}>
+                <Icon name="upload" small />
+                가져오기
+              </a>
+              <button className="hk-btn hk-btn--primary" type="button" onClick={() => void createNew()}>
+                <Icon name="plus" small />새 이력서
               </button>
             </div>
-            <div className="pf-scroll">
-              <ResumeEditor data={draft.data} onChange={(data) => setDraft((d) => d && { ...d, data })} />
-            </div>
-          </>
-        ) : (
-          <div className="placeholder">
-            <h2>내 경력</h2>
-            <p className="muted">{loaded ? '왼쪽에서 이력서를 고르거나 새로 만드세요.' : '불러오는 중…'}</p>
-            {flash && <p className="pf-flash">{flash}</p>}
           </div>
-        )}
-      </section>
+          {error && <ErrorBanner message={error} onClose={() => setError(null)} />}
+          {dirty && draft && selected && (
+            <div className="hk-banner hk-banner--warning">
+              <Icon name="alert" />
+              <div className="hk-banner__body">
+                <p className="hk-banner__title">「{draft.title || '이름 없는 이력서'}」에 저장하지 않은 변경이 있습니다</p>
+                <p>
+                  <a href={href('profile', selected)}>편집 화면으로 돌아가서</a> 저장해 주세요.
+                </p>
+              </div>
+            </div>
+          )}
+          {loaded && list.length === 0 ? (
+            <div className="hk-empty hk-panel">
+              <Icon name="file" />
+              <h2 className="hk-empty__title">아직 이력서가 없습니다</h2>
+              <p className="hk-empty__desc">새로 만들어 직접 쓰거나, 워드·한글·채용 사이트의 이력서 글을 붙여 넣어 가져올 수 있습니다.</p>
+              <div className="hk-empty__actions">
+                <a className="hk-btn" href={href('profile', 'import')}>
+                  이력서 가져오기
+                </a>
+              </div>
+            </div>
+          ) : (
+            <section className="hk-panel" aria-labelledby="pf-list-title">
+              <div className="hk-panel__header">
+                <h2 className="hk-panel__title" id="pf-list-title">
+                  내 이력서
+                </h2>
+                {loaded && <span className="hk-text-ui hk-text-muted">{list.length}개</span>}
+              </div>
+              {!loaded ? (
+                <div className="hk-stack hk-gap-2" aria-hidden="true">
+                  <span className="hk-skeleton dym-w-70" />
+                  <span className="hk-skeleton dym-w-40" />
+                </div>
+              ) : (
+                <ul className="hk-list">
+                  {list.map((r) => (
+                    <li key={r.id} className="hk-list__item">
+                      <span className="hk-list__icon">
+                        <Icon name="file" />
+                      </span>
+                      <a className="hk-list__main dym-row-link" href={href('profile', r.id)} onClick={(e) => onRowClick(e, r.id)}>
+                        <span className="hk-list__title">{r.title}</span>
+                        <span className="hk-list__meta">고친 시각 {formatTime(r.updatedAt)}</span>
+                      </a>
+                      {r.id === selected && dirty && <span className="hk-badge hk-badge--warning">저장 안 됨</span>}
+                      {rowMenu(r, 'pf-menu')}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
+        </>
+      )}
+
+      {view === 'edit' && (
+        <>
+          <div className="hk-page-header">
+            <div className="hk-page-header__text">
+              <h1>{draft?.title.trim() || '이름 없는 이력서'}</h1>
+              <p className="hk-page-header__desc">
+                {dirty ? <span className="hk-badge hk-badge--warning">저장하지 않은 변경 있음</span> : <span className="hk-badge hk-badge--success">저장됨</span>}{' '}
+                <span className="hk-text-ui">
+                  <kbd className="hk-kbd">Ctrl</kbd> + <kbd className="hk-kbd">S</kbd>로 저장합니다.
+                </span>
+              </p>
+            </div>
+            <div className="hk-page-header__actions">
+              {selected && list.find((r) => r.id === selected) && rowMenu(list.find((r) => r.id === selected)!, 'pf-edit-menu')}
+              <button className="hk-btn hk-btn--primary" type="button" onClick={() => void save()} disabled={!dirty} aria-busy={saving || undefined}>
+                변경 사항 저장
+              </button>
+            </div>
+          </div>
+          {error && <ErrorBanner message={error} onClose={() => setError(null)} />}
+          {!draft || selected !== sub ? (
+            <section className="hk-panel" aria-label="이력서 불러오는 중">
+              <p className="hk-msg__status">
+                <span className="hk-spinner" aria-hidden="true" />
+                이력서를 불러오고 있습니다
+              </p>
+            </section>
+          ) : (
+            <ResumeEditor
+              data={draft.data}
+              onChange={(data) => setDraft((d) => d && { ...d, data })}
+              head={
+                <div className="hk-field">
+                  <label className="hk-label" htmlFor="pf-title">
+                    이력서 이름
+                  </label>
+                  <input
+                    className="hk-input"
+                    id="pf-title"
+                    value={draft.title}
+                    maxLength={200}
+                    aria-describedby="pf-title-help"
+                    onChange={(e) => {
+                      const title = e.target.value;
+                      setDraft((d) => d && { ...d, title });
+                    }}
+                  />
+                  <p className="hk-help" id="pf-title-help">
+                    이력서 목록에서 구분하는 이름입니다. 예: 백엔드 지원용
+                  </p>
+                </div>
+              }
+            />
+          )}
+        </>
+      )}
     </div>
   );
 }

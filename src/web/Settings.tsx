@@ -1,139 +1,253 @@
-import { useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { aiApi, type ProviderView } from './aiApi';
 import type { ServerInfo } from './api';
+import { Icon } from './ui/Icon';
+import { toast } from './ui/hk';
 
 const GROUPS: { kind: ProviderView['kind']; title: string; note: string }[] = [
   { kind: 'cli', title: '구독 CLI', note: '이 컴퓨터에 설치하고 로그인한 공식 CLI를 실행합니다. 각자의 구독 사용량에 포함됩니다.' },
   { kind: 'acp', title: '구독 CLI (ACP)', note: 'Agent Client Protocol을 지원하는 CLI입니다. 설치하고 로그인해 두면 켤 수 있습니다.' },
-  { kind: 'api', title: 'API 키', note: 'API 키로 직접 호출합니다. 키는 이 컴퓨터의 데이터 폴더에만 저장됩니다.' },
+  { kind: 'api', title: 'API 키', note: 'API 키로 직접 호출합니다. 키는 이 컴퓨터의 데이터 폴더에만 저장되고 화면으로 다시 보내지 않습니다.' },
 ];
 
+type Status = { tone: 'ok' | 'err' | 'busy'; text: string } | null;
+
 function ProviderRow({ p, onChange }: { p: ProviderView; onChange: () => void }) {
+  const id = useId();
   const [model, setModel] = useState(p.model ?? '');
   const [apiKey, setApiKey] = useState('');
   const [baseUrl, setBaseUrl] = useState(p.baseUrl ?? '');
-  const [status, setStatus] = useState<string | null>(null);
+  const [status, setStatus] = useState<Status>(null);
+  const [expanded, setExpanded] = useState(false);
   const [testing, setTesting] = useState(false);
-  const usable = p.kind === 'api' || p.installed;
+  const keyRef = useRef<HTMLInputElement>(null);
+  const usable = p.kind === 'api' || !!p.installed;
+  const needsKeyFirst = p.kind === 'api' && p.needsKey && !p.hasKey;
+  const open = usable && (p.enabled || expanded);
+  const custom = p.id === 'custom-openai' || p.id === 'ollama' || p.id === 'lmstudio';
 
-  const save = async (patch: Parameters<typeof aiApi.saveProvider>[1]) => {
+  const save = async (patch: Parameters<typeof aiApi.saveProvider>[1], done?: string) => {
     try {
       await aiApi.saveProvider(p.id, patch);
-      setStatus('저장됨');
+      if (done) toast(done);
       onChange();
     } catch (e) {
-      setStatus((e as Error).message);
+      setStatus({ tone: 'err', text: (e as Error).message });
     }
   };
 
+  const toggle = (on: boolean) => {
+    if (on && needsKeyFirst) {
+      setExpanded(true);
+      setStatus({ tone: 'busy', text: 'API 키를 입력하고 「연결 테스트」를 누르면 켜집니다.' });
+      requestAnimationFrame(() => keyRef.current?.focus());
+      return;
+    }
+    if (!on) setExpanded(false);
+    void save({ enabled: on }, on ? `${p.label}을(를) 켰습니다.` : `${p.label}을(를) 껐습니다.`);
+  };
+
   const test = async () => {
+    if (testing) return;
     setTesting(true);
-    setStatus('확인 중…');
+    setStatus({ tone: 'busy', text: '연결을 확인하고 있습니다.' });
     await aiApi.saveProvider(p.id, { enabled: true, model, baseUrl, ...(apiKey ? { apiKey } : {}) }).catch(() => {});
+    if (apiKey) setApiKey('');
     const r = await aiApi.test(p.id).catch((e: Error) => ({ ok: false, error: e.message, seconds: 0 }));
-    setStatus(r.ok ? `연결됨 (${r.seconds.toFixed(1)}초)` : `실패: ${r.error}`);
+    setStatus(r.ok ? { tone: 'ok', text: `연결했습니다. (${r.seconds.toFixed(1)}초)` } : { tone: 'err', text: `연결하지 못했습니다. ${r.error ?? ''}` });
     setTesting(false);
     onChange();
   };
 
   return (
-    <div className={`provider${p.enabled ? ' on' : ''}${usable ? '' : ' unavailable'}`}>
-      <div className="provider-head">
-        <label>
-          <input type="checkbox" checked={p.enabled} disabled={!usable} onChange={(e) => save({ enabled: e.target.checked })} />
-          <b>{p.label}</b>
-        </label>
-        {p.kind !== 'api' && <span className={`badge ${p.installed ? 'ok' : ''}`}>{p.installed ? '설치됨' : '설치 안 됨'}</span>}
-        {p.isDefault && <span className="badge ok">기본</span>}
-        <span className="spacer" />
-        {p.enabled && !p.isDefault && (
-          <button className="btn" onClick={() => aiApi.setDefault(p.id).then(onChange)}>
-            기본으로
-          </button>
-        )}
-        {usable && (
-          <button className="btn" onClick={test} disabled={testing}>
-            연결 테스트
-          </button>
-        )}
-      </div>
-      <div className="provider-meta">
-        {p.plan}
-        {p.link && (
-          <>
-            {' · '}
-            <a href={p.link} target="_blank" rel="noopener noreferrer">
-              안내
-            </a>
-          </>
-        )}
-      </div>
-      {!usable && <div className="provider-meta">설치: {p.setup}</div>}
-      {p.caution && <div className="provider-caution">⚠ {p.caution}</div>}
-      {usable && (
-        <div className="provider-fields">
-          <input placeholder={`모델 (비우면 ${p.defaultModel ?? '기본값'})`} value={model} onChange={(e) => setModel(e.target.value)} onBlur={() => model !== (p.model ?? '') && save({ model })} />
-          {p.kind === 'api' && (
-            <>
-              {(p.id === 'custom-openai' || p.id === 'ollama' || p.id === 'lmstudio') && (
-                <input placeholder="서버 주소 (https://…/v1)" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} onBlur={() => baseUrl !== (p.baseUrl ?? '') && save({ baseUrl })} />
-              )}
+    <div className="dym-provider">
+      <label className="hk-switch hk-switch--row">
+        <input type="checkbox" role="switch" checked={p.enabled} disabled={!usable} onChange={(e) => toggle(e.target.checked)} />
+        <span>
+          <span className="dym-provider__name">
+            {p.label}
+            {p.kind !== 'api' && (
+              <span className={`hk-badge${p.installed ? ' hk-badge--success' : ''}`}>{p.installed ? '설치됨' : '설치 안 됨'}</span>
+            )}
+            {p.isDefault && <span className="hk-badge hk-badge--accent">기본</span>}
+          </span>
+          <span className="hk-row-desc">
+            {p.plan}
+            {!usable && ` · 설치: ${p.setup}`}
+          </span>
+        </span>
+      </label>
+      {p.caution && (
+        <p className="hk-text-ui hk-text-warning dym-provider__note">
+          <Icon name="alert" small /> {p.caution}
+        </p>
+      )}
+      {open && (
+        <div className="hk-stack dym-provider__body">
+          <div className="dym-two">
+            <div className="hk-field">
+              <label className="hk-label" htmlFor={`${id}-model`}>
+                모델 <span className="hk-label__optional">(선택)</span>
+              </label>
               <input
-                type="password"
-                autoComplete="off"
-                placeholder={p.hasKey ? '저장된 키 있음 (바꾸려면 입력)' : p.needsKey ? 'API 키' : 'API 키 (필요 없으면 비움)'}
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                onBlur={() => apiKey && save({ apiKey }).then(() => setApiKey(''))}
+                className="hk-input"
+                id={`${id}-model`}
+                value={model}
+                placeholder={p.defaultModel ?? '기본값'}
+                onChange={(e) => setModel(e.target.value)}
+                onBlur={() => model !== (p.model ?? '') && void save({ model }, '모델을 저장했습니다.')}
               />
-            </>
+            </div>
+            {p.kind === 'api' && (
+              <div className="hk-field">
+                <label className="hk-label" htmlFor={`${id}-key`}>
+                  API 키 {!p.needsKey && <span className="hk-label__optional">(선택)</span>}
+                </label>
+                <input
+                  ref={keyRef}
+                  className="hk-input"
+                  id={`${id}-key`}
+                  type="password"
+                  autoComplete="off"
+                  value={apiKey}
+                  placeholder={p.hasKey ? '저장된 키 있음' : ''}
+                  aria-describedby={`${id}-key-help`}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  onBlur={() => apiKey && p.enabled && void save({ apiKey }, 'API 키를 저장했습니다.').then(() => setApiKey(''))}
+                />
+                <p className="hk-help" id={`${id}-key-help`}>
+                  {p.hasKey ? '바꾸려면 새 키를 입력합니다.' : '이 컴퓨터에만 저장합니다.'}
+                </p>
+              </div>
+            )}
+          </div>
+          {p.kind === 'api' && custom && (
+            <div className="hk-field">
+              <label className="hk-label" htmlFor={`${id}-url`}>
+                서버 주소
+              </label>
+              <input
+                className="hk-input"
+                id={`${id}-url`}
+                value={baseUrl}
+                placeholder="https://…/v1"
+                onChange={(e) => setBaseUrl(e.target.value)}
+                onBlur={() => baseUrl !== (p.baseUrl ?? '') && void save({ baseUrl }, '서버 주소를 저장했습니다.')}
+              />
+            </div>
           )}
+          <div className="hk-cluster">
+            <button className="hk-btn hk-btn--sm" type="button" onClick={() => void test()} aria-busy={testing || undefined}>
+              연결 테스트
+            </button>
+            {p.enabled && !p.isDefault && (
+              <button className="hk-btn hk-btn--sm hk-btn--ghost" type="button" onClick={() => void aiApi.setDefault(p.id).then(onChange)}>
+                기본으로 쓰기
+              </button>
+            )}
+            {p.link && (
+              <a className="hk-btn hk-btn--sm hk-btn--ghost" href={p.link} target="_blank" rel="noopener noreferrer">
+                <Icon name="external" small />
+                안내
+              </a>
+            )}
+          </div>
         </div>
       )}
-      {status && <div className={`provider-status${status.startsWith('실패') ? ' err' : ''}`}>{status}</div>}
+      {status && (
+        <p
+          className={`hk-text-ui ${status.tone === 'err' ? 'hk-text-danger' : status.tone === 'ok' ? 'hk-text-success' : 'hk-text-muted'} dym-provider__note`}
+          role={status.tone === 'err' ? 'alert' : 'status'}
+        >
+          {status.text}
+        </p>
+      )}
     </div>
   );
 }
 
 export function Settings({ info, providers, onChange }: { info: ServerInfo | null; providers: ProviderView[]; onChange: () => void }) {
   const [showAll, setShowAll] = useState(false);
+  const hiddenCount = providers.filter((p) => p.kind !== 'api' && !p.installed && !p.enabled).length;
   return (
-    <div className="settings">
-      <h2>설정</h2>
-      {info && (
-        <dl>
-          <dt>버전</dt>
-          <dd>{info.version}</dd>
-          <dt>접속 주소</dt>
-          <dd>{info.host}</dd>
-          <dt>인증</dt>
-          <dd>{info.auth ? '접속 토큰 사용' : '없음 (이 컴퓨터에서만 접속 가능)'}</dd>
-          <dt>데이터 위치</dt>
-          <dd>
-            <code>{info.dataDir}</code>
-          </dd>
-        </dl>
-      )}
-      <h2 className="mt">AI 연결</h2>
-      <p className="muted">
-        이력서와 공고 내용이 선택한 제공자로 전송됩니다. CLI 제공자는 빈 임시 폴더에서 도구를 끈 채 실행되며, 파일 읽기·쓰기와 명령 실행 요청은 모두 거절합니다.
-      </p>
-      <label className="muted small">
-        <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} /> 설치되지 않은 CLI도 모두 보기
-      </label>
-      {GROUPS.map((g) => {
-        const rows = providers.filter((p) => p.kind === g.kind && (showAll || g.kind === 'api' || p.installed || p.enabled));
-        if (!rows.length) return null;
-        return (
-          <section key={g.kind} className="provider-group">
-            <h3>{g.title}</h3>
-            <p className="muted small">{g.note}</p>
-            {rows.map((p) => (
-              <ProviderRow key={p.id} p={p} onChange={onChange} />
-            ))}
+    <div className="hk-content">
+      <div className="hk-page-header">
+        <div className="hk-page-header__text">
+          <h1>설정</h1>
+          <p className="hk-page-header__desc">AI 연결과 이 컴퓨터의 데이터 위치를 확인합니다.</p>
+        </div>
+      </div>
+
+      <div className="hk-stack hk-prose-width dym-settings">
+        <section className="hk-panel" aria-labelledby="s-ai">
+          <h2 className="hk-panel__title" id="s-ai">
+            AI 연결
+          </h2>
+          <p className="hk-text-ui hk-text-muted">
+            이력서와 공고 내용이 선택한 제공자로 전송됩니다. CLI 제공자는 빈 임시 폴더에서 도구를 끈 채 실행되며, 파일 읽기·쓰기와 명령 실행 요청은 모두 거절합니다.
+          </p>
+          {hiddenCount > 0 && (
+            <label className="hk-switch hk-switch--row">
+              <input type="checkbox" role="switch" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
+              <span>
+                설치되지 않은 CLI도 보기<span className="hk-row-desc">설치 방법과 함께 {hiddenCount}개를 더 보여 줍니다.</span>
+              </span>
+            </label>
+          )}
+        </section>
+
+        {GROUPS.map((g) => {
+          const rows = providers.filter((p) => p.kind === g.kind && (showAll || g.kind === 'api' || p.installed || p.enabled));
+          if (!rows.length) return null;
+          return (
+            <section key={g.kind} className="hk-panel" aria-labelledby={`s-${g.kind}`}>
+              <h2 className="hk-panel__title" id={`s-${g.kind}`}>
+                {g.title}
+              </h2>
+              <p className="hk-text-ui hk-text-muted">{g.note}</p>
+              <div className="hk-stack hk-gap-0">
+                {rows.map((p) => (
+                  <ProviderRow key={p.id} p={p} onChange={onChange} />
+                ))}
+              </div>
+            </section>
+          );
+        })}
+
+        {info && (
+          <section className="hk-panel" aria-labelledby="s-info">
+            <h2 className="hk-panel__title" id="s-info">
+              이 컴퓨터
+            </h2>
+            <ul className="hk-list">
+              <li className="hk-list__item">
+                <div className="hk-list__main">
+                  <span className="hk-list__meta">버전</span>
+                  <span className="hk-list__title">{info.version}</span>
+                </div>
+              </li>
+              <li className="hk-list__item">
+                <div className="hk-list__main">
+                  <span className="hk-list__meta">접속 주소</span>
+                  <span className="hk-list__title">{info.host}</span>
+                </div>
+              </li>
+              <li className="hk-list__item">
+                <div className="hk-list__main">
+                  <span className="hk-list__meta">인증</span>
+                  <span className="hk-list__title">{info.auth ? '접속 토큰 사용' : '없음 (이 컴퓨터에서만 접속할 수 있습니다)'}</span>
+                </div>
+              </li>
+              <li className="hk-list__item">
+                <div className="hk-list__main">
+                  <span className="hk-list__meta">데이터 위치</span>
+                  <code className="hk-list__title dym-code">{info.dataDir}</code>
+                </div>
+              </li>
+            </ul>
           </section>
-        );
-      })}
+        )}
+      </div>
     </div>
   );
 }

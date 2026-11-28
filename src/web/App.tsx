@@ -6,78 +6,187 @@ import { ProfileView } from './profile/ProfileView';
 import { ResumeView } from './ResumeView';
 import { Settings } from './Settings';
 import { TrackerView } from './tracker/TrackerView';
+import { DialogProvider } from './ui/dialogs';
+import { Icon, IconSprite, type IconName } from './ui/Icon';
+import { loadHk } from './ui/hk';
+import { go, href, useRoute, type Page } from './ui/route';
 import { useWorkspace } from './workspace';
 
-type Tab = 'jobs' | 'resume' | 'tracker' | 'profile' | 'settings';
-
-const TABS: { id: Tab; label: string; icon: string }[] = [
-  { id: 'jobs', label: '공고', icon: '📋' },
-  { id: 'resume', label: '이력서', icon: '📄' },
-  { id: 'tracker', label: '지원 현황', icon: '📌' },
-  { id: 'profile', label: '내 경력', icon: '🧠' },
+const NAV: { page: Page; label: string; icon: IconName }[] = [
+  { page: 'resume', label: '이력서', icon: 'file' },
+  { page: 'jobs', label: '공고', icon: 'briefcase' },
+  { page: 'tracker', label: '지원 현황', icon: 'chart' },
+  { page: 'profile', label: '내 경력', icon: 'user' },
 ];
 
+const TITLES: Record<Page, string> = {
+  resume: '이력서',
+  jobs: '공고',
+  tracker: '지원 현황',
+  profile: '내 경력',
+  settings: '설정',
+};
+
+function NavItem({ page, label, icon, current, count }: { page: Page; label: string; icon: IconName; current: boolean; count?: number }) {
+  return (
+    <li>
+      <a className="hk-nav__item" href={href(page)} aria-current={current ? 'page' : undefined}>
+        <Icon name={icon} />
+        <span className="hk-nav__text">{label}</span>
+        {count ? (
+          <span className="hk-nav__count" aria-label={`검토할 제안 ${count}건`}>
+            {count}
+          </span>
+        ) : null}
+      </a>
+    </li>
+  );
+}
+
 export function App() {
-  const [tab, setTab] = useState<Tab>('resume');
+  return (
+    <DialogProvider>
+      <Shell />
+    </DialogProvider>
+  );
+}
+
+function Shell() {
+  const route = useRoute();
   const [info, setInfo] = useState<ServerInfo | null>(null);
-  /** 공고 탭에서 고른 맞춤 대상 공고 */
+  /** 공고 화면에서 고른 맞춤 대상 공고 */
   const [jobId, setJobId] = useState<string | null>(null);
+  /** 내 경력에서 편집 중인 이력서 이름 (머리글 경로에 쓴다) */
+  const [profileTitle, setProfileTitle] = useState<string | null>(null);
   const ws = useWorkspace(jobId);
 
+  // 셸이 그려진 뒤 hk.js(드로어, 채팅 시트, 대화상자, 토스트)를 붙인다.
   useEffect(() => {
+    void loadHk();
     api.info().then(setInfo).catch(() => setInfo(null));
   }, []);
 
-  // 다른 탭에서 이력서를 만들거나 고쳤을 수 있으니 이력서 탭으로 돌아오면 다시 읽는다.
+  // 다른 화면에서 이력서를 만들거나 고쳤을 수 있으니 이력서 화면으로 돌아오면 다시 읽는다.
   const { reloadList, selectResume, record } = ws;
   useEffect(() => {
-    if (tab !== 'resume') return;
+    if (route.page !== 'resume') return;
     reloadList().then((rs) => {
       const keep = record && rs.some((r) => r.id === record.id) ? record.id : rs[0]?.id;
       if (keep) selectResume(keep);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab]);
+  }, [route.page]);
+
+  useEffect(() => {
+    document.title = `${TITLES[route.page]} · 등용문`;
+  }, [route.page]);
+
+  const crumb = route.page === 'profile' && profileTitle ? profileTitle : null;
 
   return (
-    <div className="layout">
-      <nav className="nav">
-        <div className="logo">
-          등용문
-          <span>DYM</span>
-        </div>
-        {TABS.map((t) => (
-          <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
-            <span className="icon">{t.icon}</span>
-            {t.label}
-            {t.id === 'resume' && ws.pending.length > 0 && <span className="dot">{ws.pending.length}</span>}
-          </button>
-        ))}
-        <div className="spacer" />
-        <button className={tab === 'settings' ? 'on' : ''} onClick={() => setTab('settings')}>
-          <span className="icon">⚙️</span>설정
-        </button>
-      </nav>
+    <>
+      <IconSprite />
+      <div className="hk-shell" data-hk-shell>
+        <a className="hk-skip-link" href="#main">
+          본문으로 건너뛰기
+        </a>
 
-      <main className="main">
-        {tab === 'resume' && <ResumeView ws={ws} onClearJob={() => setJobId(null)} />}
-        {tab === 'jobs' && (
-          <JobsView
-            onTailor={(id) => {
-              setJobId(id);
-              setTab('resume');
-            }}
-          />
-        )}
-        {tab === 'tracker' && <TrackerView />}
-        {/* 편집 중인 내용이 탭 이동으로 사라지지 않도록 항상 띄워 두고 숨긴다. */}
-        <div className="tab-keep" hidden={tab !== 'profile'}>
-          <ProfileView />
+        <div className="hk-sidebar" id="hk-sidebar" data-hk-drawer-label="메뉴">
+          <div className="hk-sidebar__header">
+            <a className="hk-sidebar__brand" href={href('resume')}>
+              <span className="hk-sidebar__mark" aria-hidden="true">
+                등
+              </span>
+              등용문
+            </a>
+            <button className="hk-btn hk-btn--icon" type="button" data-hk-action="nav-close" aria-label="메뉴 닫기">
+              <Icon name="x" />
+            </button>
+          </div>
+          <nav className="hk-sidebar__body" aria-label="주 메뉴">
+            <ul className="hk-nav">
+              {NAV.map((n) => (
+                <NavItem key={n.page} {...n} current={route.page === n.page} count={n.page === 'resume' ? ws.pending.length : undefined} />
+              ))}
+            </ul>
+          </nav>
+          <div className="hk-sidebar__footer">
+            <ul className="hk-nav">
+              <NavItem page="settings" label="설정" icon="settings" current={route.page === 'settings'} />
+            </ul>
+            <button className="hk-nav__item" type="button" data-hk-action="theme-toggle" aria-pressed="false">
+              <Icon name="moon" />
+              <span className="hk-nav__text">다크 모드</span>
+            </button>
+          </div>
         </div>
-        {tab === 'settings' && <Settings info={info} providers={ws.providers} onChange={ws.reloadProviders} />}
-      </main>
+        <div className="hk-scrim" aria-hidden="true" />
 
-      <ChatPanel ws={ws} active={tab === 'resume'} onOpenSettings={() => setTab('settings')} />
-    </div>
+        <main className="hk-main" id="main">
+          <header className="hk-main__header">
+            <button
+              className="hk-btn hk-btn--icon"
+              type="button"
+              data-hk-action="nav-toggle"
+              aria-controls="hk-sidebar"
+              aria-expanded="true"
+              data-hk-label-open="메뉴 접기"
+              data-hk-label-closed="메뉴 열기"
+              aria-label="메뉴"
+              data-hk-tooltip=""
+            >
+              <Icon name="menu" />
+            </button>
+            <span className="hk-main__title">
+              {crumb ? (
+                <>
+                  <a className="hk-main__crumb" href={href('profile')}>
+                    {TITLES.profile}
+                  </a>
+                  {crumb}
+                </>
+              ) : (
+                TITLES[route.page]
+              )}
+            </span>
+            <div className="hk-main__actions">
+              <button
+                className="hk-btn hk-btn--icon"
+                type="button"
+                data-hk-action="chat-toggle"
+                aria-controls="hk-chat"
+                aria-expanded="true"
+                data-hk-label-open="채팅 닫기"
+                data-hk-label-closed="채팅 열기"
+                aria-label="채팅"
+                data-hk-tooltip=""
+              >
+                <Icon name="panel-right" />
+              </button>
+            </div>
+          </header>
+          <div className="hk-main__body">
+            {route.page === 'resume' && <ResumeView ws={ws} onClearJob={() => setJobId(null)} />}
+            {route.page === 'jobs' && (
+              <JobsView
+                selectedId={route.sub}
+                onTailor={(id) => {
+                  setJobId(id);
+                  go('resume');
+                }}
+              />
+            )}
+            {route.page === 'tracker' && <TrackerView />}
+            {/* 편집 중인 내용이 화면 이동으로 사라지지 않도록 항상 띄워 두고 숨긴다. */}
+            <div hidden={route.page !== 'profile'}>
+              <ProfileView sub={route.page === 'profile' ? route.sub : undefined} onTitle={setProfileTitle} />
+            </div>
+            {route.page === 'settings' && <Settings info={info} providers={ws.providers} onChange={ws.reloadProviders} />}
+          </div>
+        </main>
+
+        <ChatPanel ws={ws} active={route.page === 'resume'} />
+      </div>
+    </>
   );
 }

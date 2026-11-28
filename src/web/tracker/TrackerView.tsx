@@ -1,16 +1,26 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useDialogs } from '../ui/dialogs';
+import { FormDialog } from '../ui/FormDialog';
+import { Icon } from '../ui/Icon';
+import { toast } from '../ui/hk';
+import { ErrorBanner } from '../ui/parts';
+import { href } from '../ui/route';
 import { APPLICATION_STATUSES, errorMessage, jobsApi, type Application, type ApplicationStatus } from '../jobs/api';
 
-const COLUMN_CLASS: Partial<Record<ApplicationStatus, string>> = {
-  '최종 합격': 'jb-col jb-col-won',
-  불합격: 'jb-col jb-col-lost',
-  보류: 'jb-col jb-col-hold',
-};
+const DONE: ApplicationStatus[] = ['최종 합격', '불합격', '보류'];
+const INTERVIEW: ApplicationStatus[] = ['1차 면접', '2차 면접'];
+
+function StatusBadge({ status }: { status: ApplicationStatus }) {
+  const tone = status === '최종 합격' ? ' hk-badge--success' : status === '불합격' ? ' hk-badge--danger' : status === '보류' ? ' hk-badge--warning' : '';
+  return <span className={`hk-badge${tone}`}>{status}</span>;
+}
 
 export function TrackerView() {
   const [items, setItems] = useState<Application[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [filter, setFilter] = useState<ApplicationStatus | 'all'>('all');
+  const [editing, setEditing] = useState<Application | null>(null);
 
   async function load() {
     try {
@@ -27,161 +37,214 @@ export function TrackerView() {
     void load();
   }, []);
 
-  function replace(next: Application) {
-    setItems((rows) => rows.map((row) => (row.id === next.id ? next : row)));
-  }
-
-  function remove(id: string) {
-    setItems((rows) => rows.filter((row) => row.id !== id));
-  }
+  const counts = useMemo(() => {
+    const m = new Map<ApplicationStatus, number>();
+    for (const a of items) m.set(a.status, (m.get(a.status) ?? 0) + 1);
+    return m;
+  }, [items]);
+  const active = items.filter((a) => !DONE.includes(a.status)).length;
+  const interviews = items.filter((a) => INTERVIEW.includes(a.status)).length;
+  const shown = filter === 'all' ? items : items.filter((a) => a.status === filter);
 
   return (
-    <div className="jb-view">
-      <div className="jb-toolbar">
-        <h2 className="jb-heading">지원 현황</h2>
-        <span className="jb-hint">{loading ? '불러오는 중…' : `${items.length}건`}</span>
-        <button type="button" className="jb-btn" onClick={() => void load()}>
-          새로고침
-        </button>
-      </div>
-      {error && (
-        <div className="jb-banner jb-banner-error" role="alert">
-          <span>{error}</span>
-          <button type="button" onClick={() => setError(null)} aria-label="닫기">
-            ×
+    <div className="hk-content">
+      <div className="hk-page-header">
+        <div className="hk-page-header__text">
+          <h1>지원 현황</h1>
+          <p className="hk-page-header__desc">지원한 회사를 단계별로 관리합니다. 공고 화면에서 「지원 현황에 추가」를 누르면 여기에 들어옵니다.</p>
+        </div>
+        <div className="hk-page-header__actions">
+          <button type="button" className="hk-btn" onClick={() => void load()}>
+            <Icon name="refresh" small />
+            새로고침
           </button>
         </div>
-      )}
-      {!loading && items.length === 0 && (
-        <p className="jb-hint jb-pad">아직 지원 기록이 없습니다. 공고 탭에서 「지원 현황에 추가」를 누르세요.</p>
-      )}
-      <div className="jb-board">
-        {APPLICATION_STATUSES.map((status) => {
-          const cards = items.filter((row) => row.status === status);
-          return (
-            <section key={status} className={COLUMN_CLASS[status] ?? 'jb-col'}>
-              <header className="jb-col-head">
-                <h3>{status}</h3>
-                <span className="jb-count">{cards.length}</span>
-              </header>
-              <div className="jb-col-body">
-                {cards.length === 0 && <p className="jb-empty">없음</p>}
-                {cards.map((app) => (
-                  <TrackerCard key={app.id} app={app} onChange={replace} onDelete={remove} onError={setError} />
-                ))}
-              </div>
-            </section>
-          );
-        })}
       </div>
+
+      {error && <ErrorBanner message={error} onClose={() => setError(null)} />}
+
+      <div className="hk-grid dym-kpis">
+        <div className="hk-card">
+          <p className="hk-card__meta">전체 지원</p>
+          <p className="hk-card__value">{items.length}건</p>
+        </div>
+        <div className="hk-card">
+          <p className="hk-card__meta">진행 중</p>
+          <p className="hk-card__value">{active}건</p>
+        </div>
+        <div className="hk-card">
+          <p className="hk-card__meta">면접 단계</p>
+          <p className="hk-card__value">{interviews}건</p>
+        </div>
+        <div className="hk-card">
+          <p className="hk-card__meta">최종 합격</p>
+          <p className="hk-card__value">{counts.get('최종 합격') ?? 0}건</p>
+        </div>
+      </div>
+
+      <section className="hk-panel" aria-labelledby="apps-title">
+        <div className="hk-panel__header">
+          <h2 className="hk-panel__title" id="apps-title">
+            지원 기록
+          </h2>
+        </div>
+        <div className="hk-chips" role="group" aria-label="단계로 거르기">
+          <button type="button" className="hk-chip" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>
+            전체 {items.length}
+          </button>
+          {APPLICATION_STATUSES.filter((s) => counts.get(s)).map((s) => (
+            <button key={s} type="button" className="hk-chip" aria-pressed={filter === s} onClick={() => setFilter(s)}>
+              {s} {counts.get(s)}
+            </button>
+          ))}
+        </div>
+        {loading ? (
+          <div className="hk-stack hk-gap-2" aria-hidden="true">
+            <span className="hk-skeleton dym-w-70" />
+            <span className="hk-skeleton dym-w-90" />
+          </div>
+        ) : shown.length === 0 ? (
+          <div className="hk-empty">
+            <Icon name="chart" />
+            <h3 className="hk-empty__title">아직 지원 기록이 없습니다</h3>
+            <p className="hk-empty__desc">공고 화면에서 「지원 현황에 추가」를 누르면 단계와 다음 할 일을 여기에서 관리할 수 있습니다.</p>
+            <div className="hk-empty__actions">
+              <a className="hk-btn" href={href('jobs')}>
+                공고 보러 가기
+              </a>
+            </div>
+          </div>
+        ) : (
+          <ul className="hk-list">
+            {shown.map((app) => (
+              <li key={app.id} className="hk-list__item">
+                <div className="hk-list__main">
+                  <span className="hk-list__title">{app.company}</span>
+                  <span className="hk-list__meta dym-clamp">{app.title}</span>
+                  {(app.appliedAt || app.nextStep) && (
+                    <span className="hk-list__meta">{[app.appliedAt && `지원일 ${app.appliedAt}`, app.nextStep && `다음: ${app.nextStep}`].filter(Boolean).join(' · ')}</span>
+                  )}
+                </div>
+                <StatusBadge status={app.status} />
+                <button className="hk-btn hk-btn--icon" type="button" aria-label={`${app.company} 지원 기록 편집`} data-hk-tooltip="" onClick={() => setEditing(app)}>
+                  <Icon name="pencil" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {editing && (
+        <EditDialog
+          app={editing}
+          onClose={() => setEditing(null)}
+          onSaved={(next) => {
+            setItems((rows) => rows.map((row) => (row.id === next.id ? next : row)));
+            setEditing(null);
+            toast('지원 기록을 저장했습니다.');
+          }}
+          onDeleted={(id) => {
+            setItems((rows) => rows.filter((row) => row.id !== id));
+            setEditing(null);
+            toast('지원 기록을 삭제했습니다.');
+          }}
+        />
+      )}
     </div>
   );
 }
 
-function TrackerCard({
+function EditDialog({
   app,
-  onChange,
-  onDelete,
-  onError,
+  onClose,
+  onSaved,
+  onDeleted,
 }: {
   app: Application;
-  onChange: (next: Application) => void;
-  onDelete: (id: string) => void;
-  onError: (message: string) => void;
+  onClose: () => void;
+  onSaved: (next: Application) => void;
+  onDeleted: (id: string) => void;
 }) {
+  const dialogs = useDialogs();
+  const [status, setStatus] = useState<ApplicationStatus>(app.status);
   const [note, setNote] = useState(app.note);
   const [nextStep, setNextStep] = useState(app.nextStep);
   const [appliedAt, setAppliedAt] = useState(app.appliedAt ?? '');
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    setNote(app.note);
-    setNextStep(app.nextStep);
-    setAppliedAt(app.appliedAt ?? '');
-  }, [app]);
-
-  const index = APPLICATION_STATUSES.indexOf(app.status);
-  const prev = index > 0 ? APPLICATION_STATUSES[index - 1] : null;
-  const next = index >= 0 && index < APPLICATION_STATUSES.length - 1 ? APPLICATION_STATUSES[index + 1] : null;
-  const dirty = note !== app.note || nextStep !== app.nextStep || (appliedAt || null) !== app.appliedAt;
-
-  async function move(status: ApplicationStatus) {
-    if (status === app.status || busy) return;
+  async function save(e: FormEvent) {
+    e.preventDefault();
     setBusy(true);
+    setError(null);
     try {
-      onChange(await jobsApi.patchApplication(app.id, { status }));
+      onSaved(await jobsApi.patchApplication(app.id, { status, note, nextStep, appliedAt: appliedAt || null }));
     } catch (err) {
-      onError(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function save() {
-    setBusy(true);
-    try {
-      onChange(await jobsApi.patchApplication(app.id, { note, nextStep, appliedAt: appliedAt || null }));
-    } catch (err) {
-      onError(errorMessage(err));
-    } finally {
+      setError(errorMessage(err));
       setBusy(false);
     }
   }
 
   async function remove() {
-    if (!window.confirm(`「${app.company}」 ${app.title} 지원 기록을 삭제할까요?`)) return;
+    const ok = await dialogs.confirm({
+      title: '지원 기록을 삭제할까요?',
+      body: `「${app.company}」 ${app.title} 지원 기록과 메모를 삭제합니다. 공고는 남습니다.`,
+      action: '삭제',
+      danger: true,
+    });
+    if (!ok) return;
     setBusy(true);
     try {
       await jobsApi.deleteApplication(app.id);
-      onDelete(app.id);
+      onDeleted(app.id);
     } catch (err) {
-      onError(errorMessage(err));
+      setError(errorMessage(err));
       setBusy(false);
     }
   }
 
   return (
-    <article className="jb-tcard">
-      <strong className="jb-company">{app.company}</strong>
-      <p className="jb-title">{app.title}</p>
-      <div className="jb-moves">
-        <button type="button" className="jb-btn jb-mini" disabled={!prev || busy} onClick={() => prev && void move(prev)}>
-          ← {prev ?? '이전'}
-        </button>
-        <button type="button" className="jb-btn jb-mini" disabled={!next || busy} onClick={() => next && void move(next)}>
-          {next ?? '다음'} →
+    <FormDialog open title={`${app.company} 지원 기록`} submitLabel="변경 사항 저장" busy={busy} error={error} onClose={onClose} onSubmit={(e) => void save(e)}>
+      <p>{app.title}</p>
+      <div className="hk-field">
+        <label className="hk-label" htmlFor="app-status">
+          단계
+        </label>
+        <div className="hk-select">
+          <select id="app-status" value={status} onChange={(e) => setStatus(e.target.value as ApplicationStatus)}>
+            {APPLICATION_STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+      <div className="hk-field">
+        <label className="hk-label" htmlFor="app-date">
+          지원일 <span className="hk-label__optional">(선택)</span>
+        </label>
+        <input className="hk-input" id="app-date" type="date" value={appliedAt} onChange={(e) => setAppliedAt(e.target.value)} />
+      </div>
+      <div className="hk-field">
+        <label className="hk-label" htmlFor="app-next">
+          다음 할 일 <span className="hk-label__optional">(선택)</span>
+        </label>
+        <input className="hk-input" id="app-next" maxLength={500} value={nextStep} placeholder="예: 12/3 1차 면접" onChange={(e) => setNextStep(e.target.value)} />
+      </div>
+      <div className="hk-field">
+        <label className="hk-label" htmlFor="app-note">
+          메모 <span className="hk-label__optional">(선택)</span>
+        </label>
+        <textarea className="hk-textarea" id="app-note" maxLength={5000} value={note} onChange={(e) => setNote(e.target.value)} />
+      </div>
+      <div>
+        <button className="hk-btn hk-btn--danger-subtle hk-btn--sm" type="button" disabled={busy} onClick={() => void remove()}>
+          <Icon name="trash" small />
+          지원 기록 삭제
         </button>
       </div>
-      <label className="jb-field">
-        단계
-        <select value={app.status} disabled={busy} onChange={(e) => void move(e.target.value as ApplicationStatus)}>
-          {APPLICATION_STATUSES.map((status) => (
-            <option key={status} value={status}>
-              {status}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="jb-field">
-        지원일
-        <input type="date" value={appliedAt} onChange={(e) => setAppliedAt(e.target.value)} />
-      </label>
-      <label className="jb-field">
-        다음 할 일
-        <input maxLength={500} value={nextStep} placeholder="예: 12/3 면접" onChange={(e) => setNextStep(e.target.value)} />
-      </label>
-      <label className="jb-field">
-        메모
-        <textarea maxLength={5000} rows={3} value={note} onChange={(e) => setNote(e.target.value)} />
-      </label>
-      <div className="jb-actions">
-        <button type="button" className="jb-btn jb-primary" disabled={!dirty || busy} onClick={() => void save()}>
-          저장
-        </button>
-        <button type="button" className="jb-btn jb-danger" disabled={busy} onClick={() => void remove()}>
-          삭제
-        </button>
-      </div>
-    </article>
+    </FormDialog>
   );
 }

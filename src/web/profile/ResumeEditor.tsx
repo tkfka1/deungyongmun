@@ -1,5 +1,8 @@
 // 이력서 구조 편집 폼. 글자를 고쳐도 id는 그대로 둔다 (체크·메모·AI 제안이 id를 가리킨다).
+import { useId, type ReactNode } from 'react';
 import type { Basics, Entry, Resume, Section, SectionKind } from '../../shared/resume.js';
+import { useDialogs } from '../ui/dialogs';
+import { Icon } from '../ui/Icon';
 
 export const KIND_LABELS: Record<SectionKind, string> = {
   summary: '자기소개',
@@ -25,31 +28,48 @@ function move<T>(list: T[], i: number, dir: -1 | 1): void {
 interface Props {
   data: Resume;
   onChange: (data: Resume) => void;
+  /** 기본 정보 패널 맨 위에 넣을 필드 (이력서 이름) */
+  head?: ReactNode;
 }
 
-function Tools({ index, length, onMove, onRemove, label }: {
-  index: number;
-  length: number;
-  onMove: (dir: -1 | 1) => void;
-  onRemove: () => void;
-  label: string;
-}) {
+function Tools({ index, length, onMove, onRemove, label }: { index: number; length: number; onMove: (dir: -1 | 1) => void; onRemove: () => void; label: string }) {
   return (
-    <span className="pf-tools">
-      <button type="button" className="pf-icon" onClick={() => onMove(-1)} disabled={index === 0} aria-label={`${label} 위로`} title="위로">
-        ↑
+    <span className="dym-tools">
+      <button type="button" className="hk-btn hk-btn--icon hk-btn--sm" onClick={() => onMove(-1)} disabled={index === 0} aria-label={`${label} 위로 옮기기`} data-hk-tooltip="">
+        <Icon name="chevron-up" small />
       </button>
-      <button type="button" className="pf-icon" onClick={() => onMove(1)} disabled={index === length - 1} aria-label={`${label} 아래로`} title="아래로">
-        ↓
+      <button
+        type="button"
+        className="hk-btn hk-btn--icon hk-btn--sm"
+        onClick={() => onMove(1)}
+        disabled={index === length - 1}
+        aria-label={`${label} 아래로 옮기기`}
+        data-hk-tooltip=""
+      >
+        <Icon name="chevron-down" small />
       </button>
-      <button type="button" className="pf-icon pf-danger" onClick={onRemove} aria-label={`${label} 삭제`} title="삭제">
-        ×
+      <button type="button" className="hk-btn hk-btn--icon hk-btn--sm" onClick={onRemove} aria-label={`${label} 삭제`} data-hk-tooltip="">
+        <Icon name="trash" small />
       </button>
     </span>
   );
 }
 
-export function ResumeEditor({ data, onChange }: Props) {
+function Field({ id, label, optional, children }: { id: string; label: string; optional?: boolean; children: ReactNode }) {
+  return (
+    <div className="hk-field">
+      <label className="hk-label" htmlFor={id}>
+        {label} {optional && <span className="hk-label__optional">(선택)</span>}
+      </label>
+      {children}
+    </div>
+  );
+}
+
+export function ResumeEditor({ data, onChange, head }: Props) {
+  const uid = useId();
+  const dialogs = useDialogs();
+
   /** 복사본을 고쳐서 넘긴다. */
   const edit = (fn: (d: Resume) => void) => {
     const d = structuredClone(data);
@@ -66,205 +86,264 @@ export function ResumeEditor({ data, onChange }: Props) {
   const sectionAt = (d: Resume, si: number) => d.sections[si]!;
   const entryAt = (d: Resume, si: number, ei: number) => d.sections[si]!.entries[ei]!;
 
-  const confirmRemove = (what: string, hasContent: boolean) => !hasContent || window.confirm(`${what}을(를) 삭제할까요?`);
+  const confirmRemove = async (what: string, hasContent: boolean, then: () => void) => {
+    if (hasContent) {
+      const ok = await dialogs.confirm({
+        title: `${what}을(를) 삭제할까요?`,
+        body: '저장하기 전에는 이력서에 반영되지 않습니다. 저장하지 않고 나가면 되돌릴 수 있습니다.',
+        action: '삭제',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    then();
+  };
 
   return (
-    <div className="pf-form">
-      <fieldset className="pf-card">
-        <legend>기본 정보</legend>
-        <div className="pf-grid">
-          <label>
-            이름
-            <input value={data.basics.name} onChange={(e) => edit((d) => void (d.basics.name = e.target.value))} />
-          </label>
-          <label>
-            한 줄 소개
-            <input value={data.basics.headline ?? ''} placeholder="예: 백엔드 개발자 · 경력 4년" onChange={(e) => setBasic('headline', e.target.value)} />
-          </label>
-          <label>
-            이메일
-            <input type="email" value={data.basics.email ?? ''} onChange={(e) => setBasic('email', e.target.value)} />
-          </label>
-          <label>
-            전화번호
-            <input value={data.basics.phone ?? ''} onChange={(e) => setBasic('phone', e.target.value)} />
-          </label>
+    <>
+      <section className="hk-panel" aria-labelledby={`${uid}-basics`}>
+        <h2 className="hk-panel__title" id={`${uid}-basics`}>
+          기본 정보
+        </h2>
+        {head}
+        <div className="dym-two">
+          <Field id={`${uid}-name`} label="이름">
+            <input className="hk-input" id={`${uid}-name`} value={data.basics.name} autoComplete="name" onChange={(e) => edit((d) => void (d.basics.name = e.target.value))} />
+          </Field>
+          <Field id={`${uid}-headline`} label="한 줄 소개" optional>
+            <input
+              className="hk-input"
+              id={`${uid}-headline`}
+              value={data.basics.headline ?? ''}
+              placeholder="예: 백엔드 개발자 · 경력 4년"
+              onChange={(e) => setBasic('headline', e.target.value)}
+            />
+          </Field>
+          <Field id={`${uid}-email`} label="이메일" optional>
+            <input className="hk-input" id={`${uid}-email`} type="email" autoComplete="email" value={data.basics.email ?? ''} onChange={(e) => setBasic('email', e.target.value)} />
+          </Field>
+          <Field id={`${uid}-phone`} label="전화번호" optional>
+            <input className="hk-input" id={`${uid}-phone`} type="tel" autoComplete="tel" value={data.basics.phone ?? ''} onChange={(e) => setBasic('phone', e.target.value)} />
+          </Field>
         </div>
-        <div className="pf-sub">링크</div>
-        {data.basics.links.map((link, i) => (
-          <div className="pf-row" key={i}>
-            <input
-              value={link}
-              placeholder="github.com/아이디"
-              onChange={(e) => edit((d) => void (d.basics.links[i] = e.target.value))}
-              aria-label={`링크 ${i + 1}`}
-            />
-            <Tools
-              index={i}
-              length={data.basics.links.length}
-              label="링크"
-              onMove={(dir) => edit((d) => move(d.basics.links, i, dir))}
-              onRemove={() => edit((d) => void d.basics.links.splice(i, 1))}
-            />
-          </div>
-        ))}
-        <button type="button" className="pf-add" onClick={() => edit((d) => void d.basics.links.push(''))}>
-          + 링크 추가
-        </button>
-      </fieldset>
-
-      {data.sections.map((section: Section, si) => (
-        <fieldset className="pf-card" key={section.id}>
-          <div className="pf-head">
-            <input
-              className="pf-section-title"
-              value={section.title}
-              placeholder="섹션 제목"
-              aria-label="섹션 제목"
-              onChange={(e) => edit((d) => void (sectionAt(d, si).title = e.target.value))}
-            />
-            <select
-              value={section.kind}
-              aria-label="섹션 종류"
-              onChange={(e) => edit((d) => void (sectionAt(d, si).kind = e.target.value as SectionKind))}
-            >
-              {(Object.keys(KIND_LABELS) as SectionKind[]).map((k) => (
-                <option key={k} value={k}>
-                  {KIND_LABELS[k]}
-                </option>
-              ))}
-            </select>
-            <Tools
-              index={si}
-              length={data.sections.length}
-              label="섹션"
-              onMove={(dir) => edit((d) => move(d.sections, si, dir))}
-              onRemove={() =>
-                confirmRemove(`"${section.title || '제목 없음'}" 섹션`, section.entries.length > 0) &&
-                edit((d) => void d.sections.splice(si, 1))
-              }
-            />
-          </div>
-          {section.entries.length === 0 && <p className="muted small">항목이 없는 섹션은 이력서에 나오지 않습니다.</p>}
-
-          {section.entries.map((entry: Entry, ei) => (
-            <div className="pf-entry" key={entry.id}>
-              <div className="pf-head">
-                <input
-                  value={entry.title}
-                  placeholder="회사명 / 프로젝트명 / 학교명"
-                  aria-label="항목 제목"
-                  className="pf-grow"
-                  onChange={(e) => edit((d) => void (entryAt(d, si, ei).title = e.target.value))}
-                />
-                <Tools
-                  index={ei}
-                  length={section.entries.length}
-                  label="항목"
-                  onMove={(dir) => edit((d) => move(sectionAt(d, si).entries, ei, dir))}
-                  onRemove={() =>
-                    confirmRemove(`"${entry.title || '제목 없음'}" 항목`, entry.bullets.length > 0 || !!entry.text) &&
-                    edit((d) => void sectionAt(d, si).entries.splice(ei, 1))
-                  }
-                />
-              </div>
-              <div className="pf-grid">
-                <input
-                  value={entry.subtitle ?? ''}
-                  placeholder="직함 / 전공 / 역할"
-                  aria-label="부제목"
-                  onChange={(e) =>
-                    edit((d) => {
-                      const en = entryAt(d, si, ei);
-                      if (e.target.value) en.subtitle = e.target.value;
-                      else delete en.subtitle;
-                    })
-                  }
-                />
-                <input
-                  value={entry.period ?? ''}
-                  placeholder="기간 (예: 2022.03 – 현재)"
-                  aria-label="기간"
-                  onChange={(e) =>
-                    edit((d) => {
-                      const en = entryAt(d, si, ei);
-                      if (e.target.value) en.period = e.target.value;
-                      else delete en.period;
-                    })
-                  }
-                />
-              </div>
-
-              {entry.text ? (
-                <div className="pf-row">
-                  <textarea
-                    className="pf-para"
-                    value={entry.text.text}
-                    placeholder="문단 설명"
-                    aria-label="문단 설명"
-                    onChange={(e) => edit((d) => void (entryAt(d, si, ei).text!.text = e.target.value))}
-                  />
-                  <span className="pf-tools">
-                    <button
-                      type="button"
-                      className="pf-icon pf-danger"
-                      aria-label="문단 삭제"
-                      title="문단 삭제"
-                      onClick={() => edit((d) => void delete entryAt(d, si, ei).text)}
-                    >
-                      ×
-                    </button>
-                  </span>
-                </div>
-              ) : null}
-
-              {entry.bullets.map((b, bi) => (
-                <div className="pf-row" key={b.id}>
-                  <span className="pf-dot">•</span>
-                  <textarea
-                    value={b.text}
-                    rows={Math.min(6, Math.max(1, Math.ceil(b.text.length / 70)))}
-                    aria-label={`문장 ${bi + 1}`}
-                    onChange={(e) => edit((d) => void (entryAt(d, si, ei).bullets[bi]!.text = e.target.value))}
-                  />
-                  <Tools
-                    index={bi}
-                    length={entry.bullets.length}
-                    label="문장"
-                    onMove={(dir) => edit((d) => move(entryAt(d, si, ei).bullets, bi, dir))}
-                    onRemove={() => edit((d) => void entryAt(d, si, ei).bullets.splice(bi, 1))}
-                  />
-                </div>
-              ))}
-              <div className="pf-actions">
-                <button type="button" className="pf-add" onClick={() => edit((d) => void entryAt(d, si, ei).bullets.push({ id: newId('b'), text: '' }))}>
-                  + 문장
-                </button>
-                {!entry.text && (
-                  <button type="button" className="pf-add" onClick={() => edit((d) => void (entryAt(d, si, ei).text = { id: newId('b'), text: '' }))}>
-                    + 문단 설명
-                  </button>
-                )}
-              </div>
+        <div className="hk-stack hk-gap-2">
+          <h3 className="hk-label">링크</h3>
+          {data.basics.links.map((link, i) => (
+            <div className="dym-row" key={i}>
+              <input
+                className="hk-input"
+                value={link}
+                placeholder="github.com/아이디"
+                aria-label={`링크 ${i + 1}`}
+                onChange={(e) => edit((d) => void (d.basics.links[i] = e.target.value))}
+              />
+              <Tools
+                index={i}
+                length={data.basics.links.length}
+                label={`링크 ${i + 1}`}
+                onMove={(dir) => edit((d) => move(d.basics.links, i, dir))}
+                onRemove={() => edit((d) => void d.basics.links.splice(i, 1))}
+              />
             </div>
           ))}
-          <button
-            type="button"
-            className="pf-add"
-            onClick={() => edit((d) => void sectionAt(d, si).entries.push({ id: newId('e'), title: '', bullets: [{ id: newId('b'), text: '' }] }))}
-          >
-            + 항목 추가
-          </button>
-        </fieldset>
-      ))}
+          <div>
+            <button type="button" className="hk-btn hk-btn--ghost hk-btn--sm" onClick={() => edit((d) => void d.basics.links.push(''))}>
+              <Icon name="plus" small />
+              링크 추가
+            </button>
+          </div>
+        </div>
+      </section>
 
-      <button
-        type="button"
-        className="btn pf-add-section"
-        onClick={() => edit((d) => void d.sections.push({ id: newId('s'), kind: 'custom', title: '새 섹션', entries: [] }))}
-      >
-        + 섹션 추가
-      </button>
-    </div>
+      {data.sections.map((section: Section, si) => {
+        const sid = `${uid}-${section.id}`;
+        const sectionName = section.title || '제목 없는 섹션';
+        return (
+          <section className="hk-panel" key={section.id} aria-labelledby={`${sid}-title`}>
+            <div className="hk-panel__header">
+              <h2 className="hk-panel__title" id={`${sid}-title`}>
+                {sectionName}
+              </h2>
+              <Tools
+                index={si}
+                length={data.sections.length}
+                label={`「${sectionName}」 섹션`}
+                onMove={(dir) => edit((d) => move(d.sections, si, dir))}
+                onRemove={() => void confirmRemove(`「${sectionName}」 섹션`, section.entries.length > 0, () => edit((d) => void d.sections.splice(si, 1)))}
+              />
+            </div>
+            <div className="dym-two">
+              <Field id={`${sid}-name`} label="섹션 제목">
+                <input className="hk-input" id={`${sid}-name`} value={section.title} onChange={(e) => edit((d) => void (sectionAt(d, si).title = e.target.value))} />
+              </Field>
+              <Field id={`${sid}-kind`} label="종류">
+                <div className="hk-select">
+                  <select id={`${sid}-kind`} value={section.kind} onChange={(e) => edit((d) => void (sectionAt(d, si).kind = e.target.value as SectionKind))}>
+                    {(Object.keys(KIND_LABELS) as SectionKind[]).map((k) => (
+                      <option key={k} value={k}>
+                        {KIND_LABELS[k]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </Field>
+            </div>
+            {section.entries.length === 0 && <p className="hk-text-ui hk-text-muted">항목이 없는 섹션은 이력서에 나오지 않습니다.</p>}
+
+            {section.entries.map((entry: Entry, ei) => {
+              const eid = `${sid}-${entry.id}`;
+              const entryName = entry.title || `항목 ${ei + 1}`;
+              return (
+                <div className="dym-entry" role="group" aria-labelledby={`${eid}-head`} key={entry.id}>
+                  <div className="dym-entry__head">
+                    <h3 className="hk-truncate dym-entry__name" id={`${eid}-head`}>
+                      {entryName}
+                    </h3>
+                    <Tools
+                      index={ei}
+                      length={section.entries.length}
+                      label={`「${entryName}」 항목`}
+                      onMove={(dir) => edit((d) => move(sectionAt(d, si).entries, ei, dir))}
+                      onRemove={() =>
+                        void confirmRemove(`「${entryName}」 항목`, entry.bullets.some((b) => b.text.trim()) || !!entry.text?.text.trim(), () =>
+                          edit((d) => void sectionAt(d, si).entries.splice(ei, 1)),
+                        )
+                      }
+                    />
+                  </div>
+                  <Field id={`${eid}-title`} label="제목">
+                    <input
+                      className="hk-input"
+                      id={`${eid}-title`}
+                      value={entry.title}
+                      placeholder="회사명, 프로젝트명, 학교명"
+                      onChange={(e) => edit((d) => void (entryAt(d, si, ei).title = e.target.value))}
+                    />
+                  </Field>
+                  <div className="dym-two">
+                    <Field id={`${eid}-sub`} label="부제목" optional>
+                      <input
+                        className="hk-input"
+                        id={`${eid}-sub`}
+                        value={entry.subtitle ?? ''}
+                        placeholder="직함, 전공, 역할"
+                        onChange={(e) =>
+                          edit((d) => {
+                            const en = entryAt(d, si, ei);
+                            if (e.target.value) en.subtitle = e.target.value;
+                            else delete en.subtitle;
+                          })
+                        }
+                      />
+                    </Field>
+                    <Field id={`${eid}-period`} label="기간" optional>
+                      <input
+                        className="hk-input"
+                        id={`${eid}-period`}
+                        value={entry.period ?? ''}
+                        placeholder="예: 2022.03 – 현재"
+                        onChange={(e) =>
+                          edit((d) => {
+                            const en = entryAt(d, si, ei);
+                            if (e.target.value) en.period = e.target.value;
+                            else delete en.period;
+                          })
+                        }
+                      />
+                    </Field>
+                  </div>
+
+                  {entry.text && (
+                    <div className="hk-field">
+                      <div className="dym-label-row">
+                        <label className="hk-label" htmlFor={`${eid}-para`}>
+                          문단 설명
+                        </label>
+                        <button
+                          type="button"
+                          className="hk-btn hk-btn--icon hk-btn--sm"
+                          aria-label="문단 설명 삭제"
+                          data-hk-tooltip=""
+                          onClick={() => edit((d) => void delete entryAt(d, si, ei).text)}
+                        >
+                          <Icon name="trash" small />
+                        </button>
+                      </div>
+                      <textarea
+                        className="hk-textarea"
+                        id={`${eid}-para`}
+                        value={entry.text.text}
+                        onChange={(e) => edit((d) => void (entryAt(d, si, ei).text!.text = e.target.value))}
+                      />
+                    </div>
+                  )}
+
+                  {entry.bullets.length > 0 && (
+                    <div className="hk-stack hk-gap-2">
+                      <h4 className="hk-label">문장</h4>
+                      {entry.bullets.map((b, bi) => (
+                        <div className="dym-row" key={b.id}>
+                          <textarea
+                            className="hk-textarea dym-bullet"
+                            value={b.text}
+                            rows={1}
+                            aria-label={`문장 ${bi + 1}`}
+                            onChange={(e) => edit((d) => void (entryAt(d, si, ei).bullets[bi]!.text = e.target.value))}
+                          />
+                          <Tools
+                            index={bi}
+                            length={entry.bullets.length}
+                            label={`문장 ${bi + 1}`}
+                            onMove={(dir) => edit((d) => move(entryAt(d, si, ei).bullets, bi, dir))}
+                            onRemove={() => edit((d) => void entryAt(d, si, ei).bullets.splice(bi, 1))}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div className="hk-cluster">
+                    <button
+                      type="button"
+                      className="hk-btn hk-btn--ghost hk-btn--sm"
+                      onClick={() => edit((d) => void entryAt(d, si, ei).bullets.push({ id: newId('b'), text: '' }))}
+                    >
+                      <Icon name="plus" small />
+                      문장 추가
+                    </button>
+                    {!entry.text && (
+                      <button
+                        type="button"
+                        className="hk-btn hk-btn--ghost hk-btn--sm"
+                        onClick={() => edit((d) => void (entryAt(d, si, ei).text = { id: newId('b'), text: '' }))}
+                      >
+                        <Icon name="plus" small />
+                        문단 설명 추가
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+            <div>
+              <button
+                type="button"
+                className="hk-btn hk-btn--sm"
+                onClick={() => edit((d) => void sectionAt(d, si).entries.push({ id: newId('e'), title: '', bullets: [{ id: newId('b'), text: '' }] }))}
+              >
+                <Icon name="plus" small />
+                항목 추가
+              </button>
+            </div>
+          </section>
+        );
+      })}
+
+      <div>
+        <button type="button" className="hk-btn" onClick={() => edit((d) => void d.sections.push({ id: newId('s'), kind: 'custom', title: '새 섹션', entries: [] }))}>
+          <Icon name="plus" small />
+          섹션 추가
+        </button>
+      </div>
+    </>
   );
 }
