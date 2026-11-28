@@ -14,6 +14,7 @@ This app uses the hkaiservice design system. Explore the project first, then rea
 - Tokens: `node_modules/hkaiservice/docs/tokens.md` (`--hk-*` CSS variables)
 
 Hard rules:
+
 - Every page uses the shell: `.hk-sidebar` (nav only) | `.hk-main` (content in `.hk-content`) | `.hk-chat` (assistant). Mobile: hamburger drawer, chat docked at the bottom. No top navbar, no second chat surface.
 - Only `var(--hk-*)` for color, spacing, type, radius, shadow, motion. Missing value: ask, do not inline hex/px colors.
 - Use existing `.hk-*` classes and `data-hk-*` hooks; check the component doc before inventing markup.

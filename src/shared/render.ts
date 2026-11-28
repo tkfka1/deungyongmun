@@ -45,17 +45,13 @@ function renderEntry(entry: Entry): string {
         }</div>${entry.period ? `<div class="period">${escapeHtml(entry.period)}</div>` : ''}</div>`
       : '';
   const text = entry.text ? `<p data-item="${escapeHtml(entry.text.id)}">${escapeHtml(entry.text.text)}</p>` : '';
-  const bullets = entry.bullets.length
-    ? `<ul>${entry.bullets.map((b) => `<li data-item="${escapeHtml(b.id)}">${escapeHtml(b.text)}</li>`).join('')}</ul>`
-    : '';
+  const bullets = entry.bullets.length ? `<ul>${entry.bullets.map((b) => `<li data-item="${escapeHtml(b.id)}">${escapeHtml(b.text)}</li>`).join('')}</ul>` : '';
   return `<div class="entry" data-entry="${escapeHtml(entry.id)}">${head}${text}${bullets}</div>`;
 }
 
 function renderSection(section: Section): string {
   if (section.entries.length === 0) return '';
-  return `<section data-section="${escapeHtml(section.id)}"><h2>${escapeHtml(section.title)}</h2>${section.entries
-    .map(renderEntry)
-    .join('')}</section>`;
+  return `<section data-section="${escapeHtml(section.id)}"><h2>${escapeHtml(section.title)}</h2>${section.entries.map(renderEntry).join('')}</section>`;
 }
 
 export function renderResumeHtml(resume: Resume, options: RenderOptions): string {

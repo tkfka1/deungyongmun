@@ -32,12 +32,37 @@ const SPRITE = `
 `;
 
 export type IconName =
-  | 'menu' | 'panel-right' | 'x' | 'arrow-up' | 'plus' | 'file' | 'chart' | 'settings' | 'search'
-  | 'chevron-up' | 'chevron-down' | 'moon' | 'check' | 'alert' | 'info' | 'copy' | 'refresh' | 'message'
-  | 'more' | 'upload' | 'download' | 'briefcase' | 'user' | 'trash' | 'pencil' | 'external' | 'target';
+  | 'menu'
+  | 'panel-right'
+  | 'x'
+  | 'arrow-up'
+  | 'plus'
+  | 'file'
+  | 'chart'
+  | 'settings'
+  | 'search'
+  | 'chevron-up'
+  | 'chevron-down'
+  | 'moon'
+  | 'check'
+  | 'alert'
+  | 'info'
+  | 'copy'
+  | 'refresh'
+  | 'message'
+  | 'more'
+  | 'upload'
+  | 'download'
+  | 'briefcase'
+  | 'user'
+  | 'trash'
+  | 'pencil'
+  | 'external'
+  | 'target';
 
 /** 페이지에 한 번 넣는 숨은 스프라이트. */
 export function IconSprite() {
+  // biome-ignore lint/security/noDangerouslySetInnerHtml: 코드에 고정된 아이콘 스프라이트만 넣는다
   return <svg xmlns="http://www.w3.org/2000/svg" style={{ display: 'none' }} dangerouslySetInnerHTML={{ __html: SPRITE }} />;
 }
 

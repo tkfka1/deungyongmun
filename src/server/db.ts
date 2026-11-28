@@ -98,9 +98,7 @@ export class Store {
   }
 
   listAnnotations(resumeId: string): Annotation[] {
-    const rows = this.db
-      .prepare('SELECT * FROM annotations WHERE resume_id = ? ORDER BY created_at')
-      .all(resumeId) as unknown as AnnotationRow[];
+    const rows = this.db.prepare('SELECT * FROM annotations WHERE resume_id = ? ORDER BY created_at').all(resumeId) as unknown as AnnotationRow[];
     return rows.map(toAnnotation);
   }
 
@@ -113,9 +111,7 @@ export class Store {
          ON CONFLICT (resume_id, item_id) DO UPDATE SET comment = excluded.comment`,
       )
       .run(randomUUID(), resumeId, itemId, comment, now);
-    const row = this.db
-      .prepare('SELECT * FROM annotations WHERE resume_id = ? AND item_id = ?')
-      .get(resumeId, itemId) as unknown as AnnotationRow;
+    const row = this.db.prepare('SELECT * FROM annotations WHERE resume_id = ? AND item_id = ?').get(resumeId, itemId) as unknown as AnnotationRow;
     return toAnnotation(row);
   }
 

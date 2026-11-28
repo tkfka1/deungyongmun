@@ -138,7 +138,13 @@ export function ImportPanel({ error, onError, onSaved }: Props) {
               </p>
             </div>
             <div className="hk-cluster">
-              <button className="hk-btn hk-btn--primary" type="button" onClick={() => void fromText()} disabled={!text.trim() || (busy !== null && busy !== 'ai')} aria-busy={busy === 'ai' || undefined}>
+              <button
+                className="hk-btn hk-btn--primary"
+                type="button"
+                onClick={() => void fromText()}
+                disabled={!text.trim() || (busy !== null && busy !== 'ai')}
+                aria-busy={busy === 'ai' || undefined}
+              >
                 AI로 정리하기
               </button>
               {busy === 'ai' && (
@@ -169,7 +175,13 @@ export function ImportPanel({ error, onError, onSaved }: Props) {
               }}
             />
             <div>
-              <button className="hk-btn" type="button" disabled={busy !== null && busy !== 'file'} aria-busy={busy === 'file' || undefined} onClick={() => fileInput.current?.click()}>
+              <button
+                className="hk-btn"
+                type="button"
+                disabled={busy !== null && busy !== 'file'}
+                aria-busy={busy === 'file' || undefined}
+                onClick={() => fileInput.current?.click()}
+              >
                 <Icon name="upload" small />
                 JSON 파일 고르기
               </button>
@@ -186,13 +198,26 @@ export function ImportPanel({ error, onError, onSaved }: Props) {
               <label className="hk-label" htmlFor="imp-title">
                 이력서 이름
               </label>
-              <input className="hk-input" id="imp-title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} aria-describedby="imp-title-help" />
+              <input
+                className="hk-input"
+                id="imp-title"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                maxLength={200}
+                aria-describedby="imp-title-help"
+              />
               <p className="hk-help" id="imp-title-help">
                 빠진 내용이나 잘못 옮긴 곳이 없는지 아래 미리보기를 원문과 비교해 보세요. 저장한 뒤에도 고칠 수 있습니다.
               </p>
             </div>
             <div className="hk-cluster">
-              <button className="hk-btn hk-btn--primary" type="button" onClick={() => void save()} disabled={!title.trim()} aria-busy={busy === 'save' || undefined}>
+              <button
+                className="hk-btn hk-btn--primary"
+                type="button"
+                onClick={() => void save()}
+                disabled={!title.trim()}
+                aria-busy={busy === 'save' || undefined}
+              >
                 새 이력서로 저장
               </button>
               <button className="hk-btn hk-btn--ghost" type="button" onClick={() => setPreview(null)} disabled={busy === 'save'}>

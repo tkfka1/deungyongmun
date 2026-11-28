@@ -19,11 +19,23 @@ async function main() {
     { itemId: 'b-bookmark-1', comment: 'LLM API 우대사항이랑 연결' },
   ];
   const t = Date.now();
-  const r = await m.complete({ providerId, system: SYSTEM_PROMPT, prompt: buildPrompt({ resume: sampleResume, job, checked, history: [], message: '체크한 곳을 공고에 맞게 다듬어줘' }) });
+  const r = await m.complete({
+    providerId,
+    system: SYSTEM_PROMPT,
+    prompt: buildPrompt({ resume: sampleResume, job, checked, history: [], message: '체크한 곳을 공고에 맞게 다듬어줘' }),
+  });
   const reply = parseReply(r.text);
-  const { accepted, dropped } = checkProposals(sampleResume, reply.proposals, [], checked.map((c) => c.itemId));
+  const { accepted, dropped } = checkProposals(
+    sampleResume,
+    reply.proposals,
+    [],
+    checked.map((c) => c.itemId),
+  );
   console.log(`(${((Date.now() - t) / 1000).toFixed(1)}s)`, reply.message);
-  for (const p of accepted) console.log(`- [${p.itemId}] ${p.before}\n  → ${p.after}\n  이유: ${p.reason} | 요구: ${p.requirement} | 확인필요: ${p.addsClaims} ${p.newNumbers} ${p.newTerms}`);
+  for (const p of accepted)
+    console.log(
+      `- [${p.itemId}] ${p.before}\n  → ${p.after}\n  이유: ${p.reason} | 요구: ${p.requirement} | 확인필요: ${p.addsClaims} ${p.newNumbers} ${p.newTerms}`,
+    );
   console.log('questions:', JSON.stringify(reply.questions));
   console.log('coverage:', reply.coverage.map((c) => `${c.status}:${c.requirement}`).join(' / '));
   console.log('dropped:', JSON.stringify(dropped));

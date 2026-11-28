@@ -49,7 +49,19 @@ function proposalHtml(p: Proposal): string {
 <div class="dym-acts"><span>${escapeHtml(p.reason)}</span></div>`;
 }
 
-function NoteRow({ itemId, text, comment, onSave, onRemove }: { itemId: string; text: string; comment: string; onSave: (c: string) => void; onRemove: () => void }) {
+function NoteRow({
+  itemId,
+  text,
+  comment,
+  onSave,
+  onRemove,
+}: {
+  itemId: string;
+  text: string;
+  comment: string;
+  onSave: (c: string) => void;
+  onRemove: () => void;
+}) {
   const [value, setValue] = useState(comment);
   useEffect(() => setValue(comment), [comment]);
   const fieldId = `note-${itemId}`;
@@ -144,7 +156,13 @@ export function ResumeView({ ws, onClearJob }: { ws: Workspace; onClearJob: () =
           else if (act === 'edit') {
             const p = [...h.pendingByItem.values()].find((x) => x.id === pid);
             void h.dialogs
-              .prompt({ title: '고쳐서 수락', body: p ? `원래 문장: ${p.before}` : undefined, label: '수락할 문장', initial: p?.after ?? '', action: '이 문장으로 수락' })
+              .prompt({
+                title: '고쳐서 수락',
+                body: p ? `원래 문장: ${p.before}` : undefined,
+                label: '수락할 문장',
+                initial: p?.after ?? '',
+                action: '이 문장으로 수락',
+              })
               .then((text) => {
                 if (text) void h.ws.accept(pid, text);
               });

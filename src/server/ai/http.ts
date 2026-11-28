@@ -60,7 +60,10 @@ export async function runAnthropic(opts: HttpRunOptions): Promise<string> {
     { model: opts.model, max_tokens: 8192, system: opts.system, messages: [{ role: 'user', content: opts.prompt }] },
     opts,
   );
-  const text = (j.content ?? []).filter((b: any) => b.type === 'text').map((b: any) => b.text).join('');
+  const text = (j.content ?? [])
+    .filter((b: any) => b.type === 'text')
+    .map((b: any) => b.text)
+    .join('');
   if (!text) throw new HttpProviderError('응답 형식을 해석하지 못했습니다.');
   return text;
 }

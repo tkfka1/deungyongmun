@@ -50,9 +50,7 @@ export const sampleResume: Resume = {
         {
           id: 'e-recon',
           title: '사내 정산 대사 자동화 도구',
-          bullets: [
-            { id: 'b-recon-1', text: 'Python으로 PG사 정산 파일과 내부 원장 비교, 수작업 대사 시간 주 6시간 → 30분' },
-          ],
+          bullets: [{ id: 'b-recon-1', text: 'Python으로 PG사 정산 파일과 내부 원장 비교, 수작업 대사 시간 주 6시간 → 30분' }],
         },
         {
           id: 'e-bookmark',

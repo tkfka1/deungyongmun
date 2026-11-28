@@ -71,7 +71,10 @@ describe('wanted normalization', () => {
     assert.equal(urls.length, 2);
     assert.deepEqual(sleeps.length, 1);
     assert.ok(sleeps[0]! >= 400);
-    assert.deepEqual(r.listings.map((l) => l.sourceId), ['301001', '301002', '301003', '9']);
+    assert.deepEqual(
+      r.listings.map((l) => l.sourceId),
+      ['301001', '301002', '301003', '9'],
+    );
   });
 
   test('fetch: 403 and CloudFront bodies stop with a Korean message', async () => {
@@ -109,7 +112,17 @@ describe('dedupe', () => {
     const store = Store.open(dir);
     migrateJobs(store.db);
     const repo = new JobsRepo(store.db);
-    const base = { source: 'wanted', sourceId: '1', url: null, company: '(주)가나', title: '백엔드', location: null, experience: null, description: '', fitScore: null };
+    const base = {
+      source: 'wanted',
+      sourceId: '1',
+      url: null,
+      company: '(주)가나',
+      title: '백엔드',
+      location: null,
+      experience: null,
+      description: '',
+      fitScore: null,
+    };
     assert.equal(repo.insert(base).kind, 'added');
     assert.equal(repo.insert({ ...base, title: '다른 공고' }).kind, 'duplicate', 'same source id');
     assert.equal(repo.insert({ ...base, sourceId: '2', company: '가나' }).kind, 'duplicate', 'same company+title');
@@ -233,7 +246,13 @@ describe('http: /api/jobs', () => {
     assert.equal((await req('/', { method: 'POST', body: { company: '가', title: '나', description: 'x', url: 'javascript:alert(1)' } })).status, 400);
     const res = await req('/', {
       method: 'POST',
-      body: { company: '주식회사 핀테크원', title: '서버 개발자', url: 'https://example.com/job/1', experience: '경력 3년 이상', description: 'Kotlin, Spring Boot, Kubernetes 기반 정산 시스템' },
+      body: {
+        company: '주식회사 핀테크원',
+        title: '서버 개발자',
+        url: 'https://example.com/job/1',
+        experience: '경력 3년 이상',
+        description: 'Kotlin, Spring Boot, Kubernetes 기반 정산 시스템',
+      },
     });
     assert.equal(res.status, 201);
     const job = await res.json();
@@ -257,7 +276,10 @@ describe('http: /api/jobs', () => {
     assert.equal((await req(`/${manualId}`, { method: 'PATCH', body: { status: 'deleted' } })).status, 400);
 
     const saved = await (await req('/?status=saved')).json();
-    assert.deepEqual(saved.map((j: { id: string }) => j.id), [manualId]);
+    assert.deepEqual(
+      saved.map((j: { id: string }) => j.id),
+      [manualId],
+    );
     const searched = await (await req(`/?q=${encodeURIComponent('테스트페이')}`)).json();
     assert.equal(searched.length, 1);
     await req(`/${manualId}`, { method: 'PATCH', body: { status: 'hidden' } });

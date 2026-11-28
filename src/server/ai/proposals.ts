@@ -104,7 +104,9 @@ export function buildPrompt(args: {
   }
   const parts = [`<resume>\n${neutralize(lines.join('\n'))}\n</resume>`];
   if (args.job) {
-    parts.push(`<job>\n회사: ${neutralize(args.job.company)}\n포지션: ${neutralize(args.job.title)}\n\n${neutralize(args.job.description).slice(0, 12000)}\n</job>`);
+    parts.push(
+      `<job>\n회사: ${neutralize(args.job.company)}\n포지션: ${neutralize(args.job.title)}\n\n${neutralize(args.job.description).slice(0, 12000)}\n</job>`,
+    );
   } else {
     parts.push('<job>\n(선택한 공고 없음. 일반적인 이력서 품질 기준으로 다듬는다.)\n</job>');
   }
@@ -164,7 +166,12 @@ export function parseReply(text: string): ParsedReply {
       after: str(p?.after).replace(/\s*\n\s*/g, ' '),
       reason: str(p?.reason, 500),
       requirement: str(p?.requirement, 500) || null,
-      evidence: Array.isArray(p?.evidence) ? p.evidence.map((e: unknown) => str(e, 200)).filter(Boolean).slice(0, 6) : [],
+      evidence: Array.isArray(p?.evidence)
+        ? p.evidence
+            .map((e: unknown) => str(e, 200))
+            .filter(Boolean)
+            .slice(0, 6)
+        : [],
       addsClaims: p?.addsClaims === true,
     }))
     .filter((p: RawProposal) => p.itemId && p.after);
@@ -172,7 +179,12 @@ export function parseReply(text: string): ParsedReply {
     .map((q: any) => ({
       itemId: str(q?.itemId, 200) || null,
       question: str(q?.question, 500),
-      choices: Array.isArray(q?.choices) ? q.choices.map((c: unknown) => str(c, 100)).filter(Boolean).slice(0, 4) : [],
+      choices: Array.isArray(q?.choices)
+        ? q.choices
+            .map((c: unknown) => str(c, 100))
+            .filter(Boolean)
+            .slice(0, 4)
+        : [],
     }))
     .filter((q: Question) => q.question)
     .slice(0, 3);
@@ -211,12 +223,21 @@ export function latinTermsIn(text: string): string[] {
 }
 
 /** 제안을 이력서와 맞춰 보고, 근거 없는 숫자·용어를 표시한다. 고칠 수 없는 제안은 버린다. */
-export function checkProposals(resume: Resume, proposals: RawProposal[], userTurns: string[], checkedIds: string[]): {
+export function checkProposals(
+  resume: Resume,
+  proposals: RawProposal[],
+  userTurns: string[],
+  checkedIds: string[],
+): {
   accepted: CheckedProposal[];
   dropped: { itemId: string; reason: string }[];
 } {
   const items = collectItems(resume);
-  const corpus = [...[...items.values()].map((b) => b.text), ...resume.sections.flatMap((s) => s.entries.flatMap((e) => [e.title, e.subtitle ?? '', e.period ?? ''])), ...userTurns].join('\n');
+  const corpus = [
+    ...[...items.values()].map((b) => b.text),
+    ...resume.sections.flatMap((s) => s.entries.flatMap((e) => [e.title, e.subtitle ?? '', e.period ?? ''])),
+    ...userTurns,
+  ].join('\n');
   const knownNumbers = new Set(numbersIn(corpus));
   const knownTerms = new Set(latinTermsIn(corpus));
   const accepted: CheckedProposal[] = [];

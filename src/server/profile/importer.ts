@@ -2,15 +2,7 @@
 import { randomBytes } from 'node:crypto';
 import type { Bullet, Entry, Resume, Section, SectionKind } from '../../shared/resume.js';
 
-export const SECTION_KINDS: readonly SectionKind[] = [
-  'summary',
-  'experience',
-  'projects',
-  'skills',
-  'education',
-  'certifications',
-  'custom',
-];
+export const SECTION_KINDS: readonly SectionKind[] = ['summary', 'experience', 'projects', 'skills', 'education', 'certifications', 'custom'];
 
 export function emptyResume(): Resume {
   return { version: 1, basics: { name: '', links: [] }, sections: [] };
@@ -162,7 +154,9 @@ export function coerceResume(value: unknown): Resume | null {
       if (subtitle) entry.subtitle = subtitle;
       if (period) entry.period = period;
       if (text) entry.text = text;
-      entry.bullets = arr(e.bullets).map(toBullet).filter((x): x is Bullet => !!x);
+      entry.bullets = arr(e.bullets)
+        .map(toBullet)
+        .filter((x): x is Bullet => !!x);
       return entry;
     });
     return { id: '', kind, title: str(s.title).trim(), entries };
@@ -171,7 +165,9 @@ export function coerceResume(value: unknown): Resume | null {
     version: 1,
     basics: {
       name: str(b.name).trim(),
-      links: arr(b.links).map((l) => str(l).trim()).filter(Boolean),
+      links: arr(b.links)
+        .map((l) => str(l).trim())
+        .filter(Boolean),
     },
     sections,
   };

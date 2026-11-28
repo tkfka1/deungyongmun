@@ -34,8 +34,9 @@ function NavItem({ page, label, icon, current, count }: { page: Page; label: str
         <Icon name={icon} />
         <span className="hk-nav__text">{label}</span>
         {count ? (
-          <span className="hk-nav__count" aria-label={`검토할 제안 ${count}건`}>
+          <span className="hk-nav__count">
             {count}
+            <span className="hk-visually-hidden">건 검토 대기</span>
           </span>
         ) : null}
       </a>
@@ -63,7 +64,10 @@ function Shell() {
   // 셸이 그려진 뒤 hk.js(드로어, 채팅 시트, 대화상자, 토스트)를 붙인다.
   useEffect(() => {
     void loadHk();
-    api.info().then(setInfo).catch(() => setInfo(null));
+    api
+      .info()
+      .then(setInfo)
+      .catch(() => setInfo(null));
   }, []);
 
   // 다른 화면에서 이력서를 만들거나 고쳤을 수 있으니 이력서 화면으로 돌아오면 다시 읽는다.
@@ -74,7 +78,6 @@ function Shell() {
       const keep = record && rs.some((r) => r.id === record.id) ? record.id : rs[0]?.id;
       if (keep) selectResume(keep);
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route.page]);
 
   useEffect(() => {

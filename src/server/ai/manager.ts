@@ -181,8 +181,7 @@ export class AiManager implements AiService {
       if (preset.needsKey && !setting.apiKey) throw new Error(`${preset.label}: API 키를 설정하세요.`);
       if (!model) throw new Error(`${preset.label}: 모델을 설정하세요.`);
       const opts = { system: req.system, prompt: req.prompt, model, apiKey: setting.apiKey ?? undefined, baseUrl, timeoutMs, signal: req.signal };
-      text =
-        preset.flavor === 'anthropic' ? await runAnthropic(opts) : preset.flavor === 'gemini' ? await runGemini(opts) : await runOpenAiCompatible(opts);
+      text = preset.flavor === 'anthropic' ? await runAnthropic(opts) : preset.flavor === 'gemini' ? await runGemini(opts) : await runOpenAiCompatible(opts);
       req.onChunk?.(text);
     } else {
       // CLI 에이전트는 시스템 지시를 프롬프트 앞에 붙인다.
@@ -199,7 +198,16 @@ export class AiManager implements AiService {
           readOutFile: preset.readOutFile,
         });
       } else {
-        text = await runAcp({ command: preset.command!, args: preset.args ?? [], prompt, env, timeoutMs, signal: req.signal, onChunk: req.onChunk, model: model ?? undefined });
+        text = await runAcp({
+          command: preset.command!,
+          args: preset.args ?? [],
+          prompt,
+          env,
+          timeoutMs,
+          signal: req.signal,
+          onChunk: req.onChunk,
+          model: model ?? undefined,
+        });
       }
     }
     return { text: text.trim(), providerId: preset.id, model };

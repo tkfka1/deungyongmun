@@ -55,7 +55,10 @@ export async function runHeadless(opts: HeadlessRunOptions): Promise<string> {
         opts.signal?.removeEventListener('abort', onAbort);
         if (code !== 0) {
           // CLI마다 오류를 stdout/stderr 어디에 쓰는지 달라서 둘 다 보여 준다. 경고 줄은 뺀다.
-          const lines = `${out}\n${err}`.split('\n').map((l) => l.trim()).filter((l) => l && !/^warning:/i.test(l));
+          const lines = `${out}\n${err}`
+            .split('\n')
+            .map((l) => l.trim())
+            .filter((l) => l && !/^warning:/i.test(l));
           const detail = lines.slice(-4).join(' ').slice(0, 500);
           return reject(new HeadlessError(`${opts.command} 실행 실패 (코드 ${code}): ${detail}`));
         }

@@ -103,13 +103,12 @@ export function ProfileView({ sub, onTitle }: Props) {
       if (ok) void open(sub);
       else if (selected) go('profile', selected, { replace: true });
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sub]);
 
   useEffect(() => {
     if (view === 'hidden') return;
     onTitle(view === 'edit' && draft ? draft.title.trim() || '이름 없는 이력서' : view === 'import' ? '가져오기' : null);
-  }, [view, draft?.title, onTitle]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [view, draft?.title, onTitle]);
 
   // 저장 안 된 변경이 있으면 창을 닫기 전에 묻는다.
   useEffect(() => {
@@ -287,13 +286,7 @@ export function ProfileView({ sub, onTitle }: Props) {
 
   return (
     <div className="hk-content" ref={root}>
-      {view === 'import' && (
-        <ImportPanel
-          error={error}
-          onError={setError}
-          onSaved={(r) => void onImported(r)}
-        />
-      )}
+      {view === 'import' && <ImportPanel error={error} onError={setError} onSaved={(r) => void onImported(r)} />}
 
       {view === 'list' && (
         <>
@@ -376,7 +369,11 @@ export function ProfileView({ sub, onTitle }: Props) {
             <div className="hk-page-header__text">
               <h1>{draft?.title.trim() || '이름 없는 이력서'}</h1>
               <p className="hk-page-header__desc">
-                {dirty ? <span className="hk-badge hk-badge--warning">저장하지 않은 변경 있음</span> : <span className="hk-badge hk-badge--success">저장됨</span>}{' '}
+                {dirty ? (
+                  <span className="hk-badge hk-badge--warning">저장하지 않은 변경 있음</span>
+                ) : (
+                  <span className="hk-badge hk-badge--success">저장됨</span>
+                )}{' '}
                 <span className="hk-text-ui">
                   <kbd className="hk-kbd">Ctrl</kbd> + <kbd className="hk-kbd">S</kbd>로 저장합니다.
                 </span>

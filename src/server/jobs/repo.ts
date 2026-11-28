@@ -190,8 +190,21 @@ export class JobsRepo {
         `INSERT INTO jobs (id, source, source_id, url, company, title, location, experience, description, fit_score, status, dedupe_key, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?)`,
       )
-      .run(id, job.source, job.sourceId, job.url, job.company, job.title, job.location, job.experience, job.description, job.fitScore,
-        dedupeKey(job.company, job.title), now, now);
+      .run(
+        id,
+        job.source,
+        job.sourceId,
+        job.url,
+        job.company,
+        job.title,
+        job.location,
+        job.experience,
+        job.description,
+        job.fitScore,
+        dedupeKey(job.company, job.title),
+        now,
+        now,
+      );
     return { kind: 'added', job: this.get(id)! };
   }
 

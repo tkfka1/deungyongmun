@@ -171,7 +171,11 @@ export function createAiRoutes(ctx: AppContext): Hono {
       apiKey: opt('apiKey'),
       baseUrl,
     });
-    return c.json(requireManager().list().find((p) => p.id === id));
+    return c.json(
+      requireManager()
+        .list()
+        .find((p) => p.id === id),
+    );
   });
 
   app.delete('/providers/:id', (c) => {
@@ -229,17 +233,40 @@ export function createAiRoutes(ctx: AppContext): Hono {
     const checked = annotations.filter((a) => !wanted || wanted.has(a.itemId)).map((a) => ({ itemId: a.itemId, comment: a.comment }));
     const history = listMessages(resumeId).map((m) => ({ role: m.role, content: m.content }));
 
-    const userMsg = addMessage({ resumeId, role: 'user', content: message, jobId, providerId: providerId ?? null, questions: [], coverage: [], checkedIds: checked.map((x) => x.itemId) });
+    const userMsg = addMessage({
+      resumeId,
+      role: 'user',
+      content: message,
+      jobId,
+      providerId: providerId ?? null,
+      questions: [],
+      coverage: [],
+      checkedIds: checked.map((x) => x.itemId),
+    });
     running.add(resumeId);
     try {
       const prompt = buildPrompt({ resume: record.data, job, checked, history, message });
       const result = await ctx.ai.complete({ system: SYSTEM_PROMPT, prompt, providerId });
       const reply = parseReply(result.text);
       const userTurns = [...history.filter((h) => h.role === 'user').map((h) => h.content), message];
-      const { accepted, dropped } = checkProposals(record.data, reply.proposals, userTurns, checked.map((x) => x.itemId));
+      const { accepted, dropped } = checkProposals(
+        record.data,
+        reply.proposals,
+        userTurns,
+        checked.map((x) => x.itemId),
+      );
       let content = reply.message || (accepted.length ? `수정안 ${accepted.length}건을 표시했습니다.` : '수정할 내용을 찾지 못했습니다.');
       if (dropped.length) content += `\n\n(제안 ${dropped.length}건은 이력서와 맞지 않아 제외했습니다.)`;
-      const assistantMsg = addMessage({ resumeId, role: 'assistant', content, jobId, providerId: result.providerId, questions: reply.questions, coverage: reply.coverage, checkedIds: [] });
+      const assistantMsg = addMessage({
+        resumeId,
+        role: 'assistant',
+        content,
+        jobId,
+        providerId: result.providerId,
+        questions: reply.questions,
+        coverage: reply.coverage,
+        checkedIds: [],
+      });
 
       const now = new Date().toISOString();
       const insert = db.prepare(
@@ -248,13 +275,36 @@ export function createAiRoutes(ctx: AppContext): Hono {
       );
       for (const p of accepted) {
         db.prepare("UPDATE ai_proposals SET status = 'superseded' WHERE resume_id = ? AND item_id = ? AND status = 'pending'").run(resumeId, p.itemId);
-        insert.run(randomUUID(), resumeId, assistantMsg.id, p.itemId, p.before, p.after, p.reason, p.requirement, JSON.stringify(p.evidence), p.addsClaims ? 1 : 0, JSON.stringify(p.newNumbers), JSON.stringify(p.newTerms), now);
+        insert.run(
+          randomUUID(),
+          resumeId,
+          assistantMsg.id,
+          p.itemId,
+          p.before,
+          p.after,
+          p.reason,
+          p.requirement,
+          JSON.stringify(p.evidence),
+          p.addsClaims ? 1 : 0,
+          JSON.stringify(p.newNumbers),
+          JSON.stringify(p.newTerms),
+          now,
+        );
       }
       return c.json({ messages: [userMsg, assistantMsg], proposals: listProposals(resumeId) });
     } catch (e) {
       const err = e as Error;
       const content = err instanceof AiNotConfiguredError ? err.message : `AI 호출에 실패했습니다: ${err.message}`;
-      const assistantMsg = addMessage({ resumeId, role: 'assistant', content, jobId, providerId: providerId ?? null, questions: [], coverage: [], checkedIds: [] });
+      const assistantMsg = addMessage({
+        resumeId,
+        role: 'assistant',
+        content,
+        jobId,
+        providerId: providerId ?? null,
+        questions: [],
+        coverage: [],
+        checkedIds: [],
+      });
       return c.json({ messages: [userMsg, assistantMsg], proposals: listProposals(resumeId), error: content }, err instanceof AiNotConfiguredError ? 409 : 502);
     } finally {
       running.delete(resumeId);
@@ -268,7 +318,9 @@ export function createAiRoutes(ctx: AppContext): Hono {
     if (p.status !== 'pending') return { ok: false, status: 409, error: '이미 처리된 제안입니다.' };
     const record = store.getResume(p.resumeId);
     if (!record) return { ok: false, status: 404, error: '이력서를 찾을 수 없습니다.' };
-    const current = [...record.data.sections.flatMap((s) => s.entries.flatMap((e) => (e.text ? [e.text, ...e.bullets] : e.bullets)))].find((b) => b.id === p.itemId);
+    const current = [...record.data.sections.flatMap((s) => s.entries.flatMap((e) => (e.text ? [e.text, ...e.bullets] : e.bullets)))].find(
+      (b) => b.id === p.itemId,
+    );
     if (!current || current.text !== p.before) {
       setStatus(p.id, 'stale');
       return { ok: false, status: 409, error: '그사이 문장이 바뀌어 이 제안을 적용할 수 없습니다. 다시 요청해 주세요.' };

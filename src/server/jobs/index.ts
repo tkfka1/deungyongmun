@@ -51,9 +51,7 @@ const isDate = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Dat
 
 /** 인덱스 라우트(`/`, `/applications`)를 끝 슬래시 경로로도 등록한다. */
 function aliasTrailingSlash(app: Hono): void {
-  const extras = app.routes
-    .filter((r) => r.path === '/' || r.path === '/applications')
-    .map((r) => ({ ...r, path: r.path === '/' ? '' : `${r.path}/` }));
+  const extras = app.routes.filter((r) => r.path === '/' || r.path === '/applications').map((r) => ({ ...r, path: r.path === '/' ? '' : `${r.path}/` }));
   app.routes.push(...extras);
 }
 
@@ -84,7 +82,12 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
 
       const readAppFields = (body: Body): Partial<Omit<Application, 'id' | 'jobId' | 'createdAt' | 'updatedAt'>> | Error => {
         const out: Partial<Omit<Application, 'id' | 'jobId' | 'createdAt' | 'updatedAt'>> = {};
-        for (const [key, max] of [['company', LIMITS.company], ['title', LIMITS.title], ['nextStep', LIMITS.nextStep], ['note', LIMITS.note]] as const) {
+        for (const [key, max] of [
+          ['company', LIMITS.company],
+          ['title', LIMITS.title],
+          ['nextStep', LIMITS.nextStep],
+          ['note', LIMITS.note],
+        ] as const) {
           const v = optText(body, key, max);
           if (v instanceof Error) return v;
           if (v !== undefined) out[key] = v ?? '';
@@ -155,9 +158,7 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
         return updated ? c.json(updated) : c.json({ error: '지원 기록을 찾을 수 없습니다.' }, 404);
       });
 
-      apps.delete('/:id', (c) =>
-        repo.deleteApplication(c.req.param('id')) ? c.body(null, 204) : c.json({ error: '지원 기록을 찾을 수 없습니다.' }, 404),
-      );
+      apps.delete('/:id', (c) => (repo.deleteApplication(c.req.param('id')) ? c.body(null, 204) : c.json({ error: '지원 기록을 찾을 수 없습니다.' }, 404)));
 
       app.route('/applications', apps);
 
@@ -182,7 +183,7 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
         const years = body.years === undefined || body.years === null ? -1 : Number(body.years);
         if (!Number.isInteger(years) || years < -1 || years > 30) return c.json({ error: 'years는 -1(전체) 또는 0~30 사이 정수여야 합니다.' }, 400);
 
-        let result;
+        let result: Awaited<ReturnType<typeof fetchWantedListings>>;
         try {
           result = await fetchWantedListings({ keyword, maxPages, years, fetch: fetchFn, sleep: opts.sleep });
         } catch (err) {

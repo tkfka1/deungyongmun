@@ -19,17 +19,7 @@ export function ErrorBanner({ message, onClose, title }: { message: string; onCl
   );
 }
 
-export function Banner({
-  tone,
-  title,
-  children,
-  actions,
-}: {
-  tone: 'info' | 'warning' | 'success';
-  title: string;
-  children?: ReactNode;
-  actions?: ReactNode;
-}) {
+export function Banner({ tone, title, children, actions }: { tone: 'info' | 'warning' | 'success'; title: string; children?: ReactNode; actions?: ReactNode }) {
   return (
     <div className={`hk-banner hk-banner--${tone}`}>
       <Icon name={tone === 'warning' ? 'alert' : tone === 'success' ? 'check' : 'info'} />
@@ -45,17 +35,7 @@ export function Banner({
 /** A4 폭(794px)의 이력서 HTML. 화면이 좁으면 비율을 유지한 채 줄여서 보여 준다. */
 const PAGE_WIDTH = 794;
 
-export function ResumePaper({
-  html,
-  title,
-  sandbox,
-  onLoad,
-}: {
-  html: string;
-  title: string;
-  sandbox?: string;
-  onLoad?: (doc: Document) => void;
-}) {
+export function ResumePaper({ html, title, sandbox, onLoad }: { html: string; title: string; sandbox?: string; onLoad?: (doc: Document) => void }) {
   const wrap = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const [scale, setScale] = useState(1);

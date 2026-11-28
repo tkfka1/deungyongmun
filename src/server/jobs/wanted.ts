@@ -12,8 +12,7 @@ export const WANTED_MAX_PAGES = 5;
 export const WANTED_PAGE_DELAY_MS = 1000;
 const TIMEOUT_MS = 15_000;
 
-export const BROWSER_LIKE_USER_AGENT =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36';
+export const BROWSER_LIKE_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36';
 
 export const WANTED_BLOCKED_MESSAGE =
   '원티드가 이 컴퓨터의 요청을 막았습니다 (HTTP 403 / CloudFront). 서버·클라우드 IP는 막히는 경우가 많습니다. ' +

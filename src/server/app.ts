@@ -103,9 +103,7 @@ export function createApp({ config, store, pdf, ai, webDir = join(packageRoot(),
     return next();
   });
 
-  api.get('/info', (c) =>
-    c.json({ name: 'deungyongmun', version: packageVersion(), host: config.host, auth: !!config.token, dataDir: config.dataDir }),
-  );
+  api.get('/info', (c) => c.json({ name: 'deungyongmun', version: packageVersion(), host: config.host, auth: !!config.token, dataDir: config.dataDir }));
 
   api.get('/resumes', (c) => c.json(store.listResumes()));
 

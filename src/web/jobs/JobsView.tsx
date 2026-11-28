@@ -125,7 +125,7 @@ export function JobsView({ selectedId, onTailor }: JobsViewProps) {
       const el = detailRef.current;
       withHk((hk) => hk.initMenus(el));
     }
-  }, [showing?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [showing?.id]);
 
   async function run(name: string, work: () => Promise<void>, onError: (m: string) => void = setError) {
     setBusy(name);
@@ -302,7 +302,14 @@ export function JobsView({ selectedId, onTailor }: JobsViewProps) {
             <label className="hk-label" htmlFor="job-search">
               검색
             </label>
-            <input className="hk-input" id="job-search" type="search" value={qInput} placeholder="회사, 공고, 지역" onChange={(e) => setQInput(e.target.value)} />
+            <input
+              className="hk-input"
+              id="job-search"
+              type="search"
+              value={qInput}
+              placeholder="회사, 공고, 지역"
+              onChange={(e) => setQInput(e.target.value)}
+            />
           </div>
           <div className="hk-chips" role="group" aria-label="상태로 거르기">
             {FILTERS.map((f) => (
@@ -423,7 +430,12 @@ export function JobsView({ selectedId, onTailor }: JobsViewProps) {
                   </button>
                   <div className="hk-menu" id={`job-menu-${showing.id}`} popover="auto" role="menu" aria-label={`${showing.company} 공고 작업`}>
                     {showing.url && (
-                      <button className="hk-menu__item" type="button" role="menuitem" onClick={() => window.open(showing.url!, '_blank', 'noopener,noreferrer')}>
+                      <button
+                        className="hk-menu__item"
+                        type="button"
+                        role="menuitem"
+                        onClick={() => window.open(showing.url!, '_blank', 'noopener,noreferrer')}
+                      >
                         <Icon name="external" small />
                         원문 보기
                       </button>
@@ -535,7 +547,15 @@ export function JobsView({ selectedId, onTailor }: JobsViewProps) {
           <label className="hk-label" htmlFor="collect-keyword">
             검색어
           </label>
-          <input className="hk-input" id="collect-keyword" value={keyword} maxLength={50} placeholder="예: 백엔드" autoFocus onChange={(e) => setKeyword(e.target.value)} />
+          <input
+            className="hk-input"
+            id="collect-keyword"
+            value={keyword}
+            maxLength={50}
+            placeholder="예: 백엔드"
+            autoFocus
+            onChange={(e) => setKeyword(e.target.value)}
+          />
         </div>
         <div className="dym-two">
           <div className="hk-field">
@@ -556,7 +576,14 @@ export function JobsView({ selectedId, onTailor }: JobsViewProps) {
             <label className="hk-label" htmlFor="collect-years">
               경력 연차 <span className="hk-label__optional">(선택)</span>
             </label>
-            <input className="hk-input" id="collect-years" value={years} inputMode="numeric" placeholder="비우면 전체" onChange={(e) => setYears(e.target.value)} />
+            <input
+              className="hk-input"
+              id="collect-years"
+              value={years}
+              inputMode="numeric"
+              placeholder="비우면 전체"
+              onChange={(e) => setYears(e.target.value)}
+            />
           </div>
         </div>
       </FormDialog>
@@ -574,7 +601,15 @@ export function JobsView({ selectedId, onTailor }: JobsViewProps) {
           <label className="hk-label" htmlFor="add-company">
             회사명
           </label>
-          <input className="hk-input" id="add-company" required maxLength={200} value={draft.company} autoFocus onChange={(e) => setField('company', e.target.value)} />
+          <input
+            className="hk-input"
+            id="add-company"
+            required
+            maxLength={200}
+            value={draft.company}
+            autoFocus
+            onChange={(e) => setField('company', e.target.value)}
+          />
         </div>
         <div className="hk-field">
           <label className="hk-label" htmlFor="add-title">
@@ -593,20 +628,42 @@ export function JobsView({ selectedId, onTailor }: JobsViewProps) {
             <label className="hk-label" htmlFor="add-exp">
               경력 <span className="hk-label__optional">(선택)</span>
             </label>
-            <input className="hk-input" id="add-exp" maxLength={200} placeholder="예: 경력 3~7년" value={draft.experience} onChange={(e) => setField('experience', e.target.value)} />
+            <input
+              className="hk-input"
+              id="add-exp"
+              maxLength={200}
+              placeholder="예: 경력 3~7년"
+              value={draft.experience}
+              onChange={(e) => setField('experience', e.target.value)}
+            />
           </div>
         </div>
         <div className="hk-field">
           <label className="hk-label" htmlFor="add-url">
             원문 주소 <span className="hk-label__optional">(선택)</span>
           </label>
-          <input className="hk-input" id="add-url" type="url" maxLength={2000} placeholder="https://" value={draft.url} onChange={(e) => setField('url', e.target.value)} />
+          <input
+            className="hk-input"
+            id="add-url"
+            type="url"
+            maxLength={2000}
+            placeholder="https://"
+            value={draft.url}
+            onChange={(e) => setField('url', e.target.value)}
+          />
         </div>
         <div className="hk-field">
           <label className="hk-label" htmlFor="add-desc">
             본문
           </label>
-          <textarea className="hk-textarea" id="add-desc" required maxLength={50000} value={draft.description} onChange={(e) => setField('description', e.target.value)} />
+          <textarea
+            className="hk-textarea"
+            id="add-desc"
+            required
+            maxLength={50000}
+            value={draft.description}
+            onChange={(e) => setField('description', e.target.value)}
+          />
         </div>
       </FormDialog>
     </div>

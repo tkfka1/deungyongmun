@@ -47,9 +47,7 @@ export class PdfRenderer {
         /* 다음 브라우저 시도 */
       }
     }
-    throw new PdfUnavailableError(
-      'PDF를 만들 브라우저를 찾지 못했습니다. 터미널에서 `npx playwright install chromium`을 한 번 실행한 뒤 다시 시도하세요.',
-    );
+    throw new PdfUnavailableError('PDF를 만들 브라우저를 찾지 못했습니다. 터미널에서 `npx playwright install chromium`을 한 번 실행한 뒤 다시 시도하세요.');
   }
 
   private getBrowser(): Promise<Browser> {

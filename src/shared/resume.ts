@@ -79,8 +79,7 @@ export function validateResume(value: unknown): string | null {
   if (!Array.isArray(r.basics.links)) return 'basics.links는 배열이어야 합니다.';
   if (!Array.isArray(r.sections)) return 'sections는 배열이어야 합니다.';
   const ids = new Set<string>();
-  const isBullet = (b: unknown): b is Bullet =>
-    !!b && typeof (b as Bullet).id === 'string' && typeof (b as Bullet).text === 'string';
+  const isBullet = (b: unknown): b is Bullet => !!b && typeof (b as Bullet).id === 'string' && typeof (b as Bullet).text === 'string';
   for (const s of r.sections) {
     if (!s || typeof s.id !== 'string' || typeof s.title !== 'string' || !Array.isArray(s.entries)) {
       return '섹션 형식이 올바르지 않습니다.';

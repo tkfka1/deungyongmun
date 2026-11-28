@@ -122,11 +122,19 @@ export function TrackerView() {
                   <span className="hk-list__title">{app.company}</span>
                   <span className="hk-list__meta dym-clamp">{app.title}</span>
                   {(app.appliedAt || app.nextStep) && (
-                    <span className="hk-list__meta">{[app.appliedAt && `지원일 ${app.appliedAt}`, app.nextStep && `다음: ${app.nextStep}`].filter(Boolean).join(' · ')}</span>
+                    <span className="hk-list__meta">
+                      {[app.appliedAt && `지원일 ${app.appliedAt}`, app.nextStep && `다음: ${app.nextStep}`].filter(Boolean).join(' · ')}
+                    </span>
                   )}
                 </div>
                 <StatusBadge status={app.status} />
-                <button className="hk-btn hk-btn--icon" type="button" aria-label={`${app.company} 지원 기록 편집`} data-hk-tooltip="" onClick={() => setEditing(app)}>
+                <button
+                  className="hk-btn hk-btn--icon"
+                  type="button"
+                  aria-label={`${app.company} 지원 기록 편집`}
+                  data-hk-tooltip=""
+                  onClick={() => setEditing(app)}
+                >
                   <Icon name="pencil" />
                 </button>
               </li>
@@ -231,7 +239,14 @@ function EditDialog({
         <label className="hk-label" htmlFor="app-next">
           다음 할 일 <span className="hk-label__optional">(선택)</span>
         </label>
-        <input className="hk-input" id="app-next" maxLength={500} value={nextStep} placeholder="예: 12/3 1차 면접" onChange={(e) => setNextStep(e.target.value)} />
+        <input
+          className="hk-input"
+          id="app-next"
+          maxLength={500}
+          value={nextStep}
+          placeholder="예: 12/3 1차 면접"
+          onChange={(e) => setNextStep(e.target.value)}
+        />
       </div>
       <div className="hk-field">
         <label className="hk-label" htmlFor="app-note">

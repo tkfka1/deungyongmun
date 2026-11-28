@@ -32,10 +32,29 @@ interface Props {
   head?: ReactNode;
 }
 
-function Tools({ index, length, onMove, onRemove, label }: { index: number; length: number; onMove: (dir: -1 | 1) => void; onRemove: () => void; label: string }) {
+function Tools({
+  index,
+  length,
+  onMove,
+  onRemove,
+  label,
+}: {
+  index: number;
+  length: number;
+  onMove: (dir: -1 | 1) => void;
+  onRemove: () => void;
+  label: string;
+}) {
   return (
     <span className="dym-tools">
-      <button type="button" className="hk-btn hk-btn--icon hk-btn--sm" onClick={() => onMove(-1)} disabled={index === 0} aria-label={`${label} 위로 옮기기`} data-hk-tooltip="">
+      <button
+        type="button"
+        className="hk-btn hk-btn--icon hk-btn--sm"
+        onClick={() => onMove(-1)}
+        disabled={index === 0}
+        aria-label={`${label} 위로 옮기기`}
+        data-hk-tooltip=""
+      >
         <Icon name="chevron-up" small />
       </button>
       <button
@@ -108,7 +127,13 @@ export function ResumeEditor({ data, onChange, head }: Props) {
         {head}
         <div className="dym-two">
           <Field id={`${uid}-name`} label="이름">
-            <input className="hk-input" id={`${uid}-name`} value={data.basics.name} autoComplete="name" onChange={(e) => edit((d) => void (d.basics.name = e.target.value))} />
+            <input
+              className="hk-input"
+              id={`${uid}-name`}
+              value={data.basics.name}
+              autoComplete="name"
+              onChange={(e) => edit((d) => void (d.basics.name = e.target.value))}
+            />
           </Field>
           <Field id={`${uid}-headline`} label="한 줄 소개" optional>
             <input
@@ -120,10 +145,24 @@ export function ResumeEditor({ data, onChange, head }: Props) {
             />
           </Field>
           <Field id={`${uid}-email`} label="이메일" optional>
-            <input className="hk-input" id={`${uid}-email`} type="email" autoComplete="email" value={data.basics.email ?? ''} onChange={(e) => setBasic('email', e.target.value)} />
+            <input
+              className="hk-input"
+              id={`${uid}-email`}
+              type="email"
+              autoComplete="email"
+              value={data.basics.email ?? ''}
+              onChange={(e) => setBasic('email', e.target.value)}
+            />
           </Field>
           <Field id={`${uid}-phone`} label="전화번호" optional>
-            <input className="hk-input" id={`${uid}-phone`} type="tel" autoComplete="tel" value={data.basics.phone ?? ''} onChange={(e) => setBasic('phone', e.target.value)} />
+            <input
+              className="hk-input"
+              id={`${uid}-phone`}
+              type="tel"
+              autoComplete="tel"
+              value={data.basics.phone ?? ''}
+              onChange={(e) => setBasic('phone', e.target.value)}
+            />
           </Field>
         </div>
         <div className="hk-stack hk-gap-2">
@@ -174,7 +213,12 @@ export function ResumeEditor({ data, onChange, head }: Props) {
             </div>
             <div className="dym-two">
               <Field id={`${sid}-name`} label="섹션 제목">
-                <input className="hk-input" id={`${sid}-name`} value={section.title} onChange={(e) => edit((d) => void (sectionAt(d, si).title = e.target.value))} />
+                <input
+                  className="hk-input"
+                  id={`${sid}-name`}
+                  value={section.title}
+                  onChange={(e) => edit((d) => void (sectionAt(d, si).title = e.target.value))}
+                />
               </Field>
               <Field id={`${sid}-kind`} label="종류">
                 <div className="hk-select">
@@ -339,7 +383,11 @@ export function ResumeEditor({ data, onChange, head }: Props) {
       })}
 
       <div>
-        <button type="button" className="hk-btn" onClick={() => edit((d) => void d.sections.push({ id: newId('s'), kind: 'custom', title: '새 섹션', entries: [] }))}>
+        <button
+          type="button"
+          className="hk-btn"
+          onClick={() => edit((d) => void d.sections.push({ id: newId('s'), kind: 'custom', title: '새 섹션', entries: [] }))}
+        >
           <Icon name="plus" small />
           섹션 추가
         </button>

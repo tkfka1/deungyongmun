@@ -23,18 +23,13 @@ function setup(ai: AiService = { complete: async () => ({ text: '', providerId: 
   store.seedIfEmpty();
   const app = createApp({ config: { host: '127.0.0.1', token: null, dataDir }, store, pdf: fakePdf, ai, features: [profileModule] });
   const host = '127.0.0.1:4747';
-  const req = (path: string, init: RequestInit = {}) =>
-    app.request(`http://${host}${path}`, { ...init, headers: { host, ...init.headers } });
-  const post = (path: string, body: unknown) =>
-    req(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const req = (path: string, init: RequestInit = {}) => app.request(`http://${host}${path}`, { ...init, headers: { host, ...init.headers } });
+  const post = (path: string, body: unknown) => req(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   return { store, req, post, id: store.listResumes()[0]!.id };
 }
 
 function allIds(r: Resume): string[] {
-  return r.sections.flatMap((s) => [
-    s.id,
-    ...s.entries.flatMap((e) => [e.id, ...(e.text ? [e.text.id] : []), ...e.bullets.map((b) => b.id)]),
-  ]);
+  return r.sections.flatMap((s) => [s.id, ...s.entries.flatMap((e) => [e.id, ...(e.text ? [e.text.id] : []), ...e.bullets.map((b) => b.id)])]);
 }
 
 describe('importer', () => {
@@ -82,7 +77,10 @@ describe('importer', () => {
     assert.deepEqual(r.basics.links, []);
     assert.equal(r.sections[0]!.kind, 'custom');
     assert.equal(r.sections[0]!.entries[0]!.period, '2022.03');
-    assert.deepEqual(r.sections[0]!.entries[0]!.bullets.map((b) => b.text), ['개발', '운영', '3']);
+    assert.deepEqual(
+      r.sections[0]!.entries[0]!.bullets.map((b) => b.text),
+      ['개발', '운영', '3'],
+    );
     assert.equal(coerceResume('nope'), null);
     assert.equal(coerceResume({ foo: 1 }), null);
   });
@@ -164,7 +162,17 @@ describe('editor routes', () => {
             id: 'same',
             kind: 'experience',
             title: '경력',
-            entries: [{ id: 'same', title: '가상회사', period: '2022.03 – 현재', bullets: [{ id: 'same', text: 'React 개발' }, { id: 'same', text: '운영' }] }],
+            entries: [
+              {
+                id: 'same',
+                title: '가상회사',
+                period: '2022.03 – 현재',
+                bullets: [
+                  { id: 'same', text: 'React 개발' },
+                  { id: 'same', text: '운영' },
+                ],
+              },
+            ],
           },
         ],
       }),

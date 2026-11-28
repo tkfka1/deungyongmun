@@ -105,8 +105,7 @@ export const jobsApi = {
   remove: (id: string) => request<void>(`/api/jobs/${enc(id)}`, { method: 'DELETE' }),
   rescore: () => request<{ rescored: number; resumeId: string }>('/api/jobs/rescore', { method: 'POST', body: '{}' }),
   applications: () => request<Application[]>('/api/jobs/applications'),
-  addApplication: (body: { jobId: string }) =>
-    request<Application>('/api/jobs/applications', { method: 'POST', body: JSON.stringify(body) }),
+  addApplication: (body: { jobId: string }) => request<Application>('/api/jobs/applications', { method: 'POST', body: JSON.stringify(body) }),
   patchApplication: (id: string, patch: Partial<Pick<Application, 'status' | 'appliedAt' | 'nextStep' | 'note'>>) =>
     request<Application>(`/api/jobs/applications/${enc(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteApplication: (id: string) => request<void>(`/api/jobs/applications/${enc(id)}`, { method: 'DELETE' }),

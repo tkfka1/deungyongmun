@@ -83,7 +83,7 @@ export function DialogProvider({ children }: { children: ReactNode }) {
                   {req.opts.title}
                 </h2>
                 {req.kind === 'prompt' && (
-                  <button className="hk-btn hk-btn--icon" value="cancel" formNoValidate aria-label="닫기">
+                  <button type="submit" className="hk-btn hk-btn--icon" value="cancel" formNoValidate aria-label="닫기">
                     <Icon name="x" />
                   </button>
                 )}
@@ -104,10 +104,11 @@ export function DialogProvider({ children }: { children: ReactNode }) {
                 )}
               </div>
               <div className="hk-dialog__footer">
-                <button className="hk-btn" value="cancel" formNoValidate autoFocus={req.kind === 'confirm'}>
+                <button type="submit" className="hk-btn" value="cancel" formNoValidate autoFocus={req.kind === 'confirm'}>
                   취소
                 </button>
                 <button
+                  type="submit"
                   className={`hk-btn ${req.kind === 'confirm' && req.opts.danger ? 'hk-btn--danger' : 'hk-btn--primary'}`}
                   value="ok"
                   disabled={req.kind === 'prompt' && !value.trim()}

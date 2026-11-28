@@ -124,6 +124,7 @@ export function ChatPanel({ ws, active }: { ws: Workspace; active: boolean }) {
         </button>
       </div>
 
+      {/* biome-ignore lint/a11y/noNoninteractiveTabindex: 스크롤 영역이라 키보드로 들어가야 한다 (hkaiservice chat.md) */}
       <div className="hk-chat__log" id="chat-log" role="log" aria-label="대화 내용" data-hk-chat-log tabIndex={0}>
         {!active && (
           <article className="hk-msg hk-msg--assistant" aria-label="어시스턴트 안내">
@@ -214,7 +215,7 @@ export function ChatPanel({ ws, active }: { ws: Workspace; active: boolean }) {
 
       <div className="hk-chat__footer" ref={footer}>
         {active && (
-          <div className="hk-cluster dym-context" aria-label="AI에게 보낼 내용">
+          <div className="hk-cluster dym-context" role="group" aria-label="AI에게 보낼 내용">
             <span className="hk-badge">이력서 전체</span>
             {ws.job && (
               <span className="hk-badge hk-badge--accent" title={ws.job.title}>

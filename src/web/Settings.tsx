@@ -66,9 +66,7 @@ function ProviderRow({ p, onChange }: { p: ProviderView; onChange: () => void })
         <span>
           <span className="dym-provider__name">
             {p.label}
-            {p.kind !== 'api' && (
-              <span className={`hk-badge${p.installed ? ' hk-badge--success' : ''}`}>{p.installed ? '설치됨' : '설치 안 됨'}</span>
-            )}
+            {p.kind !== 'api' && <span className={`hk-badge${p.installed ? ' hk-badge--success' : ''}`}>{p.installed ? '설치됨' : '설치 안 됨'}</span>}
             {p.isDefault && <span className="hk-badge hk-badge--accent">기본</span>}
           </span>
           <span className="hk-row-desc">
@@ -184,7 +182,8 @@ export function Settings({ info, providers, onChange }: { info: ServerInfo | nul
             AI 연결
           </h2>
           <p className="hk-text-ui hk-text-muted">
-            이력서와 공고 내용이 선택한 제공자로 전송됩니다. CLI 제공자는 빈 임시 폴더에서 도구를 끈 채 실행되며, 파일 읽기·쓰기와 명령 실행 요청은 모두 거절합니다.
+            이력서와 공고 내용이 선택한 제공자로 전송됩니다. CLI 제공자는 빈 임시 폴더에서 도구를 끈 채 실행되며, 파일 읽기·쓰기와 명령 실행 요청은 모두
+            거절합니다.
           </p>
           {hiddenCount > 0 && (
             <label className="hk-switch hk-switch--row">

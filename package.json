@@ -22,7 +22,11 @@
     "start": "node bin/deungyongmun.js",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
     "test": "node --import tsx --test \"src/**/*.test.ts\"",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "lint": "biome ci .",
+    "format": "biome format --write .",
+    "test:e2e": "playwright test",
+    "check": "npm run lint && npm run typecheck && npm test && npm run build"
   },
   "keywords": [
     "resume",
@@ -38,6 +42,9 @@
     "playwright": "^1.65.1"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@biomejs/biome": "^2.6.9",
+    "@playwright/test": "^1.65.1",
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

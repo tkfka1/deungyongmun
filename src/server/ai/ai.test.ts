@@ -80,9 +80,23 @@ describe('proposals', () => {
     const { accepted, dropped } = checkProposals(
       sampleResume,
       [
-        { itemId: 'b-paynote-1', after: 'Spring Boot + Kotlin 기반 일 30만 건 규모 결제·정산 시스템 개발 및 운영', reason: '', requirement: null, evidence: ['b-paynote-2', 'nope'], addsClaims: false },
+        {
+          itemId: 'b-paynote-1',
+          after: 'Spring Boot + Kotlin 기반 일 30만 건 규모 결제·정산 시스템 개발 및 운영',
+          reason: '',
+          requirement: null,
+          evidence: ['b-paynote-2', 'nope'],
+          addsClaims: false,
+        },
         { itemId: 'b-paynote-4', after: 'Kafka와 Kubernetes로 장애 월 3건 → 0건, 처리량 3배', reason: '', requirement: null, evidence: [], addsClaims: false },
-        { itemId: 'b-paynote-5', after: 'AWS ECS 배포 파이프라인(GitHub Actions) 구축, 배포 시간 30분 → 8분', reason: '', requirement: null, evidence: [], addsClaims: false },
+        {
+          itemId: 'b-paynote-5',
+          after: 'AWS ECS 배포 파이프라인(GitHub Actions) 구축, 배포 시간 30분 → 8분',
+          reason: '',
+          requirement: null,
+          evidence: [],
+          addsClaims: false,
+        },
         { itemId: 'missing', after: 'x', reason: '', requirement: null, evidence: [], addsClaims: false },
         { itemId: 'b-recon-1', after: '다른 문장', reason: '', requirement: null, evidence: [], addsClaims: false },
       ],
@@ -145,8 +159,20 @@ describe('ai routes', () => {
     reply = JSON.stringify({
       message: '2곳을 고쳤습니다.',
       proposals: [
-        { itemId: 'b-paynote-1', after: 'Spring Boot + Kotlin 기반 일 30만 건 정산 시스템 개발 및 운영', reason: '규모', requirement: '결제·정산 도메인', evidence: ['b-paynote-2'] },
-        { itemId: 'b-paynote-4', after: 'Kafka 이벤트 연동을 주도해 정산 누락 장애 월 3건 → 0건, Kubernetes 운영', reason: '주도', requirement: null, evidence: [] },
+        {
+          itemId: 'b-paynote-1',
+          after: 'Spring Boot + Kotlin 기반 일 30만 건 정산 시스템 개발 및 운영',
+          reason: '규모',
+          requirement: '결제·정산 도메인',
+          evidence: ['b-paynote-2'],
+        },
+        {
+          itemId: 'b-paynote-4',
+          after: 'Kafka 이벤트 연동을 주도해 정산 누락 장애 월 3건 → 0건, Kubernetes 운영',
+          reason: '주도',
+          requirement: null,
+          evidence: [],
+        },
       ],
       questions: [{ itemId: 'b-paynote-4', question: '주도하셨나요?', choices: ['네', '아니요'] }],
     });
@@ -160,7 +186,11 @@ describe('ai routes', () => {
     const safe = await (await req(`/api/ai/resumes/${id}/proposals/accept-safe`, {})).json();
     assert.equal(safe.accepted, 1, 'only the proposal without new claims');
     assert.match(store.getResume(id)!.data.sections[0]!.entries[0]!.bullets[0]!.text, /일 30만 건 정산/);
-    assert.equal(store.listAnnotations(id).some((a) => a.itemId === 'b-paynote-1'), false, 'annotation cleared after accept');
+    assert.equal(
+      store.listAnnotations(id).some((a) => a.itemId === 'b-paynote-1'),
+      false,
+      'annotation cleared after accept',
+    );
 
     const risky = safe.proposals.find((p: any) => p.status === 'pending');
     assert.equal(risky.addsClaims, true);
@@ -192,10 +222,16 @@ describe('diff', async () => {
   const { wordDiff } = await import('../../shared/diff.js');
   test('marks only changed words and keeps punctuation separate', () => {
     const d = wordDiff('Kafka 도입해 결제-정산 서비스 간 이벤트 연동, 정산 누락', 'Kafka 도입해 결제-정산 서비스 간 이벤트 연동을 주도, 정산 누락');
-    assert.deepEqual(d.filter((x) => x.kind !== 'same').map((x) => `${x.kind}:${x.text}`), ['del:연동', 'ins:연동을 주도']);
+    assert.deepEqual(
+      d.filter((x) => x.kind !== 'same').map((x) => `${x.kind}:${x.text}`),
+      ['del:연동', 'ins:연동을 주도'],
+    );
   });
   test('falls back to whole replacement when little is shared', () => {
     const d = wordDiff('완전히 다른 문장', 'Totally different sentence here');
-    assert.deepEqual(d.map((x) => x.kind), ['del', 'ins']);
+    assert.deepEqual(
+      d.map((x) => x.kind),
+      ['del', 'ins'],
+    );
   });
 });

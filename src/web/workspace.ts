@@ -24,19 +24,16 @@ export function useWorkspace(jobId: string | null) {
 
   const fail = useCallback((e: unknown) => setError((e as Error).message), []);
 
-  const loadResume = useCallback(
-    async (id: string) => {
-      resumeIdRef.current = id;
-      const [r, a, t] = await Promise.all([api.resume(id), api.annotations(id), aiApi.thread(id)]);
-      if (resumeIdRef.current !== id) return;
-      setRecord(r);
-      setAnnotations(a);
-      setMessages(t.messages);
-      setProposals(t.proposals);
-      setRunning(t.running);
-    },
-    [],
-  );
+  const loadResume = useCallback(async (id: string) => {
+    resumeIdRef.current = id;
+    const [r, a, t] = await Promise.all([api.resume(id), api.annotations(id), aiApi.thread(id)]);
+    if (resumeIdRef.current !== id) return;
+    setRecord(r);
+    setAnnotations(a);
+    setMessages(t.messages);
+    setProposals(t.proposals);
+    setRunning(t.running);
+  }, []);
 
   const reloadList = useCallback(async () => {
     const rs = await api.resumes();
@@ -50,7 +47,10 @@ export function useWorkspace(jobId: string | null) {
         if (rs[0]) return loadResume(rs[0].id);
       })
       .catch(fail);
-    aiApi.providers().then(setProviders).catch(() => setProviders([]));
+    aiApi
+      .providers()
+      .then(setProviders)
+      .catch(() => setProviders([]));
   }, [reloadList, loadResume, fail]);
 
   useEffect(() => {
@@ -58,7 +58,10 @@ export function useWorkspace(jobId: string | null) {
       setJob(null);
       return;
     }
-    aiApi.job(jobId).then(setJob).catch(() => setJob(null));
+    aiApi
+      .job(jobId)
+      .then(setJob)
+      .catch(() => setJob(null));
   }, [jobId]);
 
   const items = useMemo(() => (record ? collectItems(record.data) : new Map<string, { id: string; text: string }>()), [record]);

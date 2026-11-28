@@ -16,12 +16,12 @@
 
 설정 탭에서 켭니다. 이 컴퓨터에 설치된 CLI는 자동으로 찾습니다.
 
-| 방식 | 제공자 | 비용 |
-|---|---|---|
-| 구독 CLI | Claude Code, Codex CLI, Grok Build | 각자의 구독 사용량 |
-| 구독 CLI (ACP) | Gemini CLI, Qwen Code, GitHub Copilot CLI, Cursor CLI, Kiro CLI, OpenCode, Kimi, Amp, Auggie, Cline, Kilo, Junie, Factory Droid, Qoder, CodeBuddy, TRAE, Devin, Mistral Vibe, MiniMax, goose 등 | 각자의 구독/계정 |
-| API 키 | OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, Upstage Solar, xAI, Mistral, Groq, Together, Moonshot, Zhipu GLM, 직접 입력 | 사용량 과금 |
-| 로컬 모델 | Ollama, LM Studio | 무료 |
+| 방식           | 제공자                                                                                                                                                                                          | 비용               |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| 구독 CLI       | Claude Code, Codex CLI, Grok Build                                                                                                                                                              | 각자의 구독 사용량 |
+| 구독 CLI (ACP) | Gemini CLI, Qwen Code, GitHub Copilot CLI, Cursor CLI, Kiro CLI, OpenCode, Kimi, Amp, Auggie, Cline, Kilo, Junie, Factory Droid, Qoder, CodeBuddy, TRAE, Devin, Mistral Vibe, MiniMax, goose 등 | 각자의 구독/계정   |
+| API 키         | OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, Upstage Solar, xAI, Mistral, Groq, Together, Moonshot, Zhipu GLM, 직접 입력                                                                    | 사용량 과금        |
+| 로컬 모델      | Ollama, LM Studio                                                                                                                                                                               | 무료               |
 
 ACP(Agent Client Protocol) 연결 방식은 [Paseo](https://github.com/getpaseo/paseo)를 참고했습니다.
 
@@ -60,12 +60,12 @@ npx playwright install chromium
 
 ## 옵션
 
-| 옵션 | 환경변수 | 기본값 | 설명 |
-|---|---|---|---|
-| `--host` | `HOST` | `127.0.0.1` | 접속을 받을 주소 |
-| `--port` | `PORT` | `4747` | 포트 |
+| 옵션         | 환경변수       | 기본값            | 설명                          |
+| ------------ | -------------- | ----------------- | ----------------------------- |
+| `--host`     | `HOST`         | `127.0.0.1`       | 접속을 받을 주소              |
+| `--port`     | `PORT`         | `4747`            | 포트                          |
 | `--data-dir` | `DYM_DATA_DIR` | `~/.deungyongmun` | 이력서와 설정을 저장하는 폴더 |
-| `--token` | `DYM_TOKEN` | 자동 생성 | 접속 토큰 (16자 이상) |
+| `--token`    | `DYM_TOKEN`    | 자동 생성         | 접속 토큰 (16자 이상)         |
 
 ## 서버에 올려서 쓰기
 
