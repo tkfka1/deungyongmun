@@ -1,5 +1,7 @@
 # 등용문 (deungyongmun)
 
+[![CI](https://github.com/tkfka1/deungyongmun/actions/workflows/ci.yml/badge.svg)](https://github.com/tkfka1/deungyongmun/actions/workflows/ci.yml)
+
 내 컴퓨터에서 돌아가는 AI 이력서 작업실입니다. 이력서 미리보기에서 고칠 문장을 체크하고 메모를 남기면, AI가 체크한 곳만 고쳐 제안합니다. 제안은 원문과 비교해 보고 수락하거나 거절합니다. 결과는 한글 PDF로 내려받습니다.
 
 ## 기능
@@ -43,7 +45,7 @@ npm install -g deungyongmun
 deungyongmun
 
 # 또는 소스에서
-git clone https://github.com/<owner>/deungyongmun.git
+git clone https://github.com/tkfka1/deungyongmun.git
 cd deungyongmun
 npm install
 npm run build
@@ -86,23 +88,11 @@ deungyongmun --host 0.0.0.0
 ```bash
 npm install
 npm run dev        # 웹 http://127.0.0.1:4747 (Vite), API 4748
-npm test
-npm run typecheck
-npm run build
+npm run check      # 린트, 디자인 규칙, 타입, 단위 테스트, 빌드
+npm run test:e2e   # 브라우저 E2E (처음 한 번 npx playwright install chromium)
 ```
 
-구조:
-
-```
-bin/            CLI 진입점
-src/shared/     이력서 데이터 모델, HTML 렌더러 (미리보기와 PDF가 같이 씀)
-src/server/     Hono 서버, 인증, SQLite, PDF
-  ai/           AI 제공자(CLI·ACP·API), 수정 제안, 사실 검증
-  jobs/         공고 수집(원티드), 적합도 점수, 지원 현황
-  profile/      이력서 편집·가져오기
-src/web/        React 화면 (왼쪽 탭, 가운데 미리보기, 오른쪽 AI 채팅)
-scripts/        개발용 스크립트 (ai-probe.ts: 설치된 AI 제공자 확인)
-```
+화면은 [hkaiservice](https://github.com/tkfka1/hkaiservice) 디자인 시스템을 씁니다. 구조, 테스트, PR 안내는 [CONTRIBUTING.md](CONTRIBUTING.md)에 있습니다.
 
 ## 라이선스
 

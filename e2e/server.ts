@@ -1,0 +1,100 @@
+// E2E 테스트 서버. 빌드된 화면(dist/web)과 실제 서버 코드를 쓰고, AI만 가짜로 바꾼다.
+// 그래서 CI에서 AI 계정 없이도 체크 → 요청 → 제안 → 수락 흐름을 끝까지 시험할 수 있다.
+// POST /__e2e/reset 은 데이터를 지우고 예시 이력서로 다시 시작한다 (테스트마다 호출).
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { serve } from '@hono/node-server';
+import type { CompletionRequest, CompletionResult } from '../src/server/ai/types.js';
+import { AiManager } from '../src/server/ai/manager.js';
+import { createApp, fontDir } from '../src/server/app.js';
+import { Store } from '../src/server/db.js';
+import { PdfRenderer } from '../src/server/pdf.js';
+import { IMPORT_SYSTEM_PROMPT } from '../src/server/profile/importer.js';
+
+const port = Number(process.env.E2E_PORT ?? 4799);
+
+/** 채팅 요청에 돌려줄 답. 안전한 제안 1건, 새 숫자가 들어가 「확인 필요」가 되는 제안 1건, 선택지 질문 1개. */
+export const CHAT_REPLY = {
+  message: '체크한 두 문장을 짧게 다듬었습니다.',
+  proposals: [
+    { itemId: 'b-paynote-1', after: 'Spring Boot·Kotlin 정산 시스템 개발과 운영', reason: '연결어를 줄였습니다', requirement: null, evidence: [] },
+    {
+      itemId: 'b-paynote-4',
+      after: 'Kafka 이벤트 연동을 주도해 정산 누락 장애 월 3건 → 0건, Kubernetes 운영',
+      reason: '성과를 앞에 두었습니다',
+      requirement: null,
+      evidence: [],
+    },
+  ],
+  questions: [{ itemId: 'b-paynote-4', question: 'Kafka 도입을 주도하셨나요?', choices: ['네, 주도했습니다', '팀원으로 참여했습니다'] }],
+};
+
+const IMPORT_REPLY = {
+  version: 1,
+  basics: { name: '이가상', headline: '프론트엔드 개발자', links: [] },
+  sections: [
+    {
+      id: 'x',
+      kind: 'experience',
+      title: '경력',
+      entries: [{ id: 'x', title: '가상회사', period: '2023.01 – 현재', bullets: [{ id: 'x', text: 'React 관리자 화면 개발' }] }],
+    },
+  ],
+};
+
+class FakeAi extends AiManager {
+  async complete(req: CompletionRequest): Promise<CompletionResult> {
+    await new Promise((r) => setTimeout(r, 300)); // 진행 중 화면을 볼 수 있게 조금 기다린다
+    const text = req.system === IMPORT_SYSTEM_PROMPT ? JSON.stringify(IMPORT_REPLY) : JSON.stringify(CHAT_REPLY);
+    return { text, providerId: 'claude', model: null };
+  }
+}
+
+const pdf = new PdfRenderer(fontDir());
+let dataDir = '';
+let store: Store | null = null;
+let app: ReturnType<typeof createApp>;
+
+function reset() {
+  // 앞 테스트의 요청이 아직 돌고 있을 수 있으니 이전 DB는 조금 뒤에 닫는다.
+  const old = { store, dataDir };
+  if (old.store)
+    setTimeout(() => {
+      old.store?.close();
+      rmSync(old.dataDir, { recursive: true, force: true });
+    }, 5000).unref();
+  dataDir = mkdtempSync(join(tmpdir(), 'dym-e2e-'));
+  store = Store.open(dataDir);
+  store.seedIfEmpty();
+  // claude CLI가 설치된 것처럼 보이게 하고 켜 둔다. 실제 실행은 FakeAi.complete가 대신한다.
+  const ai = new FakeAi(store.db, (command) => (command === 'claude' ? '/usr/bin/claude' : null));
+  app = createApp({ config: { host: '127.0.0.1', token: null, dataDir }, store, pdf, ai }); // 표를 만든다 (migrate)
+  ai.saveSetting('claude', { enabled: true });
+  ai.setDefault('claude');
+}
+reset();
+
+serve(
+  {
+    hostname: '127.0.0.1',
+    port,
+    fetch: (req) => {
+      if (new URL(req.url).pathname === '/__e2e/reset' && req.method === 'POST') {
+        reset();
+        return new Response(null, { status: 204 });
+      }
+      return app.fetch(req);
+    },
+  },
+  () => console.log(`e2e server http://127.0.0.1:${port}`),
+);
+
+const stop = async () => {
+  await pdf.close();
+  store?.close();
+  rmSync(dataDir, { recursive: true, force: true });
+  process.exit(0);
+};
+process.on('SIGINT', stop);
+process.on('SIGTERM', stop);

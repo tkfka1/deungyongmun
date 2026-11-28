@@ -165,6 +165,7 @@ export function ImportPanel({ error, onError, onSaved }: Props) {
               ref={fileInput}
               className="hk-visually-hidden"
               id="imp-file"
+              aria-label="JSON 파일"
               type="file"
               accept=".json,application/json"
               tabIndex={-1}

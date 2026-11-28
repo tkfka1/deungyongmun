@@ -1,0 +1,27 @@
+name: AI 제공자 추가 요청
+description: 아직 없는 CLI, ACP 에이전트, API를 연결하고 싶을 때
+labels: [ai-provider]
+body:
+  - type: input
+    id: name
+    attributes:
+      label: 제공자 이름과 링크
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 연결 방식
+      options: [구독 CLI (헤드리스 실행), ACP 에이전트, OpenAI 호환 API, 기타 API]
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: 실행 방법
+      description: 도구를 끈 채 한 번 답만 받는 명령이나 API 호출 예시를 적어 주세요. src/server/ai/catalog.ts의 다른 항목을 참고하면 됩니다.
+  - type: textarea
+    id: terms
+    attributes:
+      label: 약관 참고
+      description: 다른 앱에서 구독을 쓰는 것을 제한하는지 아는 대로 적어 주세요.

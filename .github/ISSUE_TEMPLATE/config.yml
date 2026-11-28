@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 보안 문제 제보
+    url: https://github.com/tkfka1/deungyongmun/security/advisories/new
+    about: 공개 이슈 대신 비공개로 알려 주세요.
+  - name: 질문 · 아이디어 나누기
+    url: https://github.com/tkfka1/deungyongmun/discussions
+    about: 사용법 질문이나 정리되지 않은 아이디어는 Discussions에 남겨 주세요.

@@ -20,13 +20,15 @@
     "dev": "node scripts/dev.mjs",
     "build": "vite build && tsc -p tsconfig.server.json",
     "start": "node bin/deungyongmun.js",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.test.json",
     "test": "node --import tsx --test \"src/**/*.test.ts\"",
     "prepack": "npm run build",
     "lint": "biome ci .",
     "format": "biome format --write .",
     "test:e2e": "playwright test",
-    "check": "npm run lint && npm run typecheck && npm test && npm run build"
+    "check": "npm run lint && npm run check:ui && npm run typecheck && npm test && npm run build",
+    "check:ui": "node scripts/check-ui.mjs",
+    "test:smoke": "node scripts/smoke-pack.mjs"
   },
   "keywords": [
     "resume",

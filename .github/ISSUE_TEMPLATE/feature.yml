@@ -1,0 +1,25 @@
+name: 기능 제안
+description: 있으면 좋을 기능이나 고쳤으면 하는 흐름을 알려 주세요.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 어떤 불편이 있나요
+      description: 기능보다 문제를 먼저 적어 주세요. 예 「공고마다 이력서를 따로 두고 싶은데 복제 후 이름을 매번 바꿔야 합니다」
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 어떻게 되면 좋을까요
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 지금은 어떻게 하고 있나요
+  - type: checkboxes
+    id: pr
+    attributes:
+      label: 직접 만들어 볼 의향
+      options:
+        - label: PR을 보내 보고 싶습니다
