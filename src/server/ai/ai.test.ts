@@ -13,7 +13,16 @@ import { buildPrompt, checkProposals, extractJson, latinTermsIn, numbersIn, pars
 import type { AiService, CompletionRequest } from './types.js';
 
 const dirs: string[] = [];
-after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
+// Windows는 열려 있는 SQLite 파일을 지우지 못한다. 임시 폴더라 남아도 괜찮으니 거기서만 넘어간다.
+after(() =>
+  dirs.forEach((d) => {
+    try {
+      rmSync(d, { recursive: true, force: true });
+    } catch (err) {
+      if (process.platform !== 'win32') throw err;
+    }
+  }),
+);
 
 describe('catalog', () => {
   test('ids are unique and every cli/acp preset has a command', () => {

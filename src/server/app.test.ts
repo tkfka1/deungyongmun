@@ -16,7 +16,16 @@ const tempDir = () => {
   dirs.push(d);
   return d;
 };
-after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
+// Windows는 열려 있는 SQLite 파일을 지우지 못한다. 임시 폴더라 남아도 괜찮으니 거기서만 넘어간다.
+after(() =>
+  dirs.forEach((d) => {
+    try {
+      rmSync(d, { recursive: true, force: true });
+    } catch (err) {
+      if (process.platform !== 'win32') throw err;
+    }
+  }),
+);
 
 const fakePdf = { render: async () => Buffer.from('%PDF-fake') };
 const fakeAi = { complete: async () => ({ text: '', providerId: 'fake', model: null }) };
@@ -60,7 +69,8 @@ describe('config', () => {
     assert.equal(a.tokenGenerated, true);
     const file = join(dataDir, 'auth-token');
     assert.equal(readFileSync(file, 'utf8').trim(), a.token);
-    assert.equal(statSync(file).mode & 0o777, 0o600);
+    // Windows에는 POSIX 파일 권한이 없다.
+    if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
     const b = resolveConfig({ host: '0.0.0.0', dataDir }, {});
     assert.equal(b.token, a.token);
     assert.equal(b.tokenGenerated, false);

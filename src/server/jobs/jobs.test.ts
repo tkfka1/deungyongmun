@@ -25,7 +25,16 @@ const fixture = JSON.parse(readFileSync(new URL('./fixtures/wanted-list.json', i
 const NOW = new Date('2026-11-28T00:00:00Z');
 
 const dirs: string[] = [];
-after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
+// Windows는 열려 있는 SQLite 파일을 지우지 못한다. 임시 폴더라 남아도 괜찮으니 거기서만 넘어간다.
+after(() =>
+  dirs.forEach((d) => {
+    try {
+      rmSync(d, { recursive: true, force: true });
+    } catch (err) {
+      if (process.platform !== 'win32') throw err;
+    }
+  }),
+);
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
