@@ -1,21 +1,23 @@
 import { expect, test } from './fixtures';
 
 test.describe('셸', () => {
-  test('메뉴로 모든 화면을 오간다', async ({ app, page }) => {
-    await app.open();
+  test('상단 메뉴로 모든 화면을 오간다', async ({ app, page }) => {
+    await app.open('#/home');
     for (const [label, h1, hash] of [
       ['공고', '공고', '#/jobs'],
       ['지원 현황', '지원 현황', '#/tracker'],
       ['내 경력', '내 경력', '#/profile'],
-      ['설정', '설정', '#/settings'],
       ['이력서', '예시 이력서 (가상 인물)', '#/resume'],
+      ['홈', '예시 이력서 (가상 인물)', '#/home'],
     ] as const) {
       await app.nav(label);
       await expect(page).toHaveURL(new RegExp(`${hash}$`));
-      await expect(page.locator('h1')).toHaveText(h1);
-      await expect(page.locator('.hk-sidebar [aria-current="page"]')).toHaveText(label);
-      await expect(page).toHaveTitle(`${label} · 등용문`);
+      await expect(page.locator('h1').first()).toHaveText(h1);
+      await expect(page.getByRole('navigation', { name: '주 메뉴' }).locator('[aria-current="page"]')).toHaveText(label);
+      await expect(page).toHaveTitle(`${label} · 登龍門`);
     }
+    await page.getByRole('banner').getByRole('link', { name: '설정' }).click();
+    await expect(page.locator('h1')).toHaveText('설정');
   });
 
   test('주소로 바로 들어가고 뒤로 가기가 된다', async ({ app, page }) => {
@@ -26,32 +28,23 @@ test.describe('셸', () => {
     await expect(page.locator('h1')).toHaveText('지원 현황');
   });
 
-  test('다크 모드 전환이 저장된다', async ({ app, page }) => {
+  test('화면은 어둡고, 이력서 종이는 밝게 둔다', async ({ app }) => {
     await app.open();
-    await page.getByRole('button', { name: '다크 모드' }).click();
-    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-    await page.reload();
-    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-    // 이력서 종이는 다크 모드에서도 밝게 둔다.
+    await expect(app.page.locator('html')).toHaveAttribute('data-theme', 'dark');
     await expect(app.paper.locator('html')).toHaveAttribute('data-theme', 'light');
   });
 
-  test('메뉴와 채팅을 접고 펼친다', async ({ app, page }) => {
-    await app.open();
-    const shell = page.locator('.hk-shell');
-    await page.getByRole('button', { name: '메뉴 접기' }).click();
-    await expect(shell).toHaveAttribute('data-sidebar', 'collapsed');
-    await page.getByRole('button', { name: '메뉴 열기' }).click();
-    await expect(shell).not.toHaveAttribute('data-sidebar', 'collapsed');
-    await page.locator('.hk-main__header').getByRole('button', { name: '채팅 닫기' }).click();
-    await expect(shell).toHaveAttribute('data-chat', 'closed');
-    await page.getByRole('button', { name: '채팅 열기' }).click();
-    await expect(shell).not.toHaveAttribute('data-chat', 'closed');
-  });
-
-  test('다른 화면에서는 채팅 입력이 막혀 있다', async ({ app }) => {
-    await app.open('#/jobs');
-    await expect(app.chatInput).toBeDisabled();
+  test('홈: 빌보드에서 이어서 다듬기, 카드 줄에서 이력서를 연다', async ({ app, page }) => {
+    await app.open('#/home');
+    await expect(page.locator('.dym-hero__kicker')).toHaveText('이어서 다듬기');
+    await page.getByRole('link', { name: '이어서 다듬기' }).click();
+    await expect(page).toHaveURL(/#\/resume\/[\w-]+$/);
+    await expect(page.locator('h1')).toHaveText('예시 이력서 (가상 인물)');
+    await app.nav('홈');
+    const row = page.getByRole('region', { name: '내 이력서' });
+    await row.getByRole('button', { name: '새 이력서' }).click();
+    await app.toast('새 이력서를 만들었습니다.');
+    await expect(page).toHaveURL(/#\/profile\/[\w-]+$/);
   });
 });
 

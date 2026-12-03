@@ -169,16 +169,18 @@ export function Settings({
   providers,
   onChange,
   onRestartOnboarding,
+  onManageProfiles,
 }: {
   info: ServerInfo | null;
   providers: ProviderView[];
   onChange: () => void;
   onRestartOnboarding: () => Promise<void>;
+  onManageProfiles: () => void;
 }) {
   const [showAll, setShowAll] = useState(false);
   const hiddenCount = providers.filter((p) => p.kind !== 'api' && !p.installed && !p.enabled).length;
   return (
-    <div className="hk-content">
+    <main id="main" className="dym-page dym-page--narrow">
       <div className="hk-page-header">
         <div className="hk-page-header__text">
           <h1>설정</h1>
@@ -222,6 +224,19 @@ export function Settings({
             </section>
           );
         })}
+
+        <section className="hk-panel" aria-labelledby="s-profiles">
+          <h2 className="hk-panel__title" id="s-profiles">
+            프로필
+          </h2>
+          <p className="hk-text-ui hk-text-muted">프로필마다 이력서, 공고, 지원 현황을 따로 씁니다. AI 연결 설정은 모든 프로필이 함께 씁니다.</p>
+          <div>
+            <button className="hk-btn" type="button" onClick={onManageProfiles}>
+              <Icon name="users" small />
+              프로필 관리
+            </button>
+          </div>
+        </section>
 
         <section className="hk-panel" aria-labelledby="s-start">
           <h2 className="hk-panel__title" id="s-start">
@@ -269,6 +284,6 @@ export function Settings({
           </section>
         )}
       </div>
-    </div>
+    </main>
   );
 }

@@ -1,8 +1,9 @@
-// 해시 주소로 화면을 고른다: #/resume, #/jobs, #/jobs/<id>, #/tracker, #/profile, #/profile/<id>, #/profile/import, #/settings
+// 해시 주소로 화면을 고른다.
+// #/home, #/resume/<id>, #/jobs, #/jobs/<id>, #/tracker, #/profile, #/profile/<id>, #/profile/import, #/settings, #/welcome, #/profiles
 import { useEffect, useState } from 'react';
 
-export type Page = 'resume' | 'jobs' | 'tracker' | 'profile' | 'settings' | 'welcome';
-const PAGES: Page[] = ['resume', 'jobs', 'tracker', 'profile', 'settings', 'welcome'];
+export type Page = 'home' | 'resume' | 'jobs' | 'tracker' | 'profile' | 'settings' | 'welcome' | 'profiles';
+const PAGES: Page[] = ['home', 'resume', 'jobs', 'tracker', 'profile', 'settings', 'welcome', 'profiles'];
 
 export interface Route {
   page: Page;
@@ -12,8 +13,8 @@ export interface Route {
 
 export function parseRoute(hash: string): Route {
   const [first, ...rest] = hash.replace(/^#\/?/, '').split('/');
-  const page = PAGES.includes(first as Page) ? (first as Page) : 'resume';
-  const sub = rest.length ? decodeURIComponent(rest.join('/')) : null;
+  const page = PAGES.includes(first as Page) ? (first as Page) : 'home';
+  const sub = rest.length && rest[0] ? decodeURIComponent(rest.join('/')) : null;
   return { page, sub };
 }
 

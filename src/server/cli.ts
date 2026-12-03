@@ -3,6 +3,7 @@ import { createApp, fontDir, packageVersion } from './app.js';
 import { HELP, isLoopbackHost, parseArgs, resolveConfig } from './config.js';
 import { Store } from './db.js';
 import { PdfRenderer } from './pdf.js';
+import { ProfileHub } from './profiles.js';
 import { AiManager } from './ai/manager.js';
 
 function displayHost(host: string): string {
@@ -26,7 +27,8 @@ export async function main(argv: string[]): Promise<void> {
   store.seedIfEmpty();
   const pdf = new PdfRenderer(fontDir());
   const ai = new AiManager(store.db);
-  const app = createApp({ config, store, pdf, ai });
+  const hub = new ProfileHub({ config, store, pdf, ai, createApp: (s) => createApp({ config, store: s, pdf, ai }) });
+  const app = hub.root();
 
   const server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, () => {
     const url = `http://${displayHost(config.host)}:${config.port}`;
@@ -56,6 +58,7 @@ export async function main(argv: string[]): Promise<void> {
     closing = true;
     server.close();
     await pdf.close();
+    hub.close();
     store.close();
     process.exit(0);
   };

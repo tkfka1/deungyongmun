@@ -3,16 +3,28 @@ import { test as base, expect, type Page } from '@playwright/test';
 
 export { expect };
 
-export const test = base.extend<{ app: App; firstVisit: boolean }>({
+export const test = base.extend<{ app: App; firstVisit: boolean; noProfile: boolean }>({
+  /** true면 프로필을 고르지 않은 채 시작한다 (「누가 쓰나요?」 화면). */
+  noProfile: [false, { option: true }],
   /** true면 처음 설정을 하지 않은 새 설치 상태로 시작한다. */
   firstVisit: [false, { option: true }],
-  app: async ({ page, request, firstVisit }, use) => {
+  app: async ({ page, request, firstVisit, noProfile }, use) => {
     await request.post(firstVisit ? '/__e2e/reset?onboarding=1' : '/__e2e/reset');
+    // 기본 프로필로 들어간다 (쿠키는 브라우저 컨텍스트에 저장된다).
+    if (!noProfile) {
+      await page.request.post('/api/profiles/default/select', { data: {} });
+      await request.post('/api/profiles/default/select', { data: {} });
+    }
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     page.on('console', (m) => {
       // 가져오기 미리보기는 스크립트를 막은 iframe이라, Playwright 자체 스크립트가 막혔다는 경고가 난다.
-      if (m.type() === 'error' && !m.text().startsWith("Blocked script execution in 'about:srcdoc'")) errors.push(m.text());
+      if (m.type() !== 'error') return;
+      const t = m.text();
+      if (t.startsWith("Blocked script execution in 'about:srcdoc'")) return;
+      // 틀린 PIN(403)처럼 화면이 알려 주는 예상된 거절은 브라우저가 콘솔에도 남긴다.
+      if (/status of 40[39]/.test(t)) return;
+      errors.push(t);
     });
     await use(new App(page));
     // 화면에서 처리되지 않은 오류가 나면 실패로 본다.
@@ -25,7 +37,7 @@ export class App {
 
   async open(hash = '#/resume') {
     await this.page.goto(`/${hash}`);
-    await expect(this.page.locator('h1')).toBeVisible();
+    await expect(this.page.locator('h1').first()).toBeVisible();
   }
 
   /** 이력서 미리보기 iframe 안 */
@@ -46,8 +58,11 @@ export class App {
     return this.page.locator('dialog[open]');
   }
 
+  /** 상단 메뉴(넓은 화면) 또는 아래 탭 바(좁은 화면)에서 고른다. */
   async nav(label: string) {
-    await this.page.locator('.hk-sidebar').getByRole('link', { name: label, exact: true }).click();
+    const top = this.page.getByRole('navigation', { name: '주 메뉴' }).getByRole('link', { name: label, exact: true });
+    if (await top.isVisible()) await top.click();
+    else await this.page.getByRole('navigation', { name: '아래 메뉴' }).getByRole('link', { name: label, exact: true }).click();
   }
 
   async toast(text: string | RegExp) {

@@ -18,7 +18,7 @@ test.describe('AI 수정 제안', () => {
     const banner = page.locator('.hk-banner--warning');
     await expect(banner).toContainText('AI 제안 2건을 검토해 주세요');
     await expect(banner).toContainText('「확인 필요」');
-    await expect(page.locator('.hk-sidebar .hk-nav__count')).toContainText('2');
+    await expect(page.locator('.dym-topnav__count')).toContainText('2');
 
     const risky = app.item('b-paynote-4');
     await expect(risky).toHaveClass(/dym-risky/);
@@ -58,7 +58,7 @@ test.describe('AI 수정 제안', () => {
     await expect(page.getByRole('button', { name: '확인 필요 없는 제안 모두 수락' })).toBeDisabled();
   });
 
-  test('고쳐서 수락은 대화상자에서 문장을 고친다', async ({ app, page }) => {
+  test('고쳐서 수락은 대화상자에서 문장을 고친다', async ({ app }) => {
     await askForProposals(app);
     await app.item('b-paynote-4').getByRole('button', { name: '고쳐서 수락' }).click();
     await expect(app.dialog.getByRole('heading', { name: '고쳐서 수락' })).toBeVisible();
@@ -111,8 +111,8 @@ test.describe('AI 수정 제안', () => {
       await request.post('/api/jobs', { data: { company: '예시페이', title: '백엔드 개발자', description: 'Kotlin, Spring Boot, Kafka 경험' } })
     ).json();
     await app.open(`#/jobs/${job.id}`);
-    await page.getByRole('button', { name: '이 공고에 맞춰 이력서 고치기' }).click();
-    await expect(page).toHaveURL(/#\/resume$/);
+    await page.getByRole('button', { name: '이 공고에 맞춰 고치기' }).click();
+    await expect(page).toHaveURL(/#\/resume(\/[\w-]+)?$/);
     await expect(page.locator('.hk-page-header__desc')).toContainText('예시페이');
     await expect(page.locator('.dym-context')).toContainText('공고: 예시페이');
     await page.getByRole('button', { name: '공고 선택 해제' }).click();

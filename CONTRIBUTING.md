@@ -48,9 +48,9 @@ scripts/        개발용 스크립트
 
 ## 화면을 바꿀 때
 
-화면은 [hkaiservice](https://github.com/tkfka1/hkaiservice) 디자인 시스템을 따릅니다. 새 모양을 만들기 전에 [AGENTS.md](AGENTS.md)에 적힌 문서를 먼저 봐 주세요. 자주 걸리는 것:
+화면은 登龍門 디자인(어두운 바탕, 넷플릭스식 흐름)을 따르고, 부품은 [hkaiservice](https://github.com/tkfka1/hkaiservice)를 씁니다. [AGENTS.md](AGENTS.md)의 규칙을 먼저 봐 주세요. 자주 걸리는 것:
 
-- 색, 간격, 글꼴, 모서리는 `var(--hk-*)` 토큰만 씁니다. 앱 전용 스타일은 `src/web/styles.css`에 `dym-` 접두사로 둡니다.
+- 색, 그라데이션, 글꼴 값은 `src/web/theme.css`의 토큰으로만 정하고, 다른 곳은 `var(--dym-*)`, `var(--hk-*)`만 씁니다.
 - 한 화면에 주 버튼(`hk-btn--primary`)은 하나입니다. 지우는 동작은 확인 대화상자(`useDialogs().confirm`)를 거칩니다.
 - 입력칸은 흰 패널 안에 두고, 보이는 라벨을 붙입니다.
 - 문구는 합니다체로 씁니다. 버튼은 동작을 이름으로 씁니다(「변경 사항 저장」, 「확인」 말고). 오류는 무엇이 안 됐고 어떻게 하면 되는지 적습니다.

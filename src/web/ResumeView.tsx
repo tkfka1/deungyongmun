@@ -8,7 +8,7 @@ import { useDialogs } from './ui/dialogs';
 import { Icon } from './ui/Icon';
 import { withHk } from './ui/hk';
 import { Banner, ErrorBanner, ResumePaper } from './ui/parts';
-import { href } from './ui/route';
+import { go, href } from './ui/route';
 import type { Workspace } from './workspace';
 
 export type { Checked } from './workspace';
@@ -212,7 +212,7 @@ export function ResumeView({ ws, onClearJob }: { ws: Workspace; onClearJob: () =
 
   if (list && list.length === 0) {
     return (
-      <div className="hk-content">
+      <div className="dym-stack">
         <div className="hk-page-header">
           <div className="hk-page-header__text">
             <h1>이력서</h1>
@@ -235,7 +235,7 @@ export function ResumeView({ ws, onClearJob }: { ws: Workspace; onClearJob: () =
   const risky = pending.filter((p) => p.addsClaims).length;
 
   return (
-    <div className="hk-content">
+    <div className="dym-stack">
       <div className="hk-page-header" ref={headerRef}>
         <div className="hk-page-header__text">
           <h1>{record?.title ?? '이력서'}</h1>
@@ -269,7 +269,7 @@ export function ResumeView({ ws, onClearJob }: { ws: Workspace; onClearJob: () =
                     type="button"
                     role="menuitemradio"
                     aria-checked={r.id === record?.id}
-                    onClick={() => void ws.selectResume(r.id)}
+                    onClick={() => go('resume', r.id)}
                   >
                     {r.id === record?.id ? <Icon name="check" small /> : <span className="dym-menu-gap" aria-hidden="true" />}
                     {r.title}

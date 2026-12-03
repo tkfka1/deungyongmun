@@ -1,0 +1,143 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, describe, test } from 'node:test';
+import { AiManager } from './ai/manager.js';
+import { createApp } from './app.js';
+import { Store } from './db.js';
+import { DEFAULT_PROFILE, ProfileHub } from './profiles.js';
+
+const dirs: string[] = [];
+// Windows는 열려 있는 SQLite 파일을 지우지 못한다. 임시 폴더라 남아도 괜찮으니 거기서만 넘어간다.
+after(() =>
+  dirs.forEach((d) => {
+    try {
+      rmSync(d, { recursive: true, force: true });
+    } catch (err) {
+      if (process.platform !== 'win32') throw err;
+    }
+  }),
+);
+
+function setup() {
+  const dataDir = mkdtempSync(join(tmpdir(), 'dym-prof-'));
+  dirs.push(dataDir);
+  const store = Store.open(dataDir);
+  store.seedIfEmpty();
+  const config = { host: '127.0.0.1', token: null, dataDir };
+  const pdf = { render: async () => Buffer.from('') };
+  const ai = new AiManager(store.db, () => null);
+  const hub = new ProfileHub({ config, store, pdf, ai, createApp: (s) => createApp({ config, store: s, pdf, ai }) });
+  const app = hub.root();
+  let cookie = '';
+  const call = async (method: string, path: string, body?: unknown) => {
+    const res = await app.request(`http://127.0.0.1:4747${path}`, {
+      method,
+      headers: { host: '127.0.0.1:4747', 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const set = res.headers.get('set-cookie');
+    if (set?.startsWith('dym_profile=')) cookie = set.split(';')[0]!.endsWith('=') ? '' : set.split(';')[0]!;
+    return res;
+  };
+  return { hub, call, dataDir, setCookie: (v: string) => (cookie = v) };
+}
+
+describe('profiles', () => {
+  test('starts with one default profile; data API needs a chosen profile', async () => {
+    const { call } = setup();
+    const s = await (await call('GET', '/api/profiles')).json();
+    assert.equal(s.profiles.length, 1);
+    assert.equal(s.profiles[0].id, DEFAULT_PROFILE);
+    assert.equal(s.current, null);
+    const r = await call('GET', '/api/resumes');
+    assert.equal(r.status, 409);
+    assert.equal((await r.json()).code, 'profile_required');
+    // AI 연결 설정은 프로필 없이도 본다.
+    assert.equal((await call('GET', '/api/ai/providers')).status, 200);
+  });
+
+  test('profiles keep separate resumes and jobs', async () => {
+    const { call } = setup();
+    assert.equal((await call('POST', `/api/profiles/${DEFAULT_PROFILE}/select`, {})).status, 200);
+    const mine = await (await call('GET', '/api/resumes')).json();
+    assert.equal(mine.length, 1, 'default profile keeps the existing data');
+
+    const created = await call('POST', '/api/profiles', { name: '동생', color: 'jade' });
+    assert.equal(created.status, 201);
+    const sister = await created.json();
+    // 만들면 바로 그 프로필로 들어간다. 새 프로필은 비어 있다.
+    assert.deepEqual(await (await call('GET', '/api/resumes')).json(), []);
+    await call('POST', '/api/editor/resumes', { title: '동생 이력서' });
+    await call('POST', '/api/jobs', { company: '가나다', title: '개발자', description: 'Kotlin' });
+    assert.equal((await (await call('GET', '/api/jobs')).json()).length, 1);
+
+    await call('POST', `/api/profiles/${DEFAULT_PROFILE}/select`, {});
+    const back = await (await call('GET', '/api/resumes')).json();
+    assert.deepEqual(
+      back.map((r: { title: string }) => r.title),
+      ['예시 이력서 (가상 인물)'],
+    );
+    assert.equal((await (await call('GET', '/api/jobs')).json()).length, 0);
+
+    await call('POST', `/api/profiles/${sister.id}/select`, {});
+    assert.equal((await (await call('GET', '/api/resumes')).json())[0].title, '동생 이력서');
+  });
+
+  test('PIN guards selection; wrong PINs are throttled', async () => {
+    const { call } = setup();
+    assert.equal((await call('POST', '/api/profiles', { name: '잠금', pin: '12a4' })).status, 400);
+    const p = await (await call('POST', '/api/profiles', { name: '잠금', pin: '1234' })).json();
+    assert.equal(p.locked, true);
+    await call('POST', '/api/profiles/leave');
+    assert.equal((await call('POST', `/api/profiles/${p.id}/select`, {})).status, 403);
+    assert.equal((await call('POST', `/api/profiles/${p.id}/select`, { pin: '1234' })).status, 200);
+    for (let i = 0; i < 4; i++) await call('POST', `/api/profiles/${p.id}/select`, { pin: '0000' });
+    assert.equal((await call('POST', `/api/profiles/${p.id}/select`, { pin: '0000' })).status, 403);
+    assert.equal((await call('POST', `/api/profiles/${p.id}/select`, { pin: '1234' })).status, 429, 'locked out after 5 wrong tries');
+    // PIN 바꾸기와 지우기는 지금 PIN이 필요하다.
+    assert.equal((await call('PATCH', `/api/profiles/${p.id}`, { pin: '' })).status, 429);
+  });
+
+  test('a forged or foreign profile cookie is refused', async () => {
+    const { call, setCookie, hub } = setup();
+    const p = await (await call('POST', '/api/profiles', { name: '남', pin: '4321' })).json();
+    setCookie(`dym_profile=${p.id}.forged`);
+    assert.equal((await call('GET', '/api/resumes')).status, 409);
+    setCookie(`dym_profile=${hub.sign('nope')}`);
+    assert.equal((await call('GET', '/api/resumes')).status, 409);
+  });
+
+  test('rename, recolor; delete removes the data; default cannot be deleted', async () => {
+    const { call, dataDir } = setup();
+    const p = await (await call('POST', '/api/profiles', { name: '임시' })).json();
+    const patched = await (await call('PATCH', `/api/profiles/${p.id}`, { name: '바꾼 이름', color: 'violet' })).json();
+    assert.equal(patched.name, '바꾼 이름');
+    assert.equal(patched.color, 'violet');
+    assert.equal((await call('POST', '/api/profiles', { name: '바꾼 이름' })).status, 409);
+    assert.ok(existsSync(join(dataDir, 'profiles', p.id)));
+    assert.equal((await call('DELETE', `/api/profiles/${p.id}`, {})).status, 204);
+    assert.ok(!existsSync(join(dataDir, 'profiles', p.id)));
+    assert.equal((await call('GET', '/api/resumes')).status, 409, 'deleted profile cookie no longer works');
+    assert.equal((await call('DELETE', `/api/profiles/${DEFAULT_PROFILE}`, {})).status, 400);
+  });
+
+  test('default profile name comes from the saved basics', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'dym-prof-'));
+    dirs.push(dataDir);
+    const store = Store.open(dataDir);
+    store.db.exec('CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+    store.db.prepare("INSERT INTO app_settings (key, value) VALUES ('profile.basics', ?)").run(JSON.stringify({ name: '홍길동', links: [] }));
+    const config = { host: '127.0.0.1', token: null, dataDir };
+    const ai = { complete: async () => ({ text: '', providerId: 'f', model: null }) };
+    const hub = new ProfileHub({
+      config,
+      store,
+      pdf: { render: async () => Buffer.from('') },
+      ai,
+      createApp: (s) => createApp({ config, store: s, pdf: { render: async () => Buffer.from('') }, ai }),
+    });
+    assert.equal(hub.list()[0]!.name, '홍길동');
+  });
+});

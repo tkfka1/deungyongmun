@@ -41,7 +41,7 @@ export function ProfileView({ sub, onTitle }: Props) {
   const [saved, setSaved] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const root = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLElement>(null);
 
   const view: 'list' | 'import' | 'edit' | 'hidden' = sub === undefined ? 'hidden' : sub === null ? 'list' : sub === 'import' ? 'import' : 'edit';
   const dirty = !!draft && snapshot(draft) !== saved;
@@ -290,7 +290,7 @@ export function ProfileView({ sub, onTitle }: Props) {
   if (view === 'hidden') return null;
 
   return (
-    <div className="hk-content" ref={root}>
+    <main id="main" className="dym-page dym-page--narrow" ref={root}>
       {view === 'import' && <ImportPanel error={error} onError={setError} onSaved={(r) => void onImported(r)} />}
 
       {view === 'list' && (
@@ -428,6 +428,6 @@ export function ProfileView({ sub, onTitle }: Props) {
           )}
         </>
       )}
-    </div>
+    </main>
   );
 }

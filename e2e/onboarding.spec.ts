@@ -8,7 +8,9 @@ test.describe('처음 설정', () => {
     await expect(page).toHaveURL(/#\/welcome$/);
     await expect(page.locator('h1')).toHaveText('등용문에 오신 것을 환영합니다');
 
-    // 이름 없이 만들면 이유를 알려 준다.
+    // 이름은 프로필 이름으로 미리 채워진다. 지우고 만들면 이유를 알려 준다.
+    await expect(page.getByLabel('이름', { exact: true })).toHaveValue('나');
+    await page.getByLabel('이름', { exact: true }).fill('');
     await page.getByRole('button', { name: '내 이력서 만들기' }).click();
     await expect(page.getByText('이름을 입력해 주세요')).toBeVisible();
     await expect(page.getByLabel('이름', { exact: true })).toBeFocused();
@@ -32,6 +34,7 @@ test.describe('처음 설정', () => {
 
     // 다시 열어도 처음 설정으로 가지 않는다.
     await page.goto('/#/resume');
+    await expect(page).toHaveURL(/#\/resume$/);
     await expect(page.locator('h1')).toHaveText('홍길동 이력서');
 
     // 새 이력서에도 기본 정보가 채워진다.
@@ -55,12 +58,13 @@ test.describe('처음 설정', () => {
     await expect(page.locator('h1')).toHaveText('예시 이력서 (가상 인물)');
     await page.reload();
     await expect(page).toHaveURL(/#\/resume$/);
+    await expect(page.locator('h1')).toHaveText('예시 이력서 (가상 인물)');
   });
 
   test('설정에서 처음 설정을 다시 할 수 있다', async ({ app, page }) => {
     await app.open('#/welcome');
     await page.getByRole('button', { name: '나중에 하기' }).click();
-    await app.nav('설정');
+    await page.getByRole('banner').getByRole('link', { name: '설정' }).click();
     await page.getByRole('button', { name: '처음 설정 다시 하기' }).click();
     await expect(page).toHaveURL(/#\/welcome$/);
   });

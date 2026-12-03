@@ -1,0 +1,300 @@
+// 프로필: 넷플릭스처럼 「누가 쓰나요?」에서 고른다.
+// 프로필마다 SQLite 파일을 따로 둔다. 「기본」 프로필은 데이터 폴더의 원래 DB를 그대로 쓴다.
+// 다른 프로필은 <데이터 폴더>/profiles/<id>/deungyongmun.db. AI 연결 설정(ai_providers)과 프로필 목록은 기본 DB에 둔다.
+// 고른 프로필은 서명한 쿠키(dym_profile)로 기억한다. PIN을 건 프로필은 PIN을 맞혀야 쿠키를 받는다.
+import { createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
+import { mkdirSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
+import { Hono, type Context } from 'hono';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import type { AiService } from './ai/types.js';
+import { authMiddleware } from './auth.js';
+import type { Config } from './config.js';
+import { Store } from './db.js';
+import type { PdfRenderer } from './pdf.js';
+
+export const PROFILE_COOKIE = 'dym_profile';
+export const DEFAULT_PROFILE = 'default';
+export const PROFILE_COLORS = ['crimson', 'gold', 'jade', 'azure', 'violet', 'ember'] as const;
+export type ProfileColor = (typeof PROFILE_COLORS)[number];
+const MAX_PROFILES = 8;
+
+export interface ProfileView {
+  id: string;
+  name: string;
+  color: ProfileColor;
+  locked: boolean;
+  main: boolean;
+}
+
+interface Row {
+  id: string;
+  name: string;
+  color: string;
+  pin_hash: string | null;
+  created_at: string;
+}
+
+function migrate(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS profiles (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      color TEXT NOT NULL,
+      pin_hash TEXT,
+      created_at TEXT NOT NULL
+    );
+  `);
+}
+
+const hashPin = (pin: string) => {
+  const salt = randomBytes(16);
+  return `${salt.toString('base64url')}.${scryptSync(pin, salt, 32).toString('base64url')}`;
+};
+
+const checkPin = (pin: string, stored: string) => {
+  const [salt, hash] = stored.split('.');
+  if (!salt || !hash) return false;
+  const got = scryptSync(pin, Buffer.from(salt, 'base64url'), 32);
+  const want = Buffer.from(hash, 'base64url');
+  return got.length === want.length && timingSafeEqual(got, want);
+};
+
+const validPin = (v: unknown): v is string => typeof v === 'string' && /^\d{4}$/.test(v);
+const cleanName = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, 20) : '');
+const cleanColor = (v: unknown): ProfileColor | null => (PROFILE_COLORS.includes(v as ProfileColor) ? (v as ProfileColor) : null);
+
+export interface HubDeps {
+  config: Pick<Config, 'host' | 'token' | 'dataDir'>;
+  /** 기본 프로필의 저장소 (데이터 폴더의 원래 DB) */
+  store: Store;
+  pdf: Pick<PdfRenderer, 'render'>;
+  ai: AiService;
+  /** 프로필 저장소로 만든 앱. 기능 라우트와 화면을 낸다. */
+  createApp: (store: Store) => Hono;
+}
+
+export class ProfileHub {
+  private db: DatabaseSync;
+  private secret: Buffer;
+  private stores = new Map<string, Store>();
+  private apps = new Map<string, Hono>();
+  /** PIN 틀린 횟수. 5번 틀리면 30초 쉰다. */
+  private failures = new Map<string, { count: number; until: number }>();
+
+  constructor(private deps: HubDeps) {
+    this.db = deps.store.db;
+    migrate(this.db);
+    const saved = (this.db.prepare("SELECT value FROM app_settings WHERE key = 'profile.secret'").get() as { value: string } | undefined)?.value;
+    if (saved) this.secret = Buffer.from(saved, 'base64url');
+    else {
+      this.secret = randomBytes(32);
+      this.db.prepare("INSERT INTO app_settings (key, value) VALUES ('profile.secret', ?)").run(this.secret.toString('base64url'));
+    }
+    if (!this.rows().length) {
+      // 처음 설정에서 넣은 이름이 있으면 그걸로 기본 프로필 이름을 정한다.
+      const basics = (this.db.prepare("SELECT value FROM app_settings WHERE key = 'profile.basics'").get() as { value: string } | undefined)?.value;
+      let name = '나';
+      try {
+        if (basics) name = cleanName(JSON.parse(basics).name) || name;
+      } catch {
+        /* 무시 */
+      }
+      this.db
+        .prepare('INSERT INTO profiles (id, name, color, pin_hash, created_at) VALUES (?, ?, ?, NULL, ?)')
+        .run(DEFAULT_PROFILE, name, 'crimson', new Date().toISOString());
+    }
+    this.stores.set(DEFAULT_PROFILE, deps.store);
+  }
+
+  private rows(): Row[] {
+    return this.db.prepare("SELECT * FROM profiles ORDER BY CASE id WHEN 'default' THEN 0 ELSE 1 END, created_at").all() as unknown as Row[];
+  }
+
+  private row(id: string): Row | null {
+    return (this.db.prepare('SELECT * FROM profiles WHERE id = ?').get(id) as unknown as Row | undefined) ?? null;
+  }
+
+  list(): ProfileView[] {
+    return this.rows().map((r) => ({
+      id: r.id,
+      name: r.name,
+      color: (cleanColor(r.color) ?? 'crimson') as ProfileColor,
+      locked: !!r.pin_hash,
+      main: r.id === DEFAULT_PROFILE,
+    }));
+  }
+
+  sign(id: string) {
+    return `${id}.${createHmac('sha256', this.secret).update(`profile:${id}`).digest('base64url')}`;
+  }
+
+  /** 쿠키 값 → 있는 프로필 id. 서명이 틀리거나 지운 프로필이면 null. */
+  verify(cookie: string | undefined): string | null {
+    if (!cookie) return null;
+    const dot = cookie.lastIndexOf('.');
+    if (dot < 1) return null;
+    const id = cookie.slice(0, dot);
+    const a = Buffer.from(cookie);
+    const b = Buffer.from(this.sign(id));
+    if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+    return this.row(id) ? id : null;
+  }
+
+  storeFor(id: string): Store {
+    let s = this.stores.get(id);
+    if (!s) {
+      const dir = join(this.deps.config.dataDir, 'profiles', id);
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      s = Store.open(dir);
+      this.stores.set(id, s);
+    }
+    return s;
+  }
+
+  appFor(id: string): Hono {
+    let a = this.apps.get(id);
+    if (!a) {
+      a = this.deps.createApp(this.storeFor(id));
+      this.apps.set(id, a);
+    }
+    return a;
+  }
+
+  private pinOk(id: string, pin: unknown): { ok: true } | { ok: false; status: 403 | 429; error: string } {
+    const r = this.row(id);
+    if (!r?.pin_hash) return { ok: true };
+    const f = this.failures.get(id);
+    if (f && f.until > Date.now()) return { ok: false, status: 429, error: 'PIN을 여러 번 틀렸습니다. 30초 뒤에 다시 시도해 주세요.' };
+    if (validPin(pin) && checkPin(pin, r.pin_hash)) {
+      this.failures.delete(id);
+      return { ok: true };
+    }
+    const count = (f && f.until <= Date.now() && f.count >= 5 ? 0 : (f?.count ?? 0)) + 1;
+    this.failures.set(id, { count, until: count >= 5 ? Date.now() + 30_000 : 0 });
+    return { ok: false, status: 403, error: 'PIN이 맞지 않습니다.' };
+  }
+
+  close() {
+    for (const [id, s] of this.stores) if (id !== DEFAULT_PROFILE) s.close();
+  }
+
+  /** 프로필 API와, 고른 프로필의 앱으로 요청을 넘기는 최상위 앱 */
+  root(): Hono {
+    const app = new Hono();
+    const { config } = this.deps;
+    const setProfile = (c: Context, id: string) =>
+      setCookie(c, PROFILE_COOKIE, this.sign(id), { httpOnly: true, sameSite: 'Lax', path: '/', maxAge: 60 * 60 * 24 * 365 });
+
+    const api = new Hono();
+    api.use('*', async (c, next) => {
+      await next();
+      c.header('X-Content-Type-Options', 'nosniff');
+      c.header('Referrer-Policy', 'no-referrer');
+    });
+    api.use('*', authMiddleware({ bindHost: config.host, token: config.token }));
+
+    api.get('/', (c) => {
+      const current = this.verify(getCookie(c, PROFILE_COOKIE));
+      return c.json({ profiles: this.list(), current, colors: PROFILE_COLORS });
+    });
+
+    api.post('/', async (c) => {
+      const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+      const name = cleanName(body?.name);
+      if (!name) return c.json({ error: '프로필 이름을 입력해 주세요.' }, 400);
+      if (this.rows().length >= MAX_PROFILES) return c.json({ error: `프로필은 ${MAX_PROFILES}개까지 만들 수 있습니다.` }, 400);
+      if (this.rows().some((r) => r.name === name)) return c.json({ error: '같은 이름의 프로필이 있습니다.' }, 409);
+      if (body?.pin !== undefined && body.pin !== null && body.pin !== '' && !validPin(body.pin)) return c.json({ error: 'PIN은 숫자 4자리입니다.' }, 400);
+      const id = randomUUID().slice(0, 8);
+      const color = cleanColor(body?.color) ?? PROFILE_COLORS[this.rows().length % PROFILE_COLORS.length]!;
+      this.db
+        .prepare('INSERT INTO profiles (id, name, color, pin_hash, created_at) VALUES (?, ?, ?, ?, ?)')
+        .run(id, name, color, validPin(body?.pin) ? hashPin(body.pin) : null, new Date().toISOString());
+      this.storeFor(id);
+      setProfile(c, id); // 만든 사람이 바로 그 프로필로 들어간다
+      return c.json(
+        this.list().find((p) => p.id === id),
+        201,
+      );
+    });
+
+    api.post('/:id/select', async (c) => {
+      const id = c.req.param('id');
+      if (!this.row(id)) return c.json({ error: '프로필을 찾을 수 없습니다.' }, 404);
+      const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+      const check = this.pinOk(id, body?.pin);
+      if (!check.ok) return c.json({ error: check.error }, check.status);
+      setProfile(c, id);
+      return c.json({ current: id });
+    });
+
+    api.post('/leave', (c) => {
+      deleteCookie(c, PROFILE_COOKIE, { path: '/' });
+      return c.body(null, 204);
+    });
+
+    /** 이름, 색, PIN 바꾸기. PIN을 건 프로필은 지금 PIN이 필요하다. */
+    api.patch('/:id', async (c) => {
+      const id = c.req.param('id');
+      if (!this.row(id)) return c.json({ error: '프로필을 찾을 수 없습니다.' }, 404);
+      const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+      const check = this.pinOk(id, body?.currentPin);
+      if (!check.ok) return c.json({ error: check.error }, check.status);
+      if (body?.name !== undefined) {
+        const name = cleanName(body.name);
+        if (!name) return c.json({ error: '프로필 이름을 입력해 주세요.' }, 400);
+        if (this.rows().some((r) => r.name === name && r.id !== id)) return c.json({ error: '같은 이름의 프로필이 있습니다.' }, 409);
+        this.db.prepare('UPDATE profiles SET name = ? WHERE id = ?').run(name, id);
+      }
+      if (body?.color !== undefined) {
+        const color = cleanColor(body.color);
+        if (!color) return c.json({ error: '고를 수 없는 색입니다.' }, 400);
+        this.db.prepare('UPDATE profiles SET color = ? WHERE id = ?').run(color, id);
+      }
+      if (body?.pin !== undefined) {
+        if (body.pin === null || body.pin === '') this.db.prepare('UPDATE profiles SET pin_hash = NULL WHERE id = ?').run(id);
+        else if (validPin(body.pin)) this.db.prepare('UPDATE profiles SET pin_hash = ? WHERE id = ?').run(hashPin(body.pin), id);
+        else return c.json({ error: 'PIN은 숫자 4자리입니다.' }, 400);
+      }
+      return c.json(this.list().find((p) => p.id === id));
+    });
+
+    /** 프로필과 그 데이터 삭제. 기본 프로필은 지우지 않는다 (AI 연결 설정이 들어 있다). */
+    api.delete('/:id', async (c) => {
+      const id = c.req.param('id');
+      if (id === DEFAULT_PROFILE) return c.json({ error: '기본 프로필은 지울 수 없습니다. 이름과 색은 바꿀 수 있습니다.' }, 400);
+      if (!this.row(id)) return c.json({ error: '프로필을 찾을 수 없습니다.' }, 404);
+      const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+      const check = this.pinOk(id, body?.pin);
+      if (!check.ok) return c.json({ error: check.error }, check.status);
+      this.stores.get(id)?.close();
+      this.stores.delete(id);
+      this.apps.delete(id);
+      this.db.prepare('DELETE FROM profiles WHERE id = ?').run(id);
+      rmSync(join(config.dataDir, 'profiles', id), { recursive: true, force: true });
+      if (this.verify(getCookie(c, PROFILE_COOKIE)) === null) deleteCookie(c, PROFILE_COOKIE, { path: '/' });
+      return c.body(null, 204);
+    });
+
+    app.route('/api/profiles', api);
+
+    // 그 밖의 API는 고른 프로필의 앱이 받는다. 프로필을 고르지 않았으면 409로 알려 주고 화면이 고르기로 보낸다.
+    const shared = new Set(['/api/info', '/api/ai/providers', '/api/ai/default']);
+    app.all('/api/*', (c) => {
+      const id = this.verify(getCookie(c, PROFILE_COOKIE));
+      const path = c.req.path;
+      if (!id) {
+        if (shared.has(path) || path.startsWith('/api/ai/providers/')) return this.appFor(DEFAULT_PROFILE).fetch(c.req.raw);
+        return c.json({ error: '프로필을 먼저 골라 주세요.', code: 'profile_required' }, 409);
+      }
+      return this.appFor(id).fetch(c.req.raw);
+    });
+
+    // 화면, 로그인, 글꼴은 기본 앱이 낸다.
+    app.all('*', (c) => this.appFor(DEFAULT_PROFILE).fetch(c.req.raw));
+    return app;
+  }
+}

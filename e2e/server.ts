@@ -10,6 +10,7 @@ import { AiManager } from '../src/server/ai/manager.js';
 import { createApp, fontDir } from '../src/server/app.js';
 import { Store } from '../src/server/db.js';
 import { PdfRenderer } from '../src/server/pdf.js';
+import { ProfileHub } from '../src/server/profiles.js';
 import { IMPORT_SYSTEM_PROMPT } from '../src/server/profile/importer.js';
 
 const port = Number(process.env.E2E_PORT ?? 4799);
@@ -54,7 +55,8 @@ class FakeAi extends AiManager {
 const pdf = new PdfRenderer(fontDir());
 let dataDir = '';
 let store: Store | null = null;
-let app: ReturnType<typeof createApp>;
+let hub: ProfileHub | null = null;
+let app: ReturnType<ProfileHub['root']>;
 
 function reset(onboarding = false) {
   // 앞 테스트의 요청이 아직 돌고 있을 수 있으니 이전 DB는 조금 뒤에 닫는다.
@@ -69,7 +71,12 @@ function reset(onboarding = false) {
   store.seedIfEmpty();
   // claude CLI가 설치된 것처럼 보이게 하고 켜 둔다. 실제 실행은 FakeAi.complete가 대신한다.
   const ai = new FakeAi(store.db, (command) => (command === 'claude' ? '/usr/bin/claude' : null));
-  app = createApp({ config: { host: '127.0.0.1', token: null, dataDir }, store, pdf, ai }); // 표를 만든다 (migrate)
+  const config = { host: '127.0.0.1', token: null, dataDir };
+  const oldHub = hub;
+  hub = new ProfileHub({ config, store, pdf, ai, createApp: (s) => createApp({ config, store: s, pdf, ai }) });
+  app = hub.root();
+  hub.appFor('default'); // 표를 만든다 (migrate)
+  if (oldHub) setTimeout(() => oldHub.close(), 5000).unref();
   ai.saveSetting('claude', { enabled: true });
   ai.setDefault('claude');
   // 기본은 처음 설정을 마친 상태. 처음 설정 테스트만 ?onboarding=1로 초기화한다.

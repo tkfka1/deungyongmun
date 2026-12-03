@@ -45,11 +45,14 @@ const STARTS: { id: Start; title: string; desc: string }[] = [
 
 export function Onboarding({
   initial,
+  profileName,
   providers,
   onProvidersChange,
   onDone,
 }: {
   initial: OnboardingState;
+  /** 고른 프로필 이름. 기본 정보의 이름 칸을 미리 채운다. */
+  profileName: string;
   providers: ProviderView[];
   onProvidersChange: () => Promise<unknown> | void;
   onDone: () => void;
@@ -57,7 +60,7 @@ export function Onboarding({
   const [start, setStart] = useState<Start>(initial.hasOwnResume ? 'explore' : 'write');
   const [removeSample, setRemoveSample] = useState(true);
   const p = initial.profile;
-  const [name, setName] = useState(p?.name ?? '');
+  const [name, setName] = useState(p?.name ?? profileName);
   const [headline, setHeadline] = useState(p?.headline ?? '');
   const [email, setEmail] = useState(p?.email ?? '');
   const [phone, setPhone] = useState(p?.phone ?? '');
@@ -153,7 +156,7 @@ export function Onboarding({
   };
 
   return (
-    <div className="hk-content">
+    <main id="main" className="dym-page dym-page--narrow">
       <div className="hk-page-header">
         <div className="hk-page-header__text">
           <h1 className="dym-display">등용문에 오신 것을 환영합니다</h1>
@@ -340,6 +343,6 @@ export function Onboarding({
           </button>
         </div>
       </form>
-    </div>
+    </main>
   );
 }

@@ -7,7 +7,6 @@ test.describe('내 경력', () => {
     await page.getByRole('button', { name: '새 이력서' }).click();
     await app.toast('새 이력서를 만들었습니다.');
     await expect(page).toHaveURL(/#\/profile\/[\w-]+$/);
-    await expect(page.locator('.hk-main__title')).toContainText('내 경력');
 
     await page.getByLabel('이력서 이름').fill('백엔드 지원용');
     await page.getByLabel('이름', { exact: true }).fill('홍길동');

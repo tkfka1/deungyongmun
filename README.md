@@ -1,4 +1,4 @@
-# 등용문 (deungyongmun)
+# 登龍門 등용문 (deungyongmun)
 
 [![CI](https://github.com/tkfka1/deungyongmun/actions/workflows/ci.yml/badge.svg)](https://github.com/tkfka1/deungyongmun/actions/workflows/ci.yml)
 
@@ -6,6 +6,8 @@
 
 ## 기능
 
+- **프로필**: 「누가 쓰나요?」에서 프로필을 고릅니다. 프로필마다 이력서, 공고, 지원 현황이 따로이고, PIN으로 잠글 수 있습니다. AI 연결 설정은 함께 씁니다.
+- **홈**: 「이어서 다듬기」 배너와 내 이력서, 지원 진행 중, 잘 맞는 공고를 가로 카드 줄로 봅니다.
 - **이력서 작업실**: 가운데 미리보기에서 고칠 문장을 눌러 체크하고 메모를 남깁니다. 오른쪽 AI 채팅에 요청하면 AI가 체크한 문장만 고쳐 제안합니다.
 - **수정 제안 검토**: 제안은 원문과 단어 단위로 비교해 보여 줍니다. 수락, 거절, 고쳐서 수락 중에서 고르고, 수락하기 전에는 이력서가 바뀌지 않습니다.
 - **사실 검증**: 이력서와 대화에 없는 숫자나 기술명이 들어간 제안은 "확인 필요"로 표시하고 일괄 수락에서 뺍니다. 근거가 부족하면 AI가 선택지가 붙은 질문으로 먼저 묻습니다.
@@ -92,7 +94,7 @@ npm run check      # 린트, 디자인 규칙, 타입, 단위 테스트, 빌드
 npm run test:e2e   # 브라우저 E2E (처음 한 번 npx playwright install chromium)
 ```
 
-화면은 [hkaiservice](https://github.com/tkfka1/hkaiservice) 디자인 시스템을 씁니다. 구조, 테스트, PR 안내는 [CONTRIBUTING.md](CONTRIBUTING.md)에 있습니다.
+화면 디자인 규칙은 [AGENTS.md](AGENTS.md)에 있습니다. 부품은 [hkaiservice](https://github.com/tkfka1/hkaiservice)를 씁니다. 구조, 테스트, PR 안내는 [CONTRIBUTING.md](CONTRIBUTING.md)에 있습니다.
 
 ## 라이선스
 

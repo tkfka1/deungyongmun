@@ -4,6 +4,7 @@ import { useDialogs } from '../ui/dialogs';
 import { FormDialog } from '../ui/FormDialog';
 import { Icon } from '../ui/Icon';
 import { toast, withHk } from '../ui/hk';
+import { Match } from '../ui/browse';
 import { ErrorBanner } from '../ui/parts';
 import { go, href } from '../ui/route';
 import { errorMessage, jobsApi, type JobDetail, type JobListFilter } from './api';
@@ -38,12 +39,6 @@ interface Draft {
 }
 
 const EMPTY_DRAFT: Draft = { company: '', title: '', location: '', experience: '', url: '', description: '' };
-
-function FitBadge({ score }: { score: number | null }) {
-  if (score === null) return <span className="hk-badge">적합도 미계산</span>;
-  const tone = score >= 70 ? 'hk-badge--success' : score >= 40 ? 'hk-badge--warning' : 'hk-badge--danger';
-  return <span className={`hk-badge ${tone}`}>적합 {score}</span>;
-}
 
 function sourceLabel(source: string): string {
   if (source === 'wanted') return '원티드';
@@ -80,6 +75,15 @@ export function JobsView({ selectedId, onTailor }: JobsViewProps) {
   const [listTick, setListTick] = useState(0);
   const [detailTick, setDetailTick] = useState(0);
   const detailRef = useRef<HTMLDivElement>(null);
+  const modalRef = useRef<HTMLDialogElement>(null);
+
+  // 주소에 공고 id가 있으면 상세 모달을 연다.
+  useEffect(() => {
+    const d = modalRef.current;
+    if (!d) return;
+    if (selectedId && !d.open) withHk((hk) => hk.openDialog(d));
+    if (!selectedId && d.open) d.close();
+  }, [selectedId]);
 
   useEffect(() => {
     const t = setTimeout(() => setQ(qInput), 250);
@@ -110,7 +114,11 @@ export function JobsView({ selectedId, onTailor }: JobsViewProps) {
         setDetail(row);
         setDesc(row.description);
       })
-      .catch((err) => !cancel && setError(errorMessage(err)));
+      .catch((err) => {
+        if (cancel) return;
+        setError(errorMessage(err));
+        go('jobs', null, { replace: true });
+      });
     return () => {
       cancel = true;
     };
@@ -264,14 +272,16 @@ export function JobsView({ selectedId, onTailor }: JobsViewProps) {
     setDraft((d) => ({ ...d, [key]: value }));
   }
 
+  const closeModal = () => go('jobs', null, { replace: false });
+
   return (
-    <div className="hk-content hk-content--full">
-      <div className="hk-page-header">
-        <div className="hk-page-header__text">
+    <main id="main" className="dym-page">
+      <div className="dym-head">
+        <div>
           <h1>공고</h1>
-          <p className="hk-page-header__desc">원티드 공고를 모으거나 직접 붙여 넣고, 내 이력서와 맞는 정도를 점수로 봅니다.</p>
+          <p>원티드 공고를 모으거나 직접 붙여 넣고, 내 이력서와 맞는 정도를 봅니다.</p>
         </div>
-        <div className="hk-page-header__actions">
+        <div className="hk-cluster">
           <button className="hk-btn" type="button" onClick={onRescore} aria-busy={busy === 'rescore' || undefined}>
             <Icon name="refresh" small />
             다시 채점
@@ -280,8 +290,7 @@ export function JobsView({ selectedId, onTailor }: JobsViewProps) {
             <Icon name="plus" small />
             직접 추가
           </button>
-          {/* 주 버튼은 상세의 「이 공고에 맞춰 이력서 고치기」 하나만 둔다. */}
-          <button className={`hk-btn${showing ? '' : ' hk-btn--primary'}`} type="button" onClick={() => openDialog('collect')}>
+          <button className="hk-btn hk-btn--primary" type="button" onClick={() => openDialog('collect')}>
             <Icon name="download" small />
             원티드에서 가져오기
           </button>
@@ -290,181 +299,189 @@ export function JobsView({ selectedId, onTailor }: JobsViewProps) {
 
       {error && <ErrorBanner message={error} onClose={() => setError(null)} />}
 
-      <div className="dym-split">
-        <section className="hk-panel" aria-labelledby="jobs-list-title">
-          <div className="hk-panel__header">
-            <h2 className="hk-panel__title" id="jobs-list-title">
-              공고 목록
-            </h2>
-            {jobs && <span className="hk-text-ui hk-text-muted">{jobs.length.toLocaleString('ko-KR')}건</span>}
-          </div>
-          <div className="hk-field">
-            <label className="hk-label" htmlFor="job-search">
-              검색
-            </label>
-            <input
-              className="hk-input"
-              id="job-search"
-              type="search"
-              value={qInput}
-              placeholder="회사, 공고, 지역"
-              onChange={(e) => setQInput(e.target.value)}
-            />
-          </div>
-          <div className="hk-chips" role="group" aria-label="상태로 거르기">
-            {FILTERS.map((f) => (
-              <button key={f.id} type="button" className="hk-chip" aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>
-                {f.label}
+      <div className="dym-toolbar">
+        <label className="hk-visually-hidden" htmlFor="job-search">
+          검색
+        </label>
+        <input
+          className="hk-input"
+          id="job-search"
+          type="search"
+          value={qInput}
+          placeholder="회사, 공고, 지역 검색"
+          onChange={(e) => setQInput(e.target.value)}
+        />
+        <div className="hk-chips" role="group" aria-label="상태로 거르기">
+          {FILTERS.map((f) => (
+            <button key={f.id} type="button" className="hk-chip" aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>
+              {f.label}
+            </button>
+          ))}
+        </div>
+        <div className="hk-chips" role="group" aria-label="정렬">
+          <button type="button" className="hk-chip" aria-pressed={sort === 'recent'} onClick={() => setSort('recent')}>
+            최신순
+          </button>
+          <button type="button" className="hk-chip" aria-pressed={sort === 'fit'} onClick={() => setSort('fit')}>
+            적합도순
+          </button>
+        </div>
+        {jobs && <span className="hk-text-ui hk-text-muted">{jobs.length.toLocaleString('ko-KR')}건</span>}
+      </div>
+
+      {jobs === null ? (
+        <div className="hk-stack hk-gap-2" aria-hidden="true">
+          <span className="hk-skeleton dym-w-70" />
+          <span className="hk-skeleton dym-w-90" />
+        </div>
+      ) : jobs.length === 0 ? (
+        <div className="hk-empty hk-panel">
+          <Icon name="briefcase" />
+          <h2 className="hk-empty__title">{q || filter !== 'all' ? '조건에 맞는 공고가 없습니다' : '아직 공고가 없습니다'}</h2>
+          <p className="hk-empty__desc">
+            {q || filter !== 'all' ? '다른 검색어를 쓰거나 「전체」를 눌러 보세요.' : '원티드에서 가져오거나 공고 본문을 직접 붙여 넣으면 여기에 나옵니다.'}
+          </p>
+          {(q || filter !== 'all') && (
+            <div className="hk-empty__actions">
+              <button
+                className="hk-btn"
+                type="button"
+                onClick={() => {
+                  setQInput('');
+                  setFilter('all');
+                }}
+              >
+                필터 해제
               </button>
-            ))}
-          </div>
-          <div className="hk-chips" role="group" aria-label="정렬">
-            <button type="button" className="hk-chip" aria-pressed={sort === 'recent'} onClick={() => setSort('recent')}>
-              최신순
-            </button>
-            <button type="button" className="hk-chip" aria-pressed={sort === 'fit'} onClick={() => setSort('fit')}>
-              적합도순
-            </button>
-          </div>
-          {jobs === null ? (
-            <div className="hk-stack hk-gap-2" aria-hidden="true">
-              <span className="hk-skeleton dym-w-70" />
-              <span className="hk-skeleton dym-w-90" />
             </div>
-          ) : jobs.length === 0 ? (
-            <div className="hk-empty">
-              <Icon name="briefcase" />
-              <h3 className="hk-empty__title">{q || filter !== 'all' ? '조건에 맞는 공고가 없습니다' : '아직 공고가 없습니다'}</h3>
-              <p className="hk-empty__desc">
-                {q || filter !== 'all' ? '다른 검색어를 쓰거나 「전체」를 눌러 보세요.' : '원티드에서 가져오거나 공고 본문을 직접 붙여 넣으면 여기에 나옵니다.'}
-              </p>
-              {(q || filter !== 'all') && (
-                <div className="hk-empty__actions">
-                  <button
-                    className="hk-btn"
-                    type="button"
-                    onClick={() => {
-                      setQInput('');
-                      setFilter('all');
-                    }}
-                  >
-                    필터 해제
+          )}
+        </div>
+      ) : (
+        <ul className="dym-grid" aria-label="공고 목록">
+          {jobs.map((job) => (
+            <li key={job.id}>
+              <a className="dym-card" href={href('jobs', job.id)} aria-current={job.id === selectedId ? 'true' : undefined}>
+                <div className="dym-card__art">
+                  <span className="dym-card__mark" aria-hidden="true">
+                    龍
+                  </span>
+                  <span className="dym-card__brand">{job.company}</span>
+                  <span className="dym-card__sub">{job.title}</span>
+                </div>
+                <div className="dym-card__info">
+                  <span className="dym-card__meta">
+                    <Match score={job.fitScore} />
+                    <span className="dym-tag">{STATUS_LABEL[job.status]}</span>
+                  </span>
+                  <span className="dym-card__meta">{[job.location, job.experience].filter(Boolean).join(' · ')}</span>
+                </div>
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <dialog className="dym-modal" ref={modalRef} aria-labelledby="job-title" onClose={closeModal}>
+        {selectedId && !showing && (
+          <div className="dym-modal__body">
+            <p className="hk-msg__status">
+              <span className="hk-spinner" aria-hidden="true" />
+              공고를 불러오고 있습니다
+            </p>
+          </div>
+        )}
+        {showing && (
+          <div ref={detailRef}>
+            <div className="dym-modal__hero">
+              <button className="dym-round dym-modal__close" type="button" aria-label="공고 닫기" onClick={() => modalRef.current?.close()}>
+                <Icon name="x" />
+              </button>
+              <p className="dym-hero__kicker">{sourceLabel(showing.source)}</p>
+              <h2 id="job-title">{showing.company}</h2>
+              <p className="dym-hero__desc">{showing.title}</p>
+              <div className="dym-hero__actions">
+                <button type="button" className="dym-play" onClick={() => onTailor(showing.id)}>
+                  <Icon name="play" />이 공고에 맞춰 고치기
+                </button>
+                <button
+                  type="button"
+                  className="dym-round"
+                  aria-pressed={showing.status === 'saved'}
+                  aria-label={showing.status === 'saved' ? '저장 해제' : '저장'}
+                  data-hk-tooltip=""
+                  disabled={busy === 'status'}
+                  onClick={() => setStatus(showing.status === 'saved' ? 'new' : 'saved')}
+                >
+                  <Icon name={showing.status === 'saved' ? 'check' : 'plus'} />
+                </button>
+                <button className="dym-ghost" type="button" disabled={!!showing.application || busy === 'apply'} onClick={addToTracker}>
+                  {showing.application ? '지원 현황에 있음' : '지원 현황에 추가'}
+                </button>
+                <button
+                  className="dym-round"
+                  type="button"
+                  popoverTarget={`job-menu-${showing.id}`}
+                  aria-haspopup="menu"
+                  aria-expanded="false"
+                  aria-label={`${showing.company} 공고 더 보기`}
+                >
+                  <Icon name="more" />
+                </button>
+                <div className="hk-menu" id={`job-menu-${showing.id}`} popover="auto" role="menu" aria-label={`${showing.company} 공고 작업`}>
+                  {showing.url && (
+                    <button className="hk-menu__item" type="button" role="menuitem" onClick={() => window.open(showing.url!, '_blank', 'noopener,noreferrer')}>
+                      <Icon name="external" small />
+                      원문 보기
+                    </button>
+                  )}
+                  <button className="hk-menu__item" type="button" role="menuitem" onClick={() => setStatus(showing.status === 'hidden' ? 'new' : 'hidden')}>
+                    {showing.status === 'hidden' ? '숨김 해제' : '목록에서 숨기기'}
+                  </button>
+                  <button className="hk-menu__item hk-menu__item--danger" type="button" role="menuitem" onClick={() => void removeJob()}>
+                    <Icon name="trash" small />
+                    공고 삭제
                   </button>
                 </div>
-              )}
+              </div>
             </div>
-          ) : (
-            <ul className="hk-list">
-              {jobs.map((job) => (
-                <li key={job.id}>
-                  <a className="hk-list__item" href={href('jobs', job.id)} aria-current={job.id === selectedId ? 'true' : undefined}>
-                    <div className="hk-list__main">
-                      <span className="hk-list__title">{job.company}</span>
-                      <span className="hk-list__meta dym-clamp">{job.title}</span>
-                      <span className="hk-list__meta">{[job.location, job.experience, STATUS_LABEL[job.status]].filter(Boolean).join(' · ')}</span>
-                    </div>
-                    <FitBadge score={job.fitScore} />
-                  </a>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        <div className="hk-stack" ref={detailRef}>
-          {!selectedId && (
-            <div className="hk-empty hk-panel">
-              <Icon name="search" />
-              <h2 className="hk-empty__title">공고를 골라 주세요</h2>
-              <p className="hk-empty__desc">목록에서 공고를 고르면 맞는 키워드와 빠진 키워드를 보여 줍니다.</p>
-            </div>
-          )}
-          {selectedId && !showing && (
-            <section className="hk-panel" aria-label="공고 불러오는 중">
-              <p className="hk-msg__status">
-                <span className="hk-spinner" aria-hidden="true" />
-                공고를 불러오고 있습니다
-              </p>
-            </section>
-          )}
-          {showing && (
-            <>
-              <section className="hk-panel" aria-labelledby="job-title">
-                <div className="hk-panel__header">
-                  <h2 className="hk-panel__title" id="job-title">
-                    {showing.company}
-                  </h2>
-                  <FitBadge score={showing.fit?.score ?? showing.fitScore} />
-                </div>
-                <div className="hk-stack hk-gap-1">
-                  <p className="dym-job-title">{showing.title}</p>
-                  <p className="hk-text-ui hk-text-muted">
-                    {[sourceLabel(showing.source), STATUS_LABEL[showing.status], showing.location, showing.experience].filter(Boolean).join(' · ')}
+            <div className="dym-modal__body">
+              <div className="hk-stack">
+                <p className="dym-hero__meta">
+                  <Match score={showing.fit?.score ?? showing.fitScore} />
+                  {showing.experience && <span className="dym-tag">{showing.experience}</span>}
+                  {showing.location && <span>{showing.location}</span>}
+                  <span>{STATUS_LABEL[showing.status]}</span>
+                </p>
+                <div className="hk-field">
+                  <label className="hk-label" htmlFor="job-desc">
+                    공고 본문
+                  </label>
+                  <textarea
+                    className="hk-textarea dym-tall"
+                    id="job-desc"
+                    value={desc}
+                    maxLength={50000}
+                    aria-describedby="job-desc-help"
+                    onChange={(e) => setDesc(e.target.value)}
+                  />
+                  <p className="hk-help" id="job-desc-help">
+                    적합도 계산에 쓰입니다. 본문을 고치면 저장할 때 다시 계산합니다.
                   </p>
                 </div>
                 <div className="hk-cluster">
-                  <button type="button" className="hk-btn hk-btn--primary" onClick={() => onTailor(showing.id)}>
-                    <Icon name="target" small />이 공고에 맞춰 이력서 고치기
+                  <button type="button" className="hk-btn" disabled={!descDirty} aria-busy={busy === 'desc' || undefined} onClick={saveDescription}>
+                    본문 저장
                   </button>
-                  <button
-                    type="button"
-                    className="hk-btn"
-                    aria-pressed={showing.status === 'saved'}
-                    disabled={busy === 'status'}
-                    onClick={() => setStatus(showing.status === 'saved' ? 'new' : 'saved')}
-                  >
-                    {showing.status === 'saved' ? '저장됨' : '저장'}
-                  </button>
-                  <button type="button" className="hk-btn" disabled={!!showing.application || busy === 'apply'} onClick={addToTracker}>
-                    {showing.application ? '지원 현황에 있음' : '지원 현황에 추가'}
-                  </button>
-                  <button
-                    className="hk-btn hk-btn--icon"
-                    type="button"
-                    popoverTarget={`job-menu-${showing.id}`}
-                    aria-haspopup="menu"
-                    aria-expanded="false"
-                    aria-label={`${showing.company} 공고 더 보기`}
-                  >
-                    <Icon name="more" />
-                  </button>
-                  <div className="hk-menu" id={`job-menu-${showing.id}`} popover="auto" role="menu" aria-label={`${showing.company} 공고 작업`}>
-                    {showing.url && (
-                      <button
-                        className="hk-menu__item"
-                        type="button"
-                        role="menuitem"
-                        onClick={() => window.open(showing.url!, '_blank', 'noopener,noreferrer')}
-                      >
-                        <Icon name="external" small />
-                        원문 보기
-                      </button>
-                    )}
-                    <button className="hk-menu__item" type="button" role="menuitem" onClick={() => setStatus(showing.status === 'hidden' ? 'new' : 'hidden')}>
-                      {showing.status === 'hidden' ? '숨김 해제' : '목록에서 숨기기'}
-                    </button>
-                    <button className="hk-menu__item hk-menu__item--danger" type="button" role="menuitem" onClick={() => void removeJob()}>
-                      <Icon name="trash" small />
-                      공고 삭제
-                    </button>
-                  </div>
                 </div>
-              </section>
-
-              <section className="hk-panel" aria-labelledby="fit-title">
-                <div className="hk-panel__header">
-                  <h2 className="hk-panel__title" id="fit-title">
-                    키워드
-                  </h2>
-                </div>
+              </div>
+              <div className="hk-stack">
                 {!showing.fit ? (
                   <p className="hk-text-ui hk-text-muted">비교할 이력서가 없어 적합도를 계산하지 않았습니다.</p>
                 ) : (
                   <>
                     <p className="hk-text-ui hk-text-muted">
-                      맞는 키워드 {showing.fit.matched.length}개 · 빠진 키워드 {showing.fit.missing.length}개
-                      {showing.fit.requiredYears !== null && ` · 요구 경력 ${showing.fit.requiredYears}년`}
-                      {showing.fit.resumeYears !== null && ` · 내 경력 약 ${showing.fit.resumeYears}년`}
+                      {showing.fit.requiredYears !== null && `요구 경력 ${showing.fit.requiredYears}년 · `}
+                      {showing.fit.resumeYears !== null && `내 경력 약 ${showing.fit.resumeYears}년`}
                     </p>
                     <div className="hk-stack hk-gap-2">
                       <h3 className="hk-label">맞는 키워드</h3>
@@ -498,40 +515,11 @@ export function JobsView({ selectedId, onTailor }: JobsViewProps) {
                     )}
                   </>
                 )}
-              </section>
-
-              <section className="hk-panel" aria-labelledby="desc-title">
-                <div className="hk-panel__header">
-                  <h2 className="hk-panel__title" id="desc-title">
-                    공고 본문
-                  </h2>
-                </div>
-                <div className="hk-field">
-                  <label className="hk-label" htmlFor="job-desc">
-                    주요 업무, 자격 요건, 우대 사항
-                  </label>
-                  <textarea
-                    className="hk-textarea dym-tall"
-                    id="job-desc"
-                    value={desc}
-                    maxLength={50000}
-                    aria-describedby="job-desc-help"
-                    onChange={(e) => setDesc(e.target.value)}
-                  />
-                  <p className="hk-help" id="job-desc-help">
-                    적합도 계산에 쓰입니다. 본문을 고치면 저장할 때 다시 계산합니다.
-                  </p>
-                </div>
-                <div className="hk-cluster">
-                  <button type="button" className="hk-btn" disabled={!descDirty} aria-busy={busy === 'desc' || undefined} onClick={saveDescription}>
-                    본문 저장
-                  </button>
-                </div>
-              </section>
-            </>
-          )}
-        </div>
-      </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </dialog>
 
       <FormDialog
         open={dialog === 'collect'}
@@ -666,6 +654,6 @@ export function JobsView({ selectedId, onTailor }: JobsViewProps) {
           />
         </div>
       </FormDialog>
-    </div>
+    </main>
   );
 }

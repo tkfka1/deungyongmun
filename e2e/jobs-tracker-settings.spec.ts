@@ -1,4 +1,4 @@
-import { expect, test, type App } from './fixtures';
+import { type App, expect, test } from './fixtures';
 
 async function addJob(app: App, company = '예시페이', title = '백엔드 개발자') {
   await app.page.getByRole('button', { name: '직접 추가' }).click();
@@ -7,26 +7,32 @@ async function addJob(app: App, company = '예시페이', title = '백엔드 개
   await app.dialog.getByLabel('본문').fill('자격 요건: Kotlin, Spring Boot, MySQL, Kafka 3년 이상');
   await app.dialog.getByRole('button', { name: '공고 추가' }).click();
   // 같은 문구의 이전 토스트가 남아 있을 수 있으니 대화상자가 닫히고 목록에 들어온 것까지 확인한다.
-  await expect(app.dialog).toHaveCount(0);
-  await expect(app.page.locator('a.hk-list__item[aria-current]')).toContainText(company);
+  // 만들면 그 공고의 상세 모달이 열린다.
+  await expect(app.page.locator('dialog.dym-modal[open]').getByRole('heading', { name: company })).toBeVisible();
+}
+
+async function closeModal(app: App) {
+  await app.page.getByRole('button', { name: '공고 닫기' }).click();
+  await expect(app.page.locator('dialog.dym-modal[open]')).toHaveCount(0);
 }
 
 test.describe('공고', () => {
   test('빈 목록은 할 일을 안내한다', async ({ app, page }) => {
     await app.open('#/jobs');
     await expect(page.getByRole('heading', { name: '아직 공고가 없습니다' })).toBeVisible();
-    await expect(page.getByRole('heading', { name: '공고를 골라 주세요' })).toBeVisible();
   });
 
   test('직접 추가하면 적합도와 키워드가 나온다', async ({ app, page }) => {
     await app.open('#/jobs');
     await addJob(app);
     await expect(page).toHaveURL(/#\/jobs\/[\w-]+$/);
-    const row = page.locator('a.hk-list__item').filter({ hasText: '예시페이' });
-    await expect(row).toHaveAttribute('aria-current', 'true');
-    await expect(row.locator('.hk-badge')).toContainText(/적합 \d+/);
-    await expect(page.getByRole('heading', { name: '맞는 키워드' })).toBeVisible();
-    await expect(page.locator('.hk-badge--success').filter({ hasText: 'Kotlin' })).toBeVisible();
+    const modal = page.locator('dialog.dym-modal[open]');
+    await expect(modal.locator('.dym-match').first()).toContainText(/\d+% 일치/);
+    await expect(modal.getByRole('heading', { name: '맞는 키워드' })).toBeVisible();
+    await expect(modal.locator('.hk-badge--success').filter({ hasText: 'Kotlin' })).toBeVisible();
+    await closeModal(app);
+    await expect(page).toHaveURL(/#\/jobs$/);
+    await expect(page.locator('a.dym-card').filter({ hasText: '예시페이' }).locator('.dym-match')).toContainText(/\d+% 일치/);
   });
 
   test('필수 칸이 비면 대화상자 안에서 알려 준다', async ({ app, page }) => {
@@ -44,35 +50,45 @@ test.describe('공고', () => {
   test('저장, 숨기기, 필터', async ({ app, page }) => {
     await app.open('#/jobs');
     await addJob(app, '가나다', '서버 개발자');
-    await page.getByRole('region', { name: '가나다' }).getByRole('button', { name: '저장', exact: true }).click();
-    await expect(page.getByRole('button', { name: '저장됨' })).toHaveAttribute('aria-pressed', 'true');
-
-    const filters = page.getByRole('group', { name: '상태로 거르기' });
-    await filters.getByRole('button', { name: '숨김' }).click();
-    await expect(page.getByRole('heading', { name: '조건에 맞는 공고가 없습니다' })).toBeVisible();
-    await page.getByRole('button', { name: '필터 해제' }).click();
-    await expect(page.locator('a.hk-list__item')).toHaveCount(1);
-
+    await page.locator('dialog.dym-modal[open]').getByRole('button', { name: '저장', exact: true }).click();
+    await expect(page.getByRole('button', { name: '저장 해제' })).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('button', { name: '가나다 공고 더 보기' }).click();
     await page.getByRole('menuitem', { name: '목록에서 숨기기' }).click();
+    await expect(page.locator('dialog.dym-modal[open]')).toContainText('숨김');
+    await closeModal(app);
+
+    // 숨긴 공고는 기본 목록과 「저장」에서 빠지고 「숨김」에만 보인다.
+    const filters = page.getByRole('group', { name: '상태로 거르기' });
+    await expect(page.getByRole('heading', { name: '아직 공고가 없습니다' })).toBeVisible();
+    await filters.getByRole('button', { name: '저장' }).click();
+    await expect(page.getByRole('heading', { name: '조건에 맞는 공고가 없습니다' })).toBeVisible();
     await filters.getByRole('button', { name: '숨김' }).click();
-    await expect(page.locator('a.hk-list__item')).toHaveCount(1);
+    await expect(page.locator('a.dym-card')).toHaveCount(1);
+    await expect(page.locator('a.dym-card')).toContainText('가나다');
+    await page
+      .getByRole('button', { name: '필터 해제' })
+      .or(filters.getByRole('button', { name: '전체' }))
+      .first()
+      .click();
+    await expect(page.locator('a.dym-card')).toHaveCount(0);
   });
 
   test('검색어로 거른다', async ({ app, page }) => {
     await app.open('#/jobs');
     await addJob(app, '가나다', '서버 개발자');
+    await closeModal(app);
     await addJob(app, '라마바', '프론트엔드 개발자');
+    await closeModal(app);
     await page.getByLabel('검색').fill('라마');
-    await expect(page.locator('a.hk-list__item')).toHaveCount(1);
-    await expect(page.locator('a.hk-list__item')).toContainText('라마바');
+    await expect(page.locator('a.dym-card')).toHaveCount(1);
+    await expect(page.locator('a.dym-card')).toContainText('라마바');
   });
 
   test('본문을 고쳐 저장하면 다시 채점한다', async ({ app, page }) => {
     await app.open('#/jobs');
     await addJob(app);
     await expect(page.getByRole('button', { name: '본문 저장' })).toBeDisabled();
-    await page.getByLabel('주요 업무, 자격 요건, 우대 사항').fill('Go, Rust, Kubernetes');
+    await page.getByLabel('공고 본문').fill('Go, Rust, Kubernetes');
     await page.getByRole('button', { name: '본문 저장' }).click();
     await app.toast('본문을 저장하고 적합도를 다시 계산했습니다.');
   });
@@ -86,6 +102,7 @@ test.describe('공고', () => {
     await app.dialog.getByRole('button', { name: '삭제' }).click();
     await app.toast('공고를 삭제했습니다.');
     await expect(page).toHaveURL(/#\/jobs$/);
+    await expect(page.locator('dialog.dym-modal[open]')).toHaveCount(0);
     await expect(page.getByRole('heading', { name: '아직 공고가 없습니다' })).toBeVisible();
   });
 
@@ -105,28 +122,31 @@ test.describe('지원 현황', () => {
     await app.toast('지원 현황에 넣었습니다.');
     await expect(page.getByRole('button', { name: '지원 현황에 있음' })).toBeDisabled();
 
+    await closeModal(app);
     await app.nav('지원 현황');
-    const row = page.locator('.hk-list__item').filter({ hasText: '예시페이' });
+    const row = page.getByRole('button', { name: '예시페이 지원 기록 편집' });
     await expect(row.locator('.hk-badge')).toHaveText('지원 예정');
-    await expect(page.locator('.hk-card').filter({ hasText: '진행 중' })).toContainText('1건');
+    await expect(page.getByRole('region', { name: '지원 예정 1' })).toBeVisible();
+    await expect(page.locator('.dym-stats div').filter({ hasText: '진행 중' }).locator('dd')).toHaveText('1');
 
     await page.getByRole('button', { name: '예시페이 지원 기록 편집' }).click();
     await app.dialog.getByLabel('단계').selectOption('1차 면접');
     await app.dialog.getByLabel(/다음 할 일/).fill('12/3 1차 면접');
     await app.dialog.getByRole('button', { name: '변경 사항 저장' }).click();
     await app.toast('지원 기록을 저장했습니다.');
-    await expect(row.locator('.hk-badge')).toHaveText('1차 면접');
+    await expect(page.getByRole('region', { name: '1차 면접 1' })).toBeVisible();
     await expect(row).toContainText('다음: 12/3 1차 면접');
-    await expect(page.locator('.hk-card').filter({ hasText: '면접 단계' })).toContainText('1건');
+    await expect(page.locator('.dym-stats div').filter({ hasText: '면접 단계' }).locator('dd')).toHaveText('1');
 
     await page.reload();
-    await expect(page.locator('.hk-list__item').filter({ hasText: '예시페이' }).locator('.hk-badge')).toHaveText('1차 면접');
+    await expect(page.getByRole('button', { name: '예시페이 지원 기록 편집' }).locator('.hk-badge')).toHaveText('1차 면접');
   });
 
   test('지원 기록 삭제는 확인을 받는다', async ({ app, page }) => {
     await app.open('#/jobs');
     await addJob(app);
     await page.getByRole('button', { name: '지원 현황에 추가' }).click();
+    await closeModal(app);
     await app.nav('지원 현황');
     await page.getByRole('button', { name: '예시페이 지원 기록 편집' }).click();
     await app.dialog.getByRole('button', { name: '지원 기록 삭제' }).click();
@@ -148,7 +168,7 @@ test.describe('설정', () => {
     await app.toast(/껐습니다/);
     await expect(sw).not.toBeChecked();
     await app.nav('이력서');
-    await expect(page.locator('.hk-chat__log')).toContainText('아직 AI가 연결되지 않았습니다');
+    await expect(page.locator('#chat-log')).toContainText('아직 AI가 연결되지 않았습니다');
     await expect(app.chatInput).toBeDisabled();
   });
 

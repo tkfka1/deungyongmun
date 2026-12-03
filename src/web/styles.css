@@ -122,13 +122,13 @@
 }
 
 /* 편집 폼 */
-.dym-row {
+.dym-line {
   display: flex;
   align-items: flex-start;
   gap: var(--hk-space-2);
 }
-.dym-row > .hk-input,
-.dym-row > .hk-textarea {
+.dym-line > .hk-input,
+.dym-line > .hk-textarea {
   flex: 1;
   min-inline-size: 0;
 }
@@ -138,7 +138,7 @@
   gap: var(--hk-space-1);
   align-items: center;
 }
-.dym-row > .dym-tools {
+.dym-line > .dym-tools {
   min-block-size: var(--hk-size-control-lg);
 }
 .dym-bullet {
@@ -243,4 +243,10 @@
 /* 처음 설정 */
 .dym-display {
   font: var(--hk-text-display);
+}
+.dym-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--hk-space-6);
+  min-inline-size: 0;
 }

@@ -3,6 +3,7 @@ import { useDialogs } from '../ui/dialogs';
 import { FormDialog } from '../ui/FormDialog';
 import { Icon } from '../ui/Icon';
 import { toast } from '../ui/hk';
+import { Row } from '../ui/browse';
 import { ErrorBanner } from '../ui/parts';
 import { href } from '../ui/route';
 import { APPLICATION_STATUSES, errorMessage, jobsApi, type Application, type ApplicationStatus } from '../jobs/api';
@@ -19,7 +20,6 @@ export function TrackerView() {
   const [items, setItems] = useState<Application[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<ApplicationStatus | 'all'>('all');
   const [editing, setEditing] = useState<Application | null>(null);
 
   async function load() {
@@ -44,104 +44,89 @@ export function TrackerView() {
   }, [items]);
   const active = items.filter((a) => !DONE.includes(a.status)).length;
   const interviews = items.filter((a) => INTERVIEW.includes(a.status)).length;
-  const shown = filter === 'all' ? items : items.filter((a) => a.status === filter);
 
   return (
-    <div className="hk-content">
-      <div className="hk-page-header">
-        <div className="hk-page-header__text">
-          <h1>지원 현황</h1>
-          <p className="hk-page-header__desc">지원한 회사를 단계별로 관리합니다. 공고 화면에서 「지원 현황에 추가」를 누르면 여기에 들어옵니다.</p>
-        </div>
-        <div className="hk-page-header__actions">
+    <main id="main" className="dym-page dym-page--flush dym-tracker">
+      <div className="dym-page">
+        <div className="dym-head">
+          <div>
+            <h1>지원 현황</h1>
+            <p>지원한 회사를 단계별로 봅니다. 공고에서 「지원 현황에 추가」를 누르면 여기에 들어옵니다.</p>
+          </div>
           <button type="button" className="hk-btn" onClick={() => void load()}>
             <Icon name="refresh" small />
             새로고침
           </button>
         </div>
-      </div>
-
-      {error && <ErrorBanner message={error} onClose={() => setError(null)} />}
-
-      <div className="hk-grid dym-kpis">
-        <div className="hk-card">
-          <p className="hk-card__meta">전체 지원</p>
-          <p className="hk-card__value">{items.length}건</p>
-        </div>
-        <div className="hk-card">
-          <p className="hk-card__meta">진행 중</p>
-          <p className="hk-card__value">{active}건</p>
-        </div>
-        <div className="hk-card">
-          <p className="hk-card__meta">면접 단계</p>
-          <p className="hk-card__value">{interviews}건</p>
-        </div>
-        <div className="hk-card">
-          <p className="hk-card__meta">최종 합격</p>
-          <p className="hk-card__value">{counts.get('최종 합격') ?? 0}건</p>
-        </div>
-      </div>
-
-      <section className="hk-panel" aria-labelledby="apps-title">
-        <div className="hk-panel__header">
-          <h2 className="hk-panel__title" id="apps-title">
-            지원 기록
-          </h2>
-        </div>
-        <div className="hk-chips" role="group" aria-label="단계로 거르기">
-          <button type="button" className="hk-chip" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>
-            전체 {items.length}
-          </button>
-          {APPLICATION_STATUSES.filter((s) => counts.get(s)).map((s) => (
-            <button key={s} type="button" className="hk-chip" aria-pressed={filter === s} onClick={() => setFilter(s)}>
-              {s} {counts.get(s)}
-            </button>
-          ))}
-        </div>
-        {loading ? (
+        {error && <ErrorBanner message={error} onClose={() => setError(null)} />}
+        <dl className="dym-stats">
+          <div>
+            <dt>전체 지원</dt>
+            <dd>{items.length}</dd>
+          </div>
+          <div>
+            <dt>진행 중</dt>
+            <dd>{active}</dd>
+          </div>
+          <div>
+            <dt>면접 단계</dt>
+            <dd>{interviews}</dd>
+          </div>
+          <div>
+            <dt>최종 합격</dt>
+            <dd>{counts.get('최종 합격') ?? 0}</dd>
+          </div>
+        </dl>
+        {loading && (
           <div className="hk-stack hk-gap-2" aria-hidden="true">
             <span className="hk-skeleton dym-w-70" />
             <span className="hk-skeleton dym-w-90" />
           </div>
-        ) : shown.length === 0 ? (
-          <div className="hk-empty">
+        )}
+        {!loading && items.length === 0 && (
+          <div className="hk-empty hk-panel">
             <Icon name="chart" />
-            <h3 className="hk-empty__title">아직 지원 기록이 없습니다</h3>
-            <p className="hk-empty__desc">공고 화면에서 「지원 현황에 추가」를 누르면 단계와 다음 할 일을 여기에서 관리할 수 있습니다.</p>
+            <h2 className="hk-empty__title">아직 지원 기록이 없습니다</h2>
+            <p className="hk-empty__desc">공고에서 「지원 현황에 추가」를 누르면 단계와 다음 할 일을 여기에서 관리할 수 있습니다.</p>
             <div className="hk-empty__actions">
               <a className="hk-btn" href={href('jobs')}>
                 공고 보러 가기
               </a>
             </div>
           </div>
-        ) : (
-          <ul className="hk-list">
-            {shown.map((app) => (
-              <li key={app.id} className="hk-list__item">
-                <div className="hk-list__main">
-                  <span className="hk-list__title">{app.company}</span>
-                  <span className="hk-list__meta dym-clamp">{app.title}</span>
-                  {(app.appliedAt || app.nextStep) && (
-                    <span className="hk-list__meta">
-                      {[app.appliedAt && `지원일 ${app.appliedAt}`, app.nextStep && `다음: ${app.nextStep}`].filter(Boolean).join(' · ')}
-                    </span>
-                  )}
-                </div>
-                <StatusBadge status={app.status} />
-                <button
-                  className="hk-btn hk-btn--icon"
-                  type="button"
-                  aria-label={`${app.company} 지원 기록 편집`}
-                  data-hk-tooltip=""
-                  onClick={() => setEditing(app)}
-                >
-                  <Icon name="pencil" />
-                </button>
-              </li>
-            ))}
-          </ul>
         )}
-      </section>
+      </div>
+      <div className="dym-rows dym-rows--plain">
+        {APPLICATION_STATUSES.filter((st) => counts.get(st)).map((st, i) => (
+          <Row key={st} id={`stage-${i}`} title={`${st} ${counts.get(st)}`}>
+            {items
+              .filter((a) => a.status === st)
+              .map((app) => (
+                <li key={app.id}>
+                  <button className="dym-card dym-card--button" type="button" aria-label={`${app.company} 지원 기록 편집`} onClick={() => setEditing(app)}>
+                    <div className="dym-card__art">
+                      <span className="dym-card__mark" aria-hidden="true">
+                        門
+                      </span>
+                      <span className="dym-card__brand">{app.company}</span>
+                      <span className="dym-card__sub">{app.title}</span>
+                    </div>
+                    <div className="dym-progress" aria-hidden="true">
+                      <span style={{ inlineSize: `${((APPLICATION_STATUSES.indexOf(app.status) + 1) / APPLICATION_STATUSES.length) * 100}%` }} />
+                    </div>
+                    <div className="dym-card__info">
+                      <span className="dym-card__meta">
+                        <StatusBadge status={app.status} />
+                        {app.appliedAt && <span>지원일 {app.appliedAt}</span>}
+                      </span>
+                      <span className="dym-card__meta">{app.nextStep ? `다음: ${app.nextStep}` : '다음 할 일 없음'}</span>
+                    </div>
+                  </button>
+                </li>
+              ))}
+          </Row>
+        ))}
+      </div>
 
       {editing && (
         <EditDialog
@@ -159,7 +144,7 @@ export function TrackerView() {
           }}
         />
       )}
-    </div>
+    </main>
   );
 }
 

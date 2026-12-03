@@ -168,7 +168,7 @@ export function ResumeEditor({ data, onChange, head }: Props) {
         <div className="hk-stack hk-gap-2">
           <h3 className="hk-label">링크</h3>
           {data.basics.links.map((link, i) => (
-            <div className="dym-row" key={i}>
+            <div className="dym-line" key={i}>
               <input
                 className="hk-input"
                 value={link}
@@ -326,7 +326,7 @@ export function ResumeEditor({ data, onChange, head }: Props) {
                     <div className="hk-stack hk-gap-2">
                       <h4 className="hk-label">문장</h4>
                       {entry.bullets.map((b, bi) => (
-                        <div className="dym-row" key={b.id}>
+                        <div className="dym-line" key={b.id}>
                           <textarea
                             className="hk-textarea dym-bullet"
                             value={b.text}
