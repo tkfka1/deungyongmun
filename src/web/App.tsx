@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type ServerInfo } from './api';
 import { ChatPanel } from './ChatPanel';
 import { JobsView } from './jobs/JobsView';
+import { Onboarding, onboardingApi, type OnboardingState } from './Onboarding';
 import { ProfileView } from './profile/ProfileView';
 import { ResumeView } from './ResumeView';
 import { Settings } from './Settings';
@@ -9,7 +10,7 @@ import { TrackerView } from './tracker/TrackerView';
 import { DialogProvider } from './ui/dialogs';
 import { Icon, IconSprite, type IconName } from './ui/Icon';
 import { loadHk } from './ui/hk';
-import { go, href, useRoute, type Page } from './ui/route';
+import { go, href, parseRoute, useRoute, type Page } from './ui/route';
 import { useWorkspace } from './workspace';
 
 const NAV: { page: Page; label: string; icon: IconName }[] = [
@@ -25,6 +26,7 @@ const TITLES: Record<Page, string> = {
   tracker: '지원 현황',
   profile: '내 경력',
   settings: '설정',
+  welcome: '처음 설정',
 };
 
 function NavItem({ page, label, icon, current, count }: { page: Page; label: string; icon: IconName; current: boolean; count?: number }) {
@@ -60,6 +62,19 @@ function Shell() {
   /** 내 경력에서 편집 중인 이력서 이름 (머리글 경로에 쓴다) */
   const [profileTitle, setProfileTitle] = useState<string | null>(null);
   const ws = useWorkspace(jobId);
+  /** 처음 설정 상태. null이면 아직 모른다. */
+  const [onboarding, setOnboarding] = useState<OnboardingState | null>(null);
+
+  // 처음 접속이면 처음 설정 화면으로 보낸다.
+  useEffect(() => {
+    onboardingApi
+      .get()
+      .then((s) => {
+        setOnboarding(s);
+        if (!s.done && parseRoute(window.location.hash).page !== 'welcome') go('welcome', null, { replace: true });
+      })
+      .catch(() => setOnboarding({ done: true, profile: null, hasOwnResume: true }));
+  }, []);
 
   // 셸이 그려진 뒤 hk.js(드로어, 채팅 시트, 대화상자, 토스트)를 붙인다.
   useEffect(() => {
@@ -184,7 +199,29 @@ function Shell() {
             <div hidden={route.page !== 'profile'}>
               <ProfileView sub={route.page === 'profile' ? route.sub : undefined} onTitle={setProfileTitle} />
             </div>
-            {route.page === 'settings' && <Settings info={info} providers={ws.providers} onChange={ws.reloadProviders} />}
+            {route.page === 'settings' && (
+              <Settings
+                info={info}
+                providers={ws.providers}
+                onChange={ws.reloadProviders}
+                onRestartOnboarding={async () => {
+                  await onboardingApi.reset();
+                  setOnboarding(await onboardingApi.get());
+                  go('welcome');
+                }}
+              />
+            )}
+            {route.page === 'welcome' && onboarding && (
+              <Onboarding
+                initial={onboarding}
+                providers={ws.providers}
+                onProvidersChange={ws.reloadProviders}
+                onDone={() => {
+                  setOnboarding((s) => s && { ...s, done: true });
+                  void ws.reloadList();
+                }}
+              />
+            )}
           </div>
         </main>
 

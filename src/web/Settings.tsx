@@ -164,7 +164,17 @@ function ProviderRow({ p, onChange }: { p: ProviderView; onChange: () => void })
   );
 }
 
-export function Settings({ info, providers, onChange }: { info: ServerInfo | null; providers: ProviderView[]; onChange: () => void }) {
+export function Settings({
+  info,
+  providers,
+  onChange,
+  onRestartOnboarding,
+}: {
+  info: ServerInfo | null;
+  providers: ProviderView[];
+  onChange: () => void;
+  onRestartOnboarding: () => Promise<void>;
+}) {
   const [showAll, setShowAll] = useState(false);
   const hiddenCount = providers.filter((p) => p.kind !== 'api' && !p.installed && !p.enabled).length;
   return (
@@ -212,6 +222,18 @@ export function Settings({ info, providers, onChange }: { info: ServerInfo | nul
             </section>
           );
         })}
+
+        <section className="hk-panel" aria-labelledby="s-start">
+          <h2 className="hk-panel__title" id="s-start">
+            처음 설정
+          </h2>
+          <p className="hk-text-ui hk-text-muted">시작 방법, 내 기본 정보, AI 연결을 다시 정합니다. 지금 있는 이력서는 지우지 않습니다.</p>
+          <div>
+            <button className="hk-btn" type="button" onClick={() => void onRestartOnboarding()}>
+              처음 설정 다시 하기
+            </button>
+          </div>
+        </section>
 
         {info && (
           <section className="hk-panel" aria-labelledby="s-info">

@@ -14,6 +14,7 @@ import type { AppContext, FeatureModule } from './context.js';
 import type { Store } from './db.js';
 import { aiModule } from './ai/routes.js';
 import { jobsModule } from './jobs/index.js';
+import { onboardingModule } from './onboarding/index.js';
 import { profileModule } from './profile/index.js';
 import { PDF_FONT_BASE, PdfUnavailableError, readFontFile, type PdfRenderer } from './pdf.js';
 
@@ -69,7 +70,7 @@ export interface AppDeps {
   features?: FeatureModule[];
 }
 
-export const FEATURES: FeatureModule[] = [aiModule, jobsModule, profileModule];
+export const FEATURES: FeatureModule[] = [aiModule, jobsModule, profileModule, onboardingModule];
 
 function pdfFileName(name: string): string {
   const safe = name.replace(/[\\/:*?"<>|\r\n]/g, '').trim() || 'resume';

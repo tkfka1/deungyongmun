@@ -89,6 +89,11 @@ export function ProfileView({ sub, onTitle }: Props) {
       danger: true,
     });
 
+  // 다른 화면(처음 설정, 이력서 화면)에서 이력서가 생겼을 수 있으니 보일 때마다 목록을 다시 읽는다.
+  useEffect(() => {
+    if (view === 'list' || view === 'edit') void refreshList().catch(() => undefined);
+  }, [view, refreshList]);
+
   // 주소로 다른 이력서를 열 때 (목록 클릭, 뒤로 가기)
   const pendingNav = useRef(false);
   useEffect(() => {

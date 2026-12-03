@@ -1,6 +1,6 @@
 import { expect, test } from './fixtures';
 
-const PAGES = ['#/resume', '#/jobs', '#/tracker', '#/profile', '#/profile/import', '#/settings'];
+const PAGES = ['#/resume', '#/jobs', '#/tracker', '#/profile', '#/profile/import', '#/settings', '#/welcome'];
 
 test.describe('모바일', () => {
   test('햄버거 메뉴: 열고, 링크를 누르면 닫히고, Esc로 닫힌다', async ({ app, page }) => {

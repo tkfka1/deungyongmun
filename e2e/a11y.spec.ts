@@ -1,6 +1,6 @@
 import { expect, test } from './fixtures';
 
-const PAGES = ['#/resume', '#/jobs', '#/tracker', '#/profile', '#/profile/import', '#/settings'];
+const PAGES = ['#/resume', '#/jobs', '#/tracker', '#/profile', '#/profile/import', '#/settings', '#/welcome'];
 
 for (const scheme of ['light', 'dark'] as const) {
   test.describe(`접근성 (${scheme})`, () => {

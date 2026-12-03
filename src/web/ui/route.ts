@@ -1,8 +1,8 @@
 // 해시 주소로 화면을 고른다: #/resume, #/jobs, #/jobs/<id>, #/tracker, #/profile, #/profile/<id>, #/profile/import, #/settings
 import { useEffect, useState } from 'react';
 
-export type Page = 'resume' | 'jobs' | 'tracker' | 'profile' | 'settings';
-const PAGES: Page[] = ['resume', 'jobs', 'tracker', 'profile', 'settings'];
+export type Page = 'resume' | 'jobs' | 'tracker' | 'profile' | 'settings' | 'welcome';
+const PAGES: Page[] = ['resume', 'jobs', 'tracker', 'profile', 'settings', 'welcome'];
 
 export interface Route {
   page: Page;

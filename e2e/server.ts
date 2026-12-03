@@ -56,7 +56,7 @@ let dataDir = '';
 let store: Store | null = null;
 let app: ReturnType<typeof createApp>;
 
-function reset() {
+function reset(onboarding = false) {
   // 앞 테스트의 요청이 아직 돌고 있을 수 있으니 이전 DB는 조금 뒤에 닫는다.
   const old = { store, dataDir };
   if (old.store)
@@ -72,6 +72,8 @@ function reset() {
   app = createApp({ config: { host: '127.0.0.1', token: null, dataDir }, store, pdf, ai }); // 표를 만든다 (migrate)
   ai.saveSetting('claude', { enabled: true });
   ai.setDefault('claude');
+  // 기본은 처음 설정을 마친 상태. 처음 설정 테스트만 ?onboarding=1로 초기화한다.
+  if (!onboarding) store.db.prepare("INSERT INTO app_settings (key, value) VALUES ('onboarding.done', 'e2e')").run();
 }
 reset();
 
@@ -80,8 +82,9 @@ serve(
     hostname: '127.0.0.1',
     port,
     fetch: (req) => {
-      if (new URL(req.url).pathname === '/__e2e/reset' && req.method === 'POST') {
-        reset();
+      const url = new URL(req.url);
+      if (url.pathname === '/__e2e/reset' && req.method === 'POST') {
+        reset(url.searchParams.get('onboarding') === '1');
         return new Response(null, { status: 204 });
       }
       return app.fetch(req);

@@ -5,6 +5,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { validateResume, type Resume } from '../../shared/resume.js';
 import { AiNotConfiguredError } from '../ai/types.js';
 import type { AppContext, FeatureModule } from '../context.js';
+import { savedProfile, starterResume } from '../onboarding/index.js';
 import { coerceResume, emptyResume, extractJsonObject, IMPORT_SYSTEM_PROMPT, importPrompt, reassignIds } from './importer.js';
 
 const MAX_TITLE = 200;
@@ -48,7 +49,9 @@ export const profileModule: FeatureModule = {
       const body = await readBody(c);
       const title = cleanTitle(body?.title);
       if (!title) return c.json({ error: 'title이 필요합니다.' }, 400);
-      let data: Resume = emptyResume();
+      // 처음 설정에서 저장한 내 기본 정보가 있으면 채워서 만든다.
+      const profile = savedProfile(db);
+      let data: Resume = profile ? starterResume(profile) : emptyResume();
       if (body?.data !== undefined) {
         const problem = validateResume(body.data);
         if (problem) return c.json({ error: problem }, 400);

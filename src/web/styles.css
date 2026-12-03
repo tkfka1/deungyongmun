@@ -239,3 +239,8 @@
   color: var(--hk-color-warning-fg);
   background: var(--hk-color-warning-subtle);
 }
+
+/* 처음 설정 */
+.dym-display {
+  font: var(--hk-text-display);
+}

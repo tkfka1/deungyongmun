@@ -3,9 +3,11 @@ import { test as base, expect, type Page } from '@playwright/test';
 
 export { expect };
 
-export const test = base.extend<{ app: App }>({
-  app: async ({ page, request }, use) => {
-    await request.post('/__e2e/reset');
+export const test = base.extend<{ app: App; firstVisit: boolean }>({
+  /** true면 처음 설정을 하지 않은 새 설치 상태로 시작한다. */
+  firstVisit: [false, { option: true }],
+  app: async ({ page, request, firstVisit }, use) => {
+    await request.post(firstVisit ? '/__e2e/reset?onboarding=1' : '/__e2e/reset');
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     page.on('console', (m) => {
