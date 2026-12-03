@@ -1074,3 +1074,8 @@ body {
 .dym-tracker > .dym-page {
   padding-block-end: 1rem;
 }
+
+/* 화면을 열 때 읽기 위치를 옮기려고 제목에 포커스한다. 키보드 포커스가 아니므로 테두리는 그리지 않는다. */
+[tabindex="-1"]:focus {
+  outline: none;
+}
