@@ -36,7 +36,11 @@ try {
   if (!info) throw new Error('서버가 10초 안에 뜨지 않았습니다.');
   const html = await (await fetch(`${base}/`)).text();
   if (!html.includes('<div id="root">')) throw new Error('화면 index.html을 받지 못했습니다.');
-  const resumes = await (await fetch(`${base}/api/resumes`)).json();
+  // 「누가 쓰나요?」에서 기본 프로필을 고른 것처럼 쿠키를 받아 쓴다.
+  const sel = await fetch(`${base}/api/profiles/default/select`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  const cookie = sel.headers.get('set-cookie')?.split(';')[0];
+  if (!sel.ok || !cookie) throw new Error('기본 프로필을 고르지 못했습니다.');
+  const resumes = await (await fetch(`${base}/api/resumes`, { headers: { cookie } })).json();
   if (!resumes.length) throw new Error('예시 이력서가 없습니다.');
   console.log(`smoke: 통과 (버전 ${info.version}, 이력서 ${resumes.length}개)`);
 } finally {
