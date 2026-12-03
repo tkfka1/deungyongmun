@@ -6,6 +6,9 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    ignore:
+      # GitHub 태그로 고정한 디자인 시스템. 버전을 올릴 때는 직접 바꾼다.
+      - dependency-name: hkaiservice
     groups:
       dev-dependencies:
         dependency-type: development
