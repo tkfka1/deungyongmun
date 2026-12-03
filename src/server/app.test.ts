@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -215,5 +215,20 @@ describe('http: token required (0.0.0.0)', () => {
     assert.ok(!cookie.includes(token), 'cookie must not contain raw token');
     const value = cookie.split(';')[0]!;
     assert.equal((await req('/api/resumes', { headers: { cookie: value } })).status, 200);
+  });
+});
+
+describe('web index', () => {
+  test('index.html is revalidated so a new deploy shows up without a hard refresh', async () => {
+    const webDir = tempDir();
+    writeFileSync(join(webDir, 'index.html'), '<!doctype html><div id="root"></div>');
+    const dataDir = tempDir();
+    const store = Store.open(dataDir);
+    const app = createApp({ config: { host: '127.0.0.1', token: null, dataDir }, store, pdf: fakePdf, ai: fakeAi, webDir });
+    for (const path of ['/', '/anything']) {
+      const res = await app.request(`http://127.0.0.1:4747${path}`, { headers: { host: '127.0.0.1:4747' } });
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get('cache-control'), 'no-cache');
+    }
   });
 });

@@ -186,7 +186,8 @@ export function createApp({ config, store, pdf, ai, webDir = join(packageRoot(),
       }
     }
     try {
-      return c.html(await readFile(join(webDir, 'index.html'), 'utf8'));
+      // 화면을 새로 배포하면 바로 받도록 index.html은 매번 다시 확인하게 한다 (assets는 파일 이름에 해시가 있다).
+      return c.html(await readFile(join(webDir, 'index.html'), 'utf8'), 200, { 'Cache-Control': 'no-cache' });
     } catch {
       return c.text('웹 화면이 빌드되지 않았습니다. `npm run build`를 먼저 실행하세요.', 500);
     }
