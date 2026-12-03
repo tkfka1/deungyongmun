@@ -45,7 +45,7 @@ const IMPORT_REPLY = {
 
 class FakeAi extends AiManager {
   async complete(req: CompletionRequest): Promise<CompletionResult> {
-    await new Promise((r) => setTimeout(r, 300)); // 진행 중 화면을 볼 수 있게 조금 기다린다
+    await new Promise((r) => setTimeout(r, 1000)); // 진행 중 화면을 확인할 수 있게 1초 기다린다
     const text = req.system === IMPORT_SYSTEM_PROMPT ? JSON.stringify(IMPORT_REPLY) : JSON.stringify(CHAT_REPLY);
     return { text, providerId: 'claude', model: null };
   }

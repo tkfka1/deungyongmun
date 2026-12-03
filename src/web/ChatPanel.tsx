@@ -223,9 +223,17 @@ export function ChatPanel({ ws, active }: { ws: Workspace; active: boolean }) {
               </span>
             )}
             {ws.checked.length > 0 && (
-              <span className="hk-badge hk-badge--warning" title={ws.checked.map((c) => c.text).join('\n')}>
-                체크 {ws.checked.length}곳{ws.checked.some((c) => c.comment) ? ' · 메모 있음' : ''}
-              </span>
+              <button
+                className="hk-btn hk-btn--ghost hk-btn--sm dym-context__btn"
+                type="button"
+                title={ws.checked.map((c) => c.text).join('\n')}
+                onClick={() => {
+                  withHk((hk) => hk.collapseSheet());
+                  document.getElementById('notes-title')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }}
+              >
+                체크 {ws.checked.length}곳{ws.checked.some((c) => c.comment) ? ' · 메모 있음' : ' · 메모 쓰기'}
+              </button>
             )}
           </div>
         )}

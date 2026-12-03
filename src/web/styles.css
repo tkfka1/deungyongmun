@@ -235,3 +235,7 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.dym-context__btn {
+  color: var(--hk-color-warning-fg);
+  background: var(--hk-color-warning-subtle);
+}

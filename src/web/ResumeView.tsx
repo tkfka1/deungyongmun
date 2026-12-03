@@ -309,6 +309,23 @@ export function ResumeView({ ws, onClearJob }: { ws: Workspace; onClearJob: () =
         </Banner>
       )}
 
+      {record ? (
+        <ResumePaper html={html} title="이력서 미리보기. 문장을 누르면 체크합니다." onLoad={onFrameLoad} />
+      ) : (
+        <section className="hk-panel" aria-label="이력서 불러오는 중">
+          <div className="hk-stack hk-gap-2" aria-hidden="true">
+            <span className="hk-skeleton dym-w-40" />
+            <span className="hk-skeleton dym-w-90" />
+            <span className="hk-skeleton dym-w-70" />
+          </div>
+          <p className="hk-msg__status">
+            <span className="hk-spinner" aria-hidden="true" />
+            이력서를 불러오고 있습니다
+          </p>
+        </section>
+      )}
+
+      {/* 문장을 누를 때 종이가 밀리지 않도록 패널은 종이 아래에 둔다. */}
       {annotations.length > 0 && (
         <section className="hk-panel" aria-labelledby="notes-title">
           <div className="hk-panel__header">
@@ -329,22 +346,6 @@ export function ResumeView({ ws, onClearJob }: { ws: Workspace; onClearJob: () =
               />
             ))}
           </ul>
-        </section>
-      )}
-
-      {record ? (
-        <ResumePaper html={html} title="이력서 미리보기. 문장을 누르면 체크합니다." onLoad={onFrameLoad} />
-      ) : (
-        <section className="hk-panel" aria-label="이력서 불러오는 중">
-          <div className="hk-stack hk-gap-2" aria-hidden="true">
-            <span className="hk-skeleton dym-w-40" />
-            <span className="hk-skeleton dym-w-90" />
-            <span className="hk-skeleton dym-w-70" />
-          </div>
-          <p className="hk-msg__status">
-            <span className="hk-spinner" aria-hidden="true" />
-            이력서를 불러오고 있습니다
-          </p>
         </section>
       )}
     </div>
