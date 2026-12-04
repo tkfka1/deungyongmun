@@ -1,8 +1,17 @@
 {
   "name": "deungyongmun",
   "version": "0.1.0",
-  "description": "등용문: 로컬에서 돌아가는 AI 이력서 작업실",
+  "description": "登龍門 등용문: 내 컴퓨터에서 돌아가는 AI 이력서 작업실. 체크한 문장만 AI가 고쳐 제안하고, 원문과 비교해 수락합니다.",
   "license": "MIT",
+  "author": "hankyo (https://github.com/tkfka1)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tkfka1/deungyongmun.git"
+  },
+  "homepage": "https://github.com/tkfka1/deungyongmun#readme",
+  "bugs": {
+    "url": "https://github.com/tkfka1/deungyongmun/issues"
+  },
   "type": "module",
   "bin": {
     "deungyongmun": "bin/deungyongmun.js"
@@ -18,7 +27,7 @@
   },
   "scripts": {
     "dev": "node scripts/dev.mjs",
-    "build": "vite build && tsc -p tsconfig.server.json",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && vite build && tsc -p tsconfig.server.json",
     "start": "node bin/deungyongmun.js",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.test.json",
     "test": "node --import tsx --test \"src/**/*.test.ts\"",
@@ -35,7 +44,12 @@
     "이력서",
     "ai",
     "local-first",
-    "korean"
+    "korean",
+    "resume-builder",
+    "cv",
+    "claude-code",
+    "kiro",
+    "job-search"
   ],
   "dependencies": {
     "@fontsource/noto-sans-kr": "^5.3.1",
@@ -59,5 +73,8 @@
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.4.0"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
