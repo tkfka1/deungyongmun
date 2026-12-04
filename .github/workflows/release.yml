@@ -5,7 +5,7 @@ name: 릴리스
 # 저장소 tkfka1/deungyongmun, 워크플로 release.yml을 등록해 두면 토큰이 필요 없다.
 on:
   push:
-    tags: ['v*']
+    tags: ["v*"]
 
 permissions:
   contents: write
