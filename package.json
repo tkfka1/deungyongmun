@@ -1,6 +1,7 @@
 {
   "name": "deungyongmun",
   "version": "0.1.0",
+  "private": true,
   "description": "登龍門 등용문: 내 컴퓨터에서 돌아가는 AI 이력서 작업실. 체크한 문장만 AI가 고쳐 제안하고, 원문과 비교해 수락합니다.",
   "license": "MIT",
   "author": "hankyo (https://github.com/tkfka1)",
@@ -31,7 +32,6 @@
     "start": "node bin/deungyongmun.js",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.test.json",
     "test": "node --import tsx --test \"src/**/*.test.ts\"",
-    "prepack": "npm run build",
     "lint": "biome ci .",
     "format": "biome format --write .",
     "test:e2e": "playwright test",
@@ -73,8 +73,5 @@
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.4.0"
-  },
-  "publishConfig": {
-    "access": "public"
   }
 }

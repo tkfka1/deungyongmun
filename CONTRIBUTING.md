@@ -78,11 +78,3 @@ scripts/        개발용 스크립트
 ## 개인정보
 
 이력서는 개인정보입니다. 이슈, PR, 스크린샷, 테스트 픽스처에는 예시 이력서(`src/shared/sample.ts`의 가상 인물)만 써 주세요.
-
-## 릴리스 (관리자)
-
-1. `package.json`의 `version`을 올리고 커밋합니다 (예: `npm version minor --no-git-tag-version`).
-2. 같은 버전의 태그를 올립니다: `git tag v0.2.0 && git push origin v0.2.0`.
-3. `릴리스` 워크플로가 모든 검사를 다시 돌린 뒤 npm에 출처 증명(provenance)과 함께 올리고 GitHub 릴리스를 만듭니다.
-
-npm 인증은 Trusted Publishing을 씁니다. 토큰을 저장소에 두지 않습니다.

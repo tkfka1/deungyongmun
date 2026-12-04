@@ -29,7 +29,7 @@ export interface Config {
 export const HELP = `등용문 (deungyongmun): 로컬 AI 이력서 작업실
 
 사용법:
-  deungyongmun [옵션]
+  npm start -- [옵션]        (또는 node bin/deungyongmun.js [옵션])
 
 옵션:
   --host <주소>      접속을 받을 주소 (기본 ${DEFAULT_HOST}, 환경변수 HOST)

@@ -1,4 +1,5 @@
-// npm에 올라갈 패키지를 그대로 묶어(npm pack) 빈 폴더에 설치하고, 실행해서 화면과 API가 뜨는지 확인한다.
+// 패키지로 묶어(npm pack) 빈 폴더에 설치하고, 실행해서 화면과 API가 뜨는지 확인한다.
+// npm에 올리지는 않지만, 빌드 결과와 런타임 의존성만으로 실행되는지 보는 검사다.
 // package.json의 files 누락, 빌드 결과 누락, 런타임 의존성 누락을 잡는다. 먼저 npm run build가 필요하다.
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';

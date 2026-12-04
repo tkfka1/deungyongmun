@@ -39,20 +39,14 @@ ACP(Agent Client Protocol) 연결 방식은 [Paseo](https://github.com/getpaseo/
 Node.js 22.13 이상이 필요합니다.
 
 ```bash
-# npm으로 바로 실행
-npx deungyongmun
-
-# 또는 전역 설치
-npm install -g deungyongmun
-deungyongmun
-
-# 또는 소스에서
 git clone https://github.com/tkfka1/deungyongmun.git
 cd deungyongmun
 npm install
 npm run build
-npm start
+npm start          # 또는 node bin/deungyongmun.js --port 4747
 ```
+
+npm 레지스트리에는 올리지 않습니다. 업데이트는 `git pull && npm install && npm run build` 후 다시 실행하면 됩니다. 데이터는 `~/.deungyongmun`에 있어 그대로 남습니다.
 
 브라우저에서 <http://127.0.0.1:4747> 을 엽니다.
 
@@ -76,7 +70,7 @@ npx playwright install chromium
 기본값은 이 컴퓨터에서만 접속할 수 있는 `127.0.0.1`입니다. 다른 기기에서 접속하려면 주소를 엽니다.
 
 ```bash
-deungyongmun --host 0.0.0.0
+npm start -- --host 0.0.0.0
 ```
 
 이때는 접속 토큰이 반드시 필요합니다. 토큰은 처음 실행할 때 `~/.deungyongmun/auth-token`에 만들어지고, 시작 메시지에 로그인 주소가 나옵니다. 이력서에는 개인정보가 들어 있으니 인터넷에 공개할 때는 HTTPS 리버스 프록시(Caddy, nginx 등) 뒤에 두세요.
