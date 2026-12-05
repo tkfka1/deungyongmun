@@ -2,9 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import tokensCss from 'hkaiservice/tokens.css?raw';
 import { wordDiff } from '../shared/diff.js';
 import { escapeHtml, renderResumeHtml } from '../shared/render.js';
+import { TEMPLATES, type TemplateId } from '../shared/resume.js';
 import { api } from './api';
 import type { Proposal } from './aiApi';
+import { profileApi } from './profile/profileApi';
+import { PaperThumb } from './ui/browse';
 import { useDialogs } from './ui/dialogs';
+import { toast } from './ui/hk';
 import { Icon } from './ui/Icon';
 import { withHk } from './ui/hk';
 import { Banner, ErrorBanner, ResumePaper } from './ui/parts';
@@ -76,7 +80,7 @@ function NoteRow({
           id={fieldId}
           value={value}
           maxLength={2000}
-          placeholder="메모 (예: 숫자로 성과를 보여 주기)"
+          placeholder="메모"
           onChange={(e) => setValue(e.target.value)}
           onBlur={() => value !== comment && onSave(value)}
           onKeyDown={(e) => {
@@ -95,6 +99,25 @@ export function ResumeView({ ws, onClearJob }: { ws: Workspace; onClearJob: () =
   const { record, list, annotations, pending, items } = ws;
   const dialogs = useDialogs();
   const [busy, setBusy] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [savingTemplate, setSavingTemplate] = useState<TemplateId | null>(null);
+  const current: TemplateId = record?.data.template ?? 'classic';
+
+  const chooseTemplate = async (t: TemplateId) => {
+    if (!record || savingTemplate) return;
+    if (t === current) return setPicking(false);
+    setSavingTemplate(t);
+    try {
+      await profileApi.save(record.id, record.title, { ...record.data, template: t });
+      await ws.selectResume(record.id);
+      setPicking(false);
+      toast(`${TEMPLATES.find((x) => x.id === t)?.name} 레이아웃으로 바꿨습니다.`);
+    } catch (e) {
+      ws.setError((e as Error).message);
+    } finally {
+      setSavingTemplate(null);
+    }
+  };
   const docRef = useRef<Document | null>(null);
   const html = useMemo(() => (record ? renderResumeHtml(record.data, { fontBase: '/fonts/' }) : ''), [record]);
   const pendingByItem = useMemo(() => new Map(pending.map((p) => [p.itemId, p])), [pending]);
@@ -221,7 +244,7 @@ export function ResumeView({ ws, onClearJob }: { ws: Workspace; onClearJob: () =
         <div className="hk-empty hk-panel">
           <Icon name="file" />
           <h2 className="hk-empty__title">아직 이력서가 없습니다</h2>
-          <p className="hk-empty__desc">이력서를 만들거나 가져오면 여기에서 미리 보고 AI와 함께 고칠 수 있습니다.</p>
+          <p className="hk-empty__desc">내 경력에서 만들거나 가져오세요.</p>
           <div className="hk-empty__actions">
             <a className="hk-btn" href={href('profile')}>
               내 경력에서 만들기
@@ -239,20 +262,18 @@ export function ResumeView({ ws, onClearJob }: { ws: Workspace; onClearJob: () =
       <div className="hk-page-header" ref={headerRef}>
         <div className="hk-page-header__text">
           <h1>{record?.title ?? '이력서'}</h1>
-          <p className="hk-page-header__desc">
-            {ws.job ? (
-              <>
-                <strong>{ws.job.company}</strong> {ws.job.title} 공고에 맞춰 다듬습니다.{' '}
-                <button className="hk-btn hk-btn--ghost hk-btn--sm dym-inline-btn" type="button" onClick={onClearJob}>
-                  공고 선택 해제
-                </button>
-              </>
-            ) : (
-              <>
-                고칠 문장을 눌러 체크하면 AI가 체크한 곳만 고칩니다. <a href={href('jobs')}>공고</a>를 고르면 공고에 맞춰 다듬습니다.
-              </>
-            )}
-          </p>
+          {ws.job && (
+            <p className="hk-page-header__desc">
+              {ws.job ? (
+                <>
+                  <strong>{ws.job.company}</strong> {ws.job.title} 공고에 맞춰 다듬습니다.{' '}
+                  <button className="hk-btn hk-btn--ghost hk-btn--sm dym-inline-btn" type="button" onClick={onClearJob}>
+                    공고 선택 해제
+                  </button>
+                </>
+              ) : null}
+            </p>
+          )}
         </div>
         <div className="hk-page-header__actions">
           {list && list.length > 1 && (
@@ -278,6 +299,10 @@ export function ResumeView({ ws, onClearJob }: { ws: Workspace; onClearJob: () =
               </div>
             </>
           )}
+          <button className="hk-btn" type="button" onClick={() => setPicking(true)} disabled={!record}>
+            <Icon name="file" small />
+            레이아웃
+          </button>
           <button className="hk-btn hk-btn--primary" type="button" onClick={() => void downloadPdf()} disabled={!record} aria-busy={busy || undefined}>
             <Icon name="download" small />
             PDF 내려받기
@@ -290,7 +315,7 @@ export function ResumeView({ ws, onClearJob }: { ws: Workspace; onClearJob: () =
       {pending.length > 0 && (
         <Banner
           tone="warning"
-          title={`AI 제안 ${pending.length}건을 검토해 주세요`}
+          title={`AI 제안 ${pending.length}건${risky > 0 ? ` · 확인 필요 ${risky}건` : ''}`}
           actions={
             <>
               <button className="hk-btn hk-btn--sm" type="button" onClick={() => void ws.acceptSafe()} disabled={pending.length === risky}>
@@ -301,12 +326,7 @@ export function ResumeView({ ws, onClearJob }: { ws: Workspace; onClearJob: () =
               </button>
             </>
           }
-        >
-          <p>
-            이력서에서 바뀐 부분을 보고 수락하거나 거절합니다. 수락하기 전에는 이력서가 바뀌지 않습니다.
-            {risky > 0 && ` 이력서와 대화에 없는 숫자나 기술명이 들어간 제안 ${risky}건은 「확인 필요」로 표시하고 일괄 수락에서 뺍니다.`}
-          </p>
-        </Banner>
+        ></Banner>
       )}
 
       {record ? (
@@ -333,7 +353,6 @@ export function ResumeView({ ws, onClearJob }: { ws: Workspace; onClearJob: () =
               체크한 문장 {annotations.length}곳
             </h2>
           </div>
-          <p className="hk-text-ui hk-text-muted">메모는 AI에게 함께 전달됩니다. 이력서에서 문장을 다시 누르면 체크가 풀립니다.</p>
           <ul className="dym-notes">
             {annotations.map((a) => (
               <NoteRow
@@ -348,6 +367,73 @@ export function ResumeView({ ws, onClearJob }: { ws: Workspace; onClearJob: () =
           </ul>
         </section>
       )}
+      {record && (
+        <TemplateDialog
+          open={picking}
+          data={record.data}
+          current={current}
+          saving={savingTemplate}
+          onPick={(t) => void chooseTemplate(t)}
+          onClose={() => setPicking(false)}
+        />
+      )}
     </div>
+  );
+}
+
+function TemplateDialog({
+  open,
+  data,
+  current,
+  saving,
+  onPick,
+  onClose,
+}: {
+  open: boolean;
+  data: import('../shared/resume.js').Resume;
+  current: TemplateId;
+  saving: TemplateId | null;
+  onPick: (t: TemplateId) => void;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (open && !d.open) d.showModal();
+    if (!open && d.open) d.close();
+  }, [open]);
+  return (
+    <dialog className="dym-modal dym-templates" ref={ref} aria-labelledby="tpl-title" onClose={onClose}>
+      <div className="dym-templates__head">
+        <h2 id="tpl-title">레이아웃</h2>
+        <button className="dym-round" type="button" aria-label="닫기" onClick={() => ref.current?.close()}>
+          <Icon name="x" />
+        </button>
+      </div>
+      <ul className="dym-templates__grid">
+        {TEMPLATES.map((t) => (
+          <li key={t.id}>
+            <button
+              className="dym-template"
+              type="button"
+              aria-pressed={t.id === current}
+              aria-busy={saving === t.id || undefined}
+              disabled={!!saving}
+              onClick={() => onPick(t.id)}
+            >
+              <span className="dym-template__paper">
+                <PaperThumb data={data} template={t.id} />
+              </span>
+              <span className="dym-template__name">
+                {t.name}
+                {t.id === current && <Icon name="check" small />}
+              </span>
+              <span className="dym-template__desc">{t.desc}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </dialog>
   );
 }

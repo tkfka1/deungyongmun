@@ -1,6 +1,7 @@
 // 이력서 가져오기 도우미: AI 응답에서 JSON 꺼내기, 느슨한 모양을 Resume로 맞추기, id 새로 붙이기.
 import { randomBytes } from 'node:crypto';
 import type { Bullet, Entry, Resume, Section, SectionKind } from '../../shared/resume.js';
+import { isTemplateId } from '../../shared/resume.js';
 
 export const SECTION_KINDS: readonly SectionKind[] = ['summary', 'experience', 'projects', 'skills', 'education', 'certifications', 'custom'];
 
@@ -175,5 +176,6 @@ export function coerceResume(value: unknown): Resume | null {
     const v = optStr(b[key]);
     if (v) resume.basics[key] = v;
   }
+  if (isTemplateId(root.template)) resume.template = root.template;
   return resume;
 }

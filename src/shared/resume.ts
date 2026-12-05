@@ -36,10 +36,25 @@ export interface Basics {
   links: string[];
 }
 
+/** 이력서 레이아웃. 미리보기와 PDF가 같은 레이아웃으로 그려진다. */
+export const TEMPLATES = [
+  { id: 'classic', name: '클래식', desc: '검은 제목 줄, 가장 무난한 형식' },
+  { id: 'modern', name: '모던', desc: '주홍 강조색과 왼쪽 선' },
+  { id: 'sidebar', name: '사이드바', desc: '기술·학력을 왼쪽 칸에 따로' },
+  { id: 'minimal', name: '미니멀', desc: '선 없이 여백으로 나눔' },
+  { id: 'compact', name: '컴팩트', desc: '작은 글씨로 한 장에 많이' },
+] as const;
+
+export type TemplateId = (typeof TEMPLATES)[number]['id'];
+
+export const isTemplateId = (v: unknown): v is TemplateId => TEMPLATES.some((t) => t.id === v);
+
 export interface Resume {
   version: 1;
   basics: Basics;
   sections: Section[];
+  /** 레이아웃. 없으면 classic */
+  template?: TemplateId;
 }
 
 export interface ResumeRecord {
@@ -78,6 +93,7 @@ export function validateResume(value: unknown): string | null {
   if (!r.basics || typeof r.basics.name !== 'string') return 'basics.name이 필요합니다.';
   if (!Array.isArray(r.basics.links)) return 'basics.links는 배열이어야 합니다.';
   if (!Array.isArray(r.sections)) return 'sections는 배열이어야 합니다.';
+  if (r.template !== undefined && !isTemplateId(r.template)) return '알 수 없는 레이아웃입니다.';
   const ids = new Set<string>();
   const isBullet = (b: unknown): b is Bullet => !!b && typeof (b as Bullet).id === 'string' && typeof (b as Bullet).text === 'string';
   for (const s of r.sections) {

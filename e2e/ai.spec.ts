@@ -16,8 +16,7 @@ test.describe('AI 수정 제안', () => {
   test('요청하면 제안이 원문 비교로 표시되고 검토 배너가 뜬다', async ({ app, page }) => {
     await askForProposals(app);
     const banner = page.locator('.hk-banner--warning');
-    await expect(banner).toContainText('AI 제안 2건을 검토해 주세요');
-    await expect(banner).toContainText('「확인 필요」');
+    await expect(banner).toContainText('AI 제안 2건 · 확인 필요 1건');
     await expect(page.locator('.dym-topnav__count')).toContainText('2');
 
     const risky = app.item('b-paynote-4');

@@ -184,7 +184,6 @@ export function Settings({
       <div className="hk-page-header">
         <div className="hk-page-header__text">
           <h1>설정</h1>
-          <p className="hk-page-header__desc">AI 연결과 이 컴퓨터의 데이터 위치를 확인합니다.</p>
         </div>
       </div>
 
@@ -193,10 +192,7 @@ export function Settings({
           <h2 className="hk-panel__title" id="s-ai">
             AI 연결
           </h2>
-          <p className="hk-text-ui hk-text-muted">
-            이력서와 공고 내용이 선택한 제공자로 전송됩니다. CLI 제공자는 빈 임시 폴더에서 도구를 끈 채 실행되며, 파일 읽기·쓰기와 명령 실행 요청은 모두
-            거절합니다.
-          </p>
+          <p className="hk-text-ui hk-text-muted">CLI는 도구를 끈 채 빈 폴더에서 실행합니다.</p>
           {hiddenCount > 0 && (
             <label className="hk-switch hk-switch--row">
               <input type="checkbox" role="switch" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
@@ -229,7 +225,7 @@ export function Settings({
           <h2 className="hk-panel__title" id="s-profiles">
             프로필
           </h2>
-          <p className="hk-text-ui hk-text-muted">프로필마다 이력서, 공고, 지원 현황을 따로 씁니다. AI 연결 설정은 모든 프로필이 함께 씁니다.</p>
+          <p className="hk-text-ui hk-text-muted">AI 연결은 모든 프로필이 함께 씁니다.</p>
           <div>
             <button className="hk-btn" type="button" onClick={onManageProfiles}>
               <Icon name="users" small />
@@ -242,7 +238,7 @@ export function Settings({
           <h2 className="hk-panel__title" id="s-start">
             처음 설정
           </h2>
-          <p className="hk-text-ui hk-text-muted">시작 방법, 내 기본 정보, AI 연결을 다시 정합니다. 지금 있는 이력서는 지우지 않습니다.</p>
+          <p className="hk-text-ui hk-text-muted">있는 이력서는 지우지 않습니다.</p>
           <div>
             <button className="hk-btn" type="button" onClick={() => void onRestartOnboarding()}>
               처음 설정 다시 하기

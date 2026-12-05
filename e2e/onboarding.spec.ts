@@ -6,7 +6,7 @@ test.describe('처음 설정', () => {
   test('처음 접속하면 처음 설정으로 가고, 새로 쓰기로 내 이력서를 만든다', async ({ app, page }) => {
     await page.goto('/#/resume');
     await expect(page).toHaveURL(/#\/welcome$/);
-    await expect(page.locator('h1')).toHaveText('등용문에 오신 것을 환영합니다');
+    await expect(page.locator('h1')).toHaveText('시작하기');
 
     // 이름은 프로필 이름으로 미리 채워진다. 지우고 만들면 이유를 알려 준다.
     await expect(page.getByLabel('이름', { exact: true })).toHaveValue('나');
@@ -45,8 +45,8 @@ test.describe('처음 설정', () => {
 
   test('가져오기를 고르면 가져오기 화면으로 간다', async ({ app, page }) => {
     await app.open('#/welcome');
-    await page.getByRole('radio', { name: /가진 이력서 가져오기/ }).check();
-    await expect(page.getByRole('heading', { name: '2. 내 기본 정보' })).toHaveCount(0);
+    await page.getByRole('radio', { name: /가져오기/ }).check();
+    await expect(page.getByRole('heading', { name: '기본 정보' })).toHaveCount(0);
     await page.getByRole('button', { name: '이력서 가져오러 가기' }).click();
     await expect(page).toHaveURL(/#\/profile\/import$/);
     await expect(page.locator('h1')).toHaveText('이력서 가져오기');

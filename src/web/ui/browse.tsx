@@ -1,7 +1,7 @@
 // 넷플릭스식 부품: 가로로 넘기는 카드 줄, 이력서 종이 썸네일.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { renderResumeHtml } from '../../shared/render.js';
-import type { Resume } from '../../shared/resume.js';
+import type { Resume, TemplateId } from '../../shared/resume.js';
 import { Icon } from './Icon';
 
 /** 제목이 있는 가로 줄. 카드는 <li>로 넘긴다. 마우스가 있으면 좌우 화살표로 한 화면씩 넘긴다. */
@@ -59,8 +59,8 @@ export function Row({ id, title, more, children }: { id: string; title: string; 
 const PAGE_WIDTH = 794;
 
 /** 이력서 첫 쪽을 작게 그린 썸네일. 스크립트 없는 iframe이라 클릭은 바깥 카드가 받는다. */
-export function PaperThumb({ data }: { data: Resume }) {
-  const html = useMemo(() => renderResumeHtml(data, { fontBase: '/fonts/' }), [data]);
+export function PaperThumb({ data, template }: { data: Resume; template?: TemplateId }) {
+  const html = useMemo(() => renderResumeHtml(data, { fontBase: '/fonts/', template }), [data, template]);
   const box = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(0.3);
   useEffect(() => {

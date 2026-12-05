@@ -51,7 +51,6 @@ export function TrackerView() {
         <div className="dym-head">
           <div>
             <h1>지원 현황</h1>
-            <p>지원한 회사를 단계별로 봅니다. 공고에서 「지원 현황에 추가」를 누르면 여기에 들어옵니다.</p>
           </div>
           <button type="button" className="hk-btn" onClick={() => void load()}>
             <Icon name="refresh" small />
@@ -87,7 +86,7 @@ export function TrackerView() {
           <div className="hk-empty hk-panel">
             <Icon name="chart" />
             <h2 className="hk-empty__title">아직 지원 기록이 없습니다</h2>
-            <p className="hk-empty__desc">공고에서 「지원 현황에 추가」를 누르면 단계와 다음 할 일을 여기에서 관리할 수 있습니다.</p>
+            <p className="hk-empty__desc">공고에서 「지원 현황에 추가」를 누르세요.</p>
             <div className="hk-empty__actions">
               <a className="hk-btn" href={href('jobs')}>
                 공고 보러 가기

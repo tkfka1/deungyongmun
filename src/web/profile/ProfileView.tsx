@@ -94,6 +94,12 @@ export function ProfileView({ sub, onTitle }: Props) {
     if (view === 'list' || view === 'edit') void refreshList().catch(() => undefined);
   }, [view, refreshList]);
 
+  // 편집 화면으로 돌아왔는데 고친 것이 없으면 최신 내용을 다시 읽는다 (이력서 화면에서 레이아웃을 바꿨을 수 있다).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 화면이 바뀔 때만 본다
+  useEffect(() => {
+    if (view === 'edit' && sub && sub === selected && !dirty) void open(sub);
+  }, [view]);
+
   // 주소로 다른 이력서를 열 때 (목록 클릭, 뒤로 가기)
   const pendingNav = useRef(false);
   useEffect(() => {
@@ -298,7 +304,6 @@ export function ProfileView({ sub, onTitle }: Props) {
           <div className="hk-page-header">
             <div className="hk-page-header__text">
               <h1>내 경력</h1>
-              <p className="hk-page-header__desc">이력서를 직접 고치거나, 붙여 넣은 글과 JSON 파일에서 가져옵니다.</p>
             </div>
             <div className="hk-page-header__actions">
               <a className="hk-btn" href={href('profile', 'import')}>
@@ -326,7 +331,7 @@ export function ProfileView({ sub, onTitle }: Props) {
             <div className="hk-empty hk-panel">
               <Icon name="file" />
               <h2 className="hk-empty__title">아직 이력서가 없습니다</h2>
-              <p className="hk-empty__desc">새로 만들어 직접 쓰거나, 워드·한글·채용 사이트의 이력서 글을 붙여 넣어 가져올 수 있습니다.</p>
+              <p className="hk-empty__desc">새로 만들거나 가져오세요.</p>
               <div className="hk-empty__actions">
                 <a className="hk-btn" href={href('profile', 'import')}>
                   이력서 가져오기

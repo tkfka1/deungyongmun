@@ -75,13 +75,10 @@ export function Home({ name, pending }: { name: string; pending: number }) {
                   </span>
                 )}
               </p>
-              <p className="dym-hero__desc">
-                {hero.data.basics.headline ? `${hero.data.basics.headline}. ` : ''}고칠 문장을 고르면 AI가 그 문장만 다듬어 제안합니다. 수락하기 전에는 이력서가
-                바뀌지 않습니다.
-              </p>
+              {hero.data.basics.headline && <p className="dym-hero__desc">{hero.data.basics.headline}</p>}
             </>
           ) : (
-            <p className="dym-hero__desc">이력서를 만들거나 가진 이력서 글을 붙여 넣으면, 여기서 AI와 함께 다듬고 공고에 맞출 수 있습니다.</p>
+            <p className="dym-hero__desc">이력서를 만들거나 가져오세요.</p>
           )}
           <div className="dym-hero__actions">
             {hero ? (

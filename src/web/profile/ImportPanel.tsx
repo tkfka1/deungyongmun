@@ -160,7 +160,7 @@ export function ImportPanel({ error, onError, onSaved }: Props) {
             <h2 className="hk-panel__title" id="imp-json-title">
               JSON 파일
             </h2>
-            <p className="hk-text-ui hk-text-muted">「JSON 내보내기」로 저장한 이력서 파일을 불러옵니다. 900KB까지 받습니다.</p>
+            <p className="hk-text-ui hk-text-muted">「JSON 내보내기」로 저장한 파일 (900KB까지)</p>
             <input
               ref={fileInput}
               className="hk-visually-hidden"
@@ -199,17 +199,7 @@ export function ImportPanel({ error, onError, onSaved }: Props) {
               <label className="hk-label" htmlFor="imp-title">
                 이력서 이름
               </label>
-              <input
-                className="hk-input"
-                id="imp-title"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                maxLength={200}
-                aria-describedby="imp-title-help"
-              />
-              <p className="hk-help" id="imp-title-help">
-                빠진 내용이나 잘못 옮긴 곳이 없는지 아래 미리보기를 원문과 비교해 보세요. 저장한 뒤에도 고칠 수 있습니다.
-              </p>
+              <input className="hk-input" id="imp-title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} />
             </div>
             <div className="hk-cluster">
               <button

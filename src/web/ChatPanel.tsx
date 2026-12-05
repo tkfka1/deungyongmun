@@ -154,8 +154,7 @@ export function ChatPanel({ ws }: { ws: Workspace }) {
         {enabled.length > 0 && ws.messages.length === 0 && (
           <article className="hk-msg hk-msg--assistant" aria-label="어시스턴트 안내">
             <div className="hk-msg__body hk-prose">
-              <p>이력서에서 고칠 문장을 눌러 체크하고, 필요하면 메모를 남긴 뒤 요청해 주세요.</p>
-              <p>체크하지 않으면 AI가 고칠 곳을 고릅니다. 제안은 이력서 위에 표시되고, 수락해야 이력서가 바뀝니다.</p>
+              <p>고칠 문장을 눌러 체크하고 요청하세요.</p>
             </div>
           </article>
         )}
@@ -199,7 +198,7 @@ export function ChatPanel({ ws }: { ws: Workspace }) {
             <div className="hk-msg__body">
               <p className="hk-msg__status">
                 <span className="hk-spinner" aria-hidden="true" />
-                이력서를 읽고 있습니다. CLI 제공자는 1~2분 걸릴 수 있습니다.
+                다듬는 중입니다
               </p>
             </div>
           </article>
@@ -249,7 +248,7 @@ export function ChatPanel({ ws }: { ws: Workspace }) {
             rows={1}
             value={text}
             disabled={enabled.length === 0}
-            placeholder="고칠 방향을 적어 주세요"
+            placeholder="요청하기"
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKeyDown}
             onFocus={() => setOpen(true)}

@@ -1,0 +1,49 @@
+import { expect, test } from './fixtures';
+
+test.describe('이력서 레이아웃', () => {
+  test('레이아웃을 고르면 미리보기와 저장된 이력서가 바뀌고, 체크는 그대로 된다', async ({ app, page, request }) => {
+    await app.open();
+    await expect(app.paper.locator('body')).toHaveAttribute('data-template', 'classic');
+    await page.getByRole('button', { name: '레이아웃' }).click();
+    const dialog = page.locator('dialog.dym-templates[open]');
+    await expect(dialog.getByRole('button')).toHaveCount(6); // 닫기 + 5종
+    await expect(dialog.getByRole('button', { name: /클래식/ })).toHaveAttribute('aria-pressed', 'true');
+    await dialog.getByRole('button', { name: /사이드바/ }).click();
+    await app.toast('사이드바 레이아웃으로 바꿨습니다.');
+    await expect(page.locator('dialog.dym-templates[open]')).toHaveCount(0);
+    await expect(app.paper.locator('body')).toHaveAttribute('data-template', 'sidebar');
+    await expect(app.paper.locator('aside.side')).toBeVisible();
+
+    // 레이아웃이 바뀌어도 문장 체크는 된다.
+    await app.item('b-paynote-1').click();
+    await expect(app.item('b-paynote-1')).toHaveClass(/dym-checked/);
+
+    // 저장됐다: 다시 열어도, PDF용 데이터에도 남는다.
+    await page.reload();
+    await expect(app.paper.locator('body')).toHaveAttribute('data-template', 'sidebar');
+    const [r] = await (await request.get('/api/resumes')).json();
+    const full = await (await request.get(`/api/resumes/${r.id}`)).json();
+    expect(full.data.template).toBe('sidebar');
+  });
+
+  test('내 경력에서 편집해 저장해도 레이아웃이 유지된다', async ({ app, page }) => {
+    await app.open();
+    await page.getByRole('button', { name: '레이아웃' }).click();
+    await page.locator('dialog.dym-templates[open]').getByRole('button', { name: /모던/ }).click();
+    await app.toast('모던 레이아웃으로 바꿨습니다.');
+    await app.nav('내 경력');
+    await page.getByRole('link', { name: /예시 이력서/ }).click();
+    await page.getByLabel('이력서 이름').fill('예시 이력서 (고침)');
+    await page.getByRole('button', { name: '변경 사항 저장' }).click();
+    await app.toast('변경 사항을 저장했습니다.');
+    await app.nav('이력서');
+    await expect(app.paper.locator('body')).toHaveAttribute('data-template', 'modern');
+  });
+
+  test('접근성', async ({ app, page }) => {
+    await app.open();
+    await page.getByRole('button', { name: '레이아웃' }).click();
+    await expect(page.locator('dialog.dym-templates[open]')).toBeVisible();
+    await app.expectAccessible();
+  });
+});

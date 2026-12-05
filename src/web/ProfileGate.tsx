@@ -252,7 +252,6 @@ export function ProfileGate({ state, onEntered, onChanged }: { state: ProfilesSt
         onClose={() => setEditing(null)}
         onSubmit={(e) => void save(e)}
       >
-        {editing?.mode === 'add' && <p>이력서, 공고, 지원 현황을 따로 쓰는 사람을 추가합니다. AI 연결 설정은 함께 씁니다.</p>}
         <div className="hk-field">
           <label className="hk-label" htmlFor="profile-name">
             이름

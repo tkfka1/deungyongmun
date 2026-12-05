@@ -279,7 +279,6 @@ export function JobsView({ selectedId, onTailor }: JobsViewProps) {
       <div className="dym-head">
         <div>
           <h1>공고</h1>
-          <p>원티드 공고를 모으거나 직접 붙여 넣고, 내 이력서와 맞는 정도를 봅니다.</p>
         </div>
         <div className="hk-cluster">
           <button className="hk-btn" type="button" onClick={onRescore} aria-busy={busy === 'rescore' || undefined}>
@@ -303,14 +302,7 @@ export function JobsView({ selectedId, onTailor }: JobsViewProps) {
         <label className="hk-visually-hidden" htmlFor="job-search">
           검색
         </label>
-        <input
-          className="hk-input"
-          id="job-search"
-          type="search"
-          value={qInput}
-          placeholder="회사, 공고, 지역 검색"
-          onChange={(e) => setQInput(e.target.value)}
-        />
+        <input className="hk-input" id="job-search" type="search" value={qInput} placeholder="검색" onChange={(e) => setQInput(e.target.value)} />
         <div className="hk-chips" role="group" aria-label="상태로 거르기">
           {FILTERS.map((f) => (
             <button key={f.id} type="button" className="hk-chip" aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>
@@ -456,17 +448,7 @@ export function JobsView({ selectedId, onTailor }: JobsViewProps) {
                   <label className="hk-label" htmlFor="job-desc">
                     공고 본문
                   </label>
-                  <textarea
-                    className="hk-textarea dym-tall"
-                    id="job-desc"
-                    value={desc}
-                    maxLength={50000}
-                    aria-describedby="job-desc-help"
-                    onChange={(e) => setDesc(e.target.value)}
-                  />
-                  <p className="hk-help" id="job-desc-help">
-                    적합도 계산에 쓰입니다. 본문을 고치면 저장할 때 다시 계산합니다.
-                  </p>
+                  <textarea className="hk-textarea dym-tall" id="job-desc" value={desc} maxLength={50000} onChange={(e) => setDesc(e.target.value)} />
                 </div>
                 <div className="hk-cluster">
                   <button type="button" className="hk-btn" disabled={!descDirty} aria-busy={busy === 'desc' || undefined} onClick={saveDescription}>
@@ -530,7 +512,6 @@ export function JobsView({ selectedId, onTailor }: JobsViewProps) {
         onClose={() => setDialog(null)}
         onSubmit={onCollect}
       >
-        <p>검색어로 원티드 공고를 찾아 목록에 넣습니다. 이미 있는 공고는 건너뜁니다.</p>
         <div className="hk-field">
           <label className="hk-label" htmlFor="collect-keyword">
             검색어

@@ -232,7 +232,7 @@ export function ResumeEditor({ data, onChange, head }: Props) {
                 </div>
               </Field>
             </div>
-            {section.entries.length === 0 && <p className="hk-text-ui hk-text-muted">항목이 없는 섹션은 이력서에 나오지 않습니다.</p>}
+            {section.entries.length === 0 && <p className="hk-text-ui hk-text-muted">항목이 없으면 이력서에 나오지 않습니다.</p>}
 
             {section.entries.map((entry: Entry, ei) => {
               const eid = `${sid}-${entry.id}`;

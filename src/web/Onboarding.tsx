@@ -38,9 +38,9 @@ export const onboardingApi = {
 };
 
 const STARTS: { id: Start; title: string; desc: string }[] = [
-  { id: 'write', title: '새로 쓰기', desc: '기본 정보를 넣고 빈 이력서에서 시작합니다.' },
-  { id: 'import', title: '가진 이력서 가져오기', desc: '워드, 한글, PDF, 채용 사이트의 이력서 글을 붙여 넣으면 AI가 정리합니다.' },
-  { id: 'explore', title: '예시로 먼저 둘러보기', desc: '가상 인물의 예시 이력서로 기능을 써 봅니다. 나중에 내 이력서를 만들 수 있습니다.' },
+  { id: 'write', title: '새로 쓰기', desc: '빈 이력서에서 시작' },
+  { id: 'import', title: '가져오기', desc: '이력서 글을 붙여 넣으면 AI가 정리' },
+  { id: 'explore', title: '예시로 둘러보기', desc: '가상 인물로 기능 써 보기' },
 ];
 
 export function Onboarding({
@@ -129,12 +129,12 @@ export function Onboarding({
       const r = await onboardingApi.finish({ start, removeSample: start !== 'explore' && removeSample, basics });
       onDone();
       if (start === 'write' && r.resume) {
-        toast('내 이력서를 만들었습니다. 경력과 프로젝트를 채워 주세요.');
+        toast('내 이력서를 만들었습니다.');
         go('profile', r.resume.id, { replace: true });
       } else if (start === 'import') {
         go('profile', 'import', { replace: true });
       } else {
-        toast('예시 이력서로 시작합니다. 문장을 눌러 체크해 보세요.');
+        toast('예시 이력서로 시작합니다.');
         go('resume', null, { replace: true });
       }
     } catch (err) {
@@ -159,8 +159,7 @@ export function Onboarding({
     <main id="main" className="dym-page dym-page--narrow">
       <div className="hk-page-header">
         <div className="hk-page-header__text">
-          <h1 className="dym-display">등용문에 오신 것을 환영합니다</h1>
-          <p className="hk-page-header__desc">세 가지만 정하면 바로 쓸 수 있습니다. 나중에 설정과 내 경력에서 언제든 바꿀 수 있습니다.</p>
+          <h1 className="dym-display">시작하기</h1>
         </div>
       </div>
 
@@ -169,7 +168,7 @@ export function Onboarding({
       <form className="hk-stack hk-prose-width dym-settings" onSubmit={(e) => void submit(e)} noValidate>
         <section className="hk-panel" aria-labelledby="onb-start">
           <h2 className="hk-panel__title" id="onb-start">
-            1. 어떻게 시작할까요
+            시작 방법
           </h2>
           <fieldset className="hk-fieldset">
             <legend className="hk-visually-hidden">시작 방법</legend>
@@ -196,9 +195,8 @@ export function Onboarding({
         {start === 'write' && (
           <section className="hk-panel" aria-labelledby="onb-profile">
             <h2 className="hk-panel__title" id="onb-profile">
-              2. 내 기본 정보
+              기본 정보
             </h2>
-            <p className="hk-text-ui hk-text-muted">이력서 맨 위에 들어갑니다. 저장해 두고 새 이력서를 만들 때마다 채워 넣습니다. 이 컴퓨터에만 저장됩니다.</p>
             <div className="dym-two">
               <div className="hk-field">
                 <label className="hk-label" htmlFor="onb-name">
@@ -220,7 +218,7 @@ export function Onboarding({
                 />
                 {nameError && (
                   <p className="hk-error-text" id="onb-name-error">
-                    이름을 입력해 주세요. 이력서 맨 위에 표시됩니다.
+                    이름을 입력해 주세요.
                   </p>
                 )}
               </div>
@@ -270,30 +268,18 @@ export function Onboarding({
               <label className="hk-label" htmlFor="onb-links">
                 링크 <span className="hk-label__optional">(선택)</span>
               </label>
-              <textarea
-                className="hk-textarea"
-                id="onb-links"
-                value={links}
-                aria-describedby="onb-links-help"
-                placeholder={'github.com/아이디\nblog.example.com'}
-                onChange={(e) => setLinks(e.target.value)}
-              />
-              <p className="hk-help" id="onb-links-help">
-                한 줄에 하나씩 적어 주세요.
-              </p>
+              <textarea className="hk-textarea" id="onb-links" value={links} placeholder={'한 줄에 하나씩'} onChange={(e) => setLinks(e.target.value)} />
             </div>
           </section>
         )}
 
         <section className="hk-panel" aria-labelledby="onb-ai">
           <h2 className="hk-panel__title" id="onb-ai">
-            {start === 'write' ? '3' : '2'}. AI 연결
+            AI 연결
           </h2>
           {local.length > 0 ? (
             <>
-              <p className="hk-text-ui hk-text-muted">
-                이 컴퓨터에 설치된 AI CLI를 찾았습니다. 쓸 것을 켜 주세요. 각자의 구독 사용량에 포함되고, 도구를 끈 채 빈 임시 폴더에서 실행합니다.
-              </p>
+              <p className="hk-text-ui hk-text-muted">설치된 AI를 켜 주세요.</p>
               <div className="hk-stack hk-gap-0">
                 {local.map((x) => (
                   <div key={x.id} className="dym-provider">
@@ -330,7 +316,6 @@ export function Onboarding({
               주세요.
             </p>
           )}
-          {enabled.length === 0 && local.length > 0 && <p className="hk-text-ui hk-text-warning">AI 없이도 이력서 편집과 PDF는 쓸 수 있습니다.</p>}
         </section>
 
         <div className="hk-cluster">
