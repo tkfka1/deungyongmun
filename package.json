@@ -54,6 +54,7 @@
   "dependencies": {
     "@fontsource/noto-sans-kr": "^5.3.1",
     "@hono/node-server": "^2.1.11",
+    "@ladybugdb/core": "0.23.1",
     "hono": "^4.13.23",
     "playwright": "^1.65.1"
   },
@@ -73,5 +74,10 @@
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.4.0"
+  },
+  "overrides": {
+    "cmake-js": {
+      "tar": "^8.1.4"
+    }
   }
 }

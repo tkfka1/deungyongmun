@@ -4,6 +4,7 @@ import { ChatPanel } from './ChatPanel';
 import { Home } from './Home';
 import { JobsView } from './jobs/JobsView';
 import { Onboarding, onboardingApi, type OnboardingState } from './Onboarding';
+import { CareerNotes } from './profile/CareerNotes';
 import { ProfileView } from './profile/ProfileView';
 import { ProfileGate } from './ProfileGate';
 import { type Profile, profilesApi, type ProfilesState } from './profilesApi';
@@ -164,9 +165,10 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
       {route.page === 'tracker' && <TrackerView />}
 
       {/* 편집 중인 내용이 화면 이동으로 사라지지 않도록 항상 띄워 두고 숨긴다. */}
-      <div hidden={route.page !== 'profile'}>
-        <ProfileView sub={route.page === 'profile' ? route.sub : undefined} onTitle={() => undefined} />
+      <div hidden={route.page !== 'profile' || route.sub === 'career'}>
+        <ProfileView sub={route.page === 'profile' && route.sub !== 'career' ? route.sub : undefined} onTitle={() => undefined} />
       </div>
+      {route.page === 'profile' && route.sub === 'career' && <CareerNotes />}
 
       {route.page === 'settings' && (
         <Settings

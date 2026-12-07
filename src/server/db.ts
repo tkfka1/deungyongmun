@@ -39,7 +39,7 @@ export class Store {
   /** 기능 모듈이 자기 테이블에 쓰는 연결. */
   readonly db: DatabaseSync;
 
-  constructor(path: string) {
+  constructor(readonly path: string) {
     this.db = new DatabaseSync(path);
     this.db.exec(`
       PRAGMA journal_mode = WAL;

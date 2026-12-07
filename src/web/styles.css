@@ -250,3 +250,36 @@
   gap: var(--hk-space-6);
   min-inline-size: 0;
 }
+
+.dym-career,
+.dym-career-panel {
+  display: grid;
+  gap: var(--hk-space-4);
+}
+
+.dym-career-panel > button {
+  justify-self: start;
+}
+
+.dym-career-panel fieldset {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--hk-space-2);
+  padding: var(--hk-space-3);
+}
+
+.dym-career-panel fieldset > button {
+  justify-self: end;
+}
+
+.dym-career-items {
+  display: grid;
+  gap: var(--hk-space-3);
+  padding-inline-start: 0;
+  list-style: none;
+}
+
+.dym-career-items p {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}

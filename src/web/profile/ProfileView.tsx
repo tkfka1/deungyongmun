@@ -306,6 +306,9 @@ export function ProfileView({ sub, onTitle }: Props) {
               <h1>내 경력</h1>
             </div>
             <div className="hk-page-header__actions">
+              <a className="hk-btn" href={href('profile', 'career')}>
+                경력 기록
+              </a>
               <a className="hk-btn" href={href('profile', 'import')}>
                 <Icon name="upload" small />
                 가져오기
