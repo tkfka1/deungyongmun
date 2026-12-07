@@ -22,7 +22,7 @@ export interface Config {
   dataDir: string;
   /** null이면 인증 없이 연다 (루프백 전용일 때만). */
   token: string | null;
-  /** 토큰을 새로 만들었으면 true. 시작 메시지에 로그인 주소를 보여 준다. */
+  /** 토큰 파일을 새로 만들었으면 true. */
   tokenGenerated: boolean;
 }
 

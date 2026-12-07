@@ -88,7 +88,7 @@ p{color:#b91c1c;font-size:13px;min-height:1em}</style></head>
 <input name="token" type="password" placeholder="접속 토큰" autocomplete="current-password" autofocus>
 <p>${escapeHtml(message)}</p><button type="submit">들어가기</button></form></body></html>`;
 
-/** GET /login?token=... 또는 POST /login (폼) 으로 쿠키를 받는다. */
+/** 로그인 폼을 열고 POST로 접속 토큰을 제출한다. */
 export function loginRoutes(token: string | null) {
   const accept = (c: Context, candidate: string | undefined) => {
     if (!token) return c.redirect('/');
@@ -105,7 +105,7 @@ export function loginRoutes(token: string | null) {
     return c.html(LOGIN_PAGE(candidate ? '토큰이 맞지 않습니다.' : ''), candidate ? 401 : 200);
   };
   return {
-    get: (c: Context) => accept(c, c.req.query('token')),
+    get: (c: Context) => accept(c, undefined),
     post: async (c: Context) => {
       const body = await c.req.parseBody();
       return accept(c, typeof body.token === 'string' ? body.token : undefined);

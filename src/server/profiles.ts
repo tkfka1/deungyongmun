@@ -239,26 +239,28 @@ export class ProfileHub {
     /** 이름, 색, PIN 바꾸기. PIN을 건 프로필은 지금 PIN이 필요하다. */
     api.patch('/:id', async (c) => {
       const id = c.req.param('id');
-      if (!this.row(id)) return c.json({ error: '프로필을 찾을 수 없습니다.' }, 404);
       const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+      const row = this.row(id);
+      if (!row) return c.json({ error: '프로필을 찾을 수 없습니다.' }, 404);
       const check = this.pinOk(id, body?.currentPin);
       if (!check.ok) return c.json({ error: check.error }, check.status);
-      if (body?.name !== undefined) {
-        const name = cleanName(body.name);
-        if (!name) return c.json({ error: '프로필 이름을 입력해 주세요.' }, 400);
-        if (this.rows().some((r) => r.name === name && r.id !== id)) return c.json({ error: '같은 이름의 프로필이 있습니다.' }, 409);
-        this.db.prepare('UPDATE profiles SET name = ? WHERE id = ?').run(name, id);
+
+      const name = body?.name === undefined ? row.name : cleanName(body.name);
+      if (!name) return c.json({ error: '프로필 이름을 입력해 주세요.' }, 400);
+      if (body?.name !== undefined && this.rows().some((r) => r.name === name && r.id !== id)) {
+        return c.json({ error: '같은 이름의 프로필이 있습니다.' }, 409);
       }
-      if (body?.color !== undefined) {
-        const color = cleanColor(body.color);
-        if (!color) return c.json({ error: '고를 수 없는 색입니다.' }, 400);
-        this.db.prepare('UPDATE profiles SET color = ? WHERE id = ?').run(color, id);
-      }
+      const color = body?.color === undefined ? row.color : cleanColor(body.color);
+      if (!color) return c.json({ error: '고를 수 없는 색입니다.' }, 400);
+
+      let pinHash = row.pin_hash;
       if (body?.pin !== undefined) {
-        if (body.pin === null || body.pin === '') this.db.prepare('UPDATE profiles SET pin_hash = NULL WHERE id = ?').run(id);
-        else if (validPin(body.pin)) this.db.prepare('UPDATE profiles SET pin_hash = ? WHERE id = ?').run(hashPin(body.pin), id);
+        if (body.pin === null || body.pin === '') pinHash = null;
+        else if (validPin(body.pin)) pinHash = hashPin(body.pin);
         else return c.json({ error: 'PIN은 숫자 4자리입니다.' }, 400);
       }
+
+      this.db.prepare('UPDATE profiles SET name = ?, color = ?, pin_hash = ? WHERE id = ?').run(name, color, pinHash, id);
       return c.json(this.list().find((p) => p.id === id));
     });
 

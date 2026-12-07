@@ -123,6 +123,19 @@ describe('profiles', () => {
     assert.equal((await call('DELETE', `/api/profiles/${DEFAULT_PROFILE}`, {})).status, 400);
   });
 
+  test('invalid profile changes leave all stored settings intact', async () => {
+    const { call } = setup();
+    const original = await (await call('POST', '/api/profiles', { name: '원래 이름', color: 'jade' })).json();
+    const path = `/api/profiles/${original.id}`;
+    assert.equal((await call('PATCH', path, { name: '새 이름', color: 'invalid' })).status, 400);
+    assert.equal((await call('PATCH', path, { name: '새 이름', color: 'gold', pin: 'invalid' })).status, 400);
+    const { profiles } = await (await call('GET', '/api/profiles')).json();
+    assert.deepEqual(
+      profiles.find((p: { id: string }) => p.id === original.id),
+      original,
+    );
+  });
+
   test('default profile name comes from the saved basics', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'dym-prof-'));
     dirs.push(dataDir);

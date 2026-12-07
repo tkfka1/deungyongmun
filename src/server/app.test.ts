@@ -197,8 +197,15 @@ describe('http: token required (0.0.0.0)', () => {
     assert.equal(page.headers.get('location'), '/login');
   });
 
+  const login = (candidate: string) =>
+    req('/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token: candidate }),
+    });
+
   test('wrong token is rejected', async () => {
-    assert.equal((await req('/login?token=wrong')).status, 401);
+    assert.equal((await login('wrong')).status, 401);
     assert.equal((await req('/api/resumes', { headers: { authorization: 'Bearer wrong' } })).status, 401);
   });
 
@@ -207,7 +214,10 @@ describe('http: token required (0.0.0.0)', () => {
   });
 
   test('login sets HttpOnly cookie that grants access', async () => {
-    const res = await req(`/login?token=${token}`);
+    const urlLogin = await req(`/login?token=${token}`);
+    assert.equal(urlLogin.status, 200);
+    assert.equal(urlLogin.headers.get('set-cookie'), null);
+    const res = await login(token);
     assert.equal(res.status, 302);
     const cookie = res.headers.get('set-cookie')!;
     assert.match(cookie, /HttpOnly/);

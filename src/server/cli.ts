@@ -37,8 +37,8 @@ export async function main(argv: string[]): Promise<void> {
     console.log(`  데이터: ${config.dataDir}`);
     if (config.token) {
       console.log(`  접속 토큰이 필요합니다.`);
-      console.log(`  로그인: ${url}/login?token=${config.token}`);
-      if (!config.tokenGenerated) console.log(`  (토큰 파일: ${config.dataDir}/auth-token)`);
+      console.log(`  로그인: ${url}/login`);
+      if (!opts.token && !process.env.DYM_TOKEN) console.log(`  (토큰 파일: ${config.dataDir}/auth-token)`);
       if (!isLoopbackHost(config.host)) {
         console.log(`  외부에 열려 있습니다. 인터넷에 공개할 때는 HTTPS 리버스 프록시 뒤에 두세요.`);
       }
