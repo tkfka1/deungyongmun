@@ -213,6 +213,16 @@ function matcher(term: Term): (text: string, squashed: string) => boolean {
   return (t) => res.some((r) => r.test(t));
 }
 
+export function matchingTerms(text: string, terms: readonly Term[]): Term[] {
+  const squashed = squash(text);
+  return terms.filter((term) => matcher(term)(text, squashed));
+}
+
+export function matchesCareerName(text: string, name: string): boolean {
+  if (name.length < 2) return false;
+  return matchingTerms(text, [HANGUL.test(name) ? ko(name) : latin(name)]).length > 0;
+}
+
 /** 이력서 전체 문장을 한 덩어리 텍스트로. */
 export function resumeText(resume: Resume): string {
   const parts: string[] = [resume.basics.headline ?? ''];

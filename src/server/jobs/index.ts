@@ -4,9 +4,12 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { JobPosting } from '../../shared/job.js';
 import type { Resume } from '../../shared/resume.js';
 import { sampleResume } from '../../shared/sample.js';
+import { profileGraph } from '../career/graph.js';
+import { addCareerItems } from '../career/resume.js';
 import type { AppContext, FeatureModule } from '../context.js';
 import { savedProfile, starterResume } from '../onboarding/index.js';
 import { emptyResume } from '../profile/importer.js';
+import { recommendCareer } from './career.js';
 import { scoreFit, type FitResult } from './fit.js';
 import { APPLICATION_STATUSES, JobsRepo, migrateJobs, type Application, type ApplicationStatus } from './repo.js';
 import { fetchWantedListings, WantedBlockedError, type FetchLike } from './wanted.js';
@@ -249,16 +252,39 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
         return c.json(jobId ? repo.get(jobId) : null);
       });
 
-      app.post('/:id/resume', (c) => {
+      app.get('/:id/career-recommendations', (c) => {
+        const job = repo.get(c.req.param('id'));
+        if (!job) return c.json({ error: '공고를 찾을 수 없습니다.' }, 404);
+        return c.json(recommendCareer(job, profileGraph(ctx.store.path)));
+      });
+
+      app.post('/:id/resume', async (c) => {
         const jobId = c.req.param('id');
         const { db, store } = ctx;
+        const body = await readBody(c);
+        const ids = body?.careerIds ?? [];
+        if (!Array.isArray(ids) || ids.length > 12 || ids.some((id) => typeof id !== 'string')) {
+          return c.json({ error: '선택한 경력 항목을 확인해 주세요.' }, 400);
+        }
+        const selected = new Set(ids);
+        const items = selected.size ? profileGraph(store.path).items.filter((item) => selected.has(item.id)) : [];
+        if (items.length !== selected.size) return c.json({ error: '경력 기록이 바뀌었습니다. 공고를 다시 열어 주세요.' }, 409);
         db.exec('BEGIN IMMEDIATE');
         try {
           const job = repo.get(jobId);
           const existing = job ? repo.resumeForJob(jobId) : null;
-          if (!job || existing) {
+          if (!job) {
             db.exec('COMMIT');
-            return job ? c.json({ resumeId: existing }) : c.json({ error: '공고를 찾을 수 없습니다.' }, 404);
+            return c.json({ error: '공고를 찾을 수 없습니다.' }, 404);
+          }
+          if (existing) {
+            const resume = items.length ? store.getResume(existing) : null;
+            if (resume) {
+              const updated = addCareerItems(resume.data, items);
+              if (JSON.stringify(updated) !== JSON.stringify(resume.data)) store.updateResume(existing, resume.title, updated);
+            }
+            db.exec('COMMIT');
+            return c.json({ resumeId: existing });
           }
 
           const source = db
@@ -272,7 +298,7 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
           const profile = base ? null : savedProfile(db);
           const data = base ?? (profile ? starterResume(profile) : emptyResume());
           const title = `${job.company.slice(0, 80)} · ${job.title.slice(0, 110)} 이력서`;
-          const resume = store.createResume(title, data);
+          const resume = store.createResume(title, items.length ? addCareerItems(data, items) : data);
           repo.linkResume(jobId, resume.id);
           db.exec('COMMIT');
           return c.json({ resumeId: resume.id }, 201);

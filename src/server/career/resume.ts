@@ -1,0 +1,35 @@
+import { createHash } from 'node:crypto';
+import { CAREER_KINDS, type CareerGraph } from '../../shared/career.js';
+import type { Resume } from '../../shared/resume.js';
+
+export function addCareerItems(resume: Resume, items: CareerGraph['items']): Resume {
+  const sections = structuredClone(resume.sections);
+  const usedBulletIds = new Set(sections.flatMap((s) => s.entries.flatMap((e) => [...(e.text ? [e.text.id] : []), ...e.bullets.map((b) => b.id)])));
+  for (const item of items) {
+    let section = sections.find((s) => s.kind === item.kind);
+    if (!section) {
+      section = { id: `career-section-${item.kind}`, kind: item.kind, title: CAREER_KINDS[item.kind], entries: [] };
+      sections.push(section);
+    }
+    const entryId = `career-${item.id}`;
+    let entry = section.entries.find((e) => e.id === entryId || e.title.trim().normalize('NFKC').toLowerCase() === item.name.normalize('NFKC').toLowerCase());
+    if (!entry) {
+      entry = { id: entryId, title: item.name, bullets: [] };
+      section.entries.push(entry);
+    }
+    for (const text of item.detail
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean)) {
+      const hash = createHash('sha256')
+        .update(item.id + ':' + text)
+        .digest('hex');
+      const id = `career-line-${hash}`;
+      if (usedBulletIds.has(id)) continue;
+      if (entry.text?.text.trim() === text || entry.bullets.some((b) => b.text.trim() === text)) continue;
+      entry.bullets.push({ id, text });
+      usedBulletIds.add(id);
+    }
+  }
+  return { ...resume, sections };
+}

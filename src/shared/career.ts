@@ -26,3 +26,9 @@ export interface CareerGraph {
   items: Array<CareerItem & { id: string }>;
   links: Array<{ from: string; to: string; label: string }>;
 }
+
+export interface CareerRecommendation extends CareerItem {
+  id: string;
+  keywords: string[];
+  related: { name: string; label: string } | null;
+}

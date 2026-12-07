@@ -1,12 +1,11 @@
-import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
 import { CAREER_KINDS, type CareerDraft, type CareerKind } from '../../shared/career.js';
-import type { Resume } from '../../shared/resume.js';
 import { AiNotConfiguredError } from '../ai/types.js';
 import type { FeatureModule } from '../context.js';
 import { savedProfile } from '../onboarding/index.js';
 import { emptyResume, extractJsonObject } from '../profile/importer.js';
-import { careerGraph, readGraph, saveMemo } from './graph.js';
+import { careerGraph, profileGraph, readGraph, saveMemo } from './graph.js';
+import { addCareerItems } from './resume.js';
 
 function string(value: unknown, max: number): string {
   return typeof value === 'string' ? value.trim().slice(0, max) : '';
@@ -39,7 +38,7 @@ export const careerModule: FeatureModule = {
   routes({ ai, store, db }) {
     const app = new Hono();
     const path = store.path + '.career.lbug';
-    const graph = () => careerGraph(path, readGraph);
+    const graph = () => profileGraph(store.path);
     app.onError((error, c) => {
       console.error('[career]', error.message);
       return c.json({ error: '경력 기록을 처리하지 못했습니다. 다시 시도해 주세요.' }, 500);
@@ -85,29 +84,8 @@ export const careerModule: FeatureModule = {
       const selected = new Set(ids);
       const items = graph().items.filter((i) => selected.has(i.id));
       if (items.length !== selected.size) return c.json({ error: '기록 목록을 새로고침한 뒤 다시 선택해 주세요.' }, 409);
-      const resume: Resume = {
-        ...emptyResume(),
-        basics: savedProfile(db) ?? emptyResume().basics,
-        sections: (Object.keys(CAREER_KINDS) as CareerKind[]).flatMap((kind) => {
-          const group = items.filter((i) => i.kind === kind);
-          if (!group.length) return [];
-          return [
-            {
-              id: randomUUID(),
-              kind,
-              title: CAREER_KINDS[kind],
-              entries: group.map((i) => ({
-                id: randomUUID(),
-                title: i.name,
-                bullets: i.detail
-                  .split('\n')
-                  .filter(Boolean)
-                  .map((text) => ({ id: randomUUID(), text })),
-              })),
-            },
-          ];
-        }),
-      };
+      const base = emptyResume();
+      const resume = addCareerItems({ ...base, basics: savedProfile(db) ?? base.basics, sections: [] }, items);
       return c.json(store.createResume('경력 기록으로 만든 이력서', resume), 201);
     });
 

@@ -25,3 +25,47 @@ test('경력 메모가 프로필별 그래프에 저장되고 이력서로 이�
   expect(another.status()).toBe(201);
   expect(await (await page.request.get('/api/career')).json()).toEqual({ items: [], links: [] });
 });
+
+test('공고 키워드와 연결된 경력을 추천하고 같은 작업본에 한 번만 추가한다', async ({ app, page }) => {
+  const saved = await page.request.post('/api/career/memos', {
+    data: {
+      text: 'Kotlin을 쓴 정산 배치에서 새벽 장애 대응, 별개로 운전면허 보유',
+      draft: {
+        items: [
+          { kind: 'projects', name: '정산 배치', detail: '새벽 장애 대응' },
+          { kind: 'skills', name: 'Kotlin', detail: '' },
+          { kind: 'certifications', name: '운전면허', detail: '' },
+        ],
+        links: [{ from: 0, to: 1, label: '사용 기술' }],
+      },
+    },
+  });
+  expect(saved.status()).toBe(201);
+  const graph = await saved.json();
+  const project = graph.items.find((item: { name: string }) => item.name === '정산 배치');
+  const jobResponse = await page.request.post('/api/jobs', { data: { company: '예시 기업', title: '서버 개발자', description: 'Kotlin 개발 경험' } });
+  const job = await jobResponse.json();
+  const opened = await page.request.post(`/api/jobs/${job.id}/resume`, { data: {} });
+  const { resumeId } = await opened.json();
+
+  await app.open(`#/jobs/${job.id}`);
+  await expect(page.getByText('공고 키워드 · Kotlin')).toBeVisible();
+  await expect(page.getByText('Kotlin과 연결됨 · 사용 기술')).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: /운전면허/ })).toHaveCount(0);
+  await page.getByRole('checkbox', { name: '정산 배치 · 프로젝트' }).check();
+  await page.getByRole('button', { name: '선택한 경력을 공고용 이력서에 넣기' }).click();
+  await expect(page).toHaveURL(new RegExp(`#/resume/${resumeId}$`));
+  const same = await page.request.post(`/api/jobs/${job.id}/resume`, { data: { careerIds: [project.id] } });
+  expect(await same.json()).toEqual({ resumeId });
+  const resume = await (await page.request.get(`/api/resumes/${resumeId}`)).json();
+  expect(resume.data.sections).toHaveLength(1);
+  expect(resume.data.sections[0].entries).toHaveLength(1);
+  expect(resume.data.sections[0].entries[0].bullets.map((bullet: { text: string }) => bullet.text)).toEqual(['새벽 장애 대응']);
+
+  await page.request.post('/api/profiles', { data: { name: '다른 프로필' } });
+  const otherJob = await (
+    await page.request.post('/api/jobs', { data: { company: '예시 기업', title: '서버 개발자', description: 'Kotlin 개발 경험' } })
+  ).json();
+  expect(await (await page.request.get(`/api/jobs/${otherJob.id}/career-recommendations`)).json()).toEqual([]);
+  expect((await page.request.post(`/api/jobs/${otherJob.id}/resume`, { data: { careerIds: [project.id] } })).status()).toBe(409);
+});

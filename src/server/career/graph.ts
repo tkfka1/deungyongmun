@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { Connection, Database, type QueryResult } from '@ladybugdb/core';
 import type { CareerDraft, CareerGraph, CareerItem } from '../../shared/career.js';
 
@@ -39,6 +40,11 @@ export function careerGraph<T>(path: string, work: (c: Connection) => T): T {
     c.closeSync();
     db.closeSync();
   }
+}
+
+export function profileGraph(storePath: string): CareerGraph {
+  const path = storePath + '.career.lbug';
+  return existsSync(path) ? careerGraph(path, readGraph) : { items: [], links: [] };
 }
 
 export function readGraph(c: Connection): CareerGraph {

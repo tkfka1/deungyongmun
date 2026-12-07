@@ -8,6 +8,7 @@ import { Match } from '../ui/browse';
 import { ErrorBanner } from '../ui/parts';
 import { go, href } from '../ui/route';
 import { errorMessage, jobsApi, type JobDetail, type JobListFilter } from './api';
+import { CareerRecommendations } from './CareerRecommendations';
 
 export interface JobsViewProps {
   /** 주소(#/jobs/<id>)로 고른 공고 */
@@ -71,7 +72,7 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
   const [dialog, setDialog] = useState<'collect' | 'add' | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
-  const [resumeError, setResumeError] = useState<{ jobId: string; message: string } | null>(null);
+  const [resumeError, setResumeError] = useState<{ jobId: string; message: string; fromCareer: boolean } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [listTick, setListTick] = useState(0);
   const [detailTick, setDetailTick] = useState(0);
@@ -146,6 +147,18 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
     } finally {
       setBusy(null);
     }
+  }
+
+  function openJobResume(jobId: string, careerIds?: string[]) {
+    setResumeError(null);
+    void run(
+      'resume',
+      async () => {
+        const { resumeId } = await jobsApi.openResume(jobId, careerIds);
+        onResume(resumeId);
+      },
+      (message) => setResumeError({ jobId, message, fromCareer: !!careerIds?.length }),
+    );
   }
 
   function openDialog(kind: 'collect' | 'add') {
@@ -392,24 +405,11 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
               <p className="dym-hero__kicker">{sourceLabel(showing.source)}</p>
               <h2 id="job-title">{showing.company}</h2>
               <p className="dym-hero__desc">{showing.title}</p>
-              {resumeError?.jobId === showing.id && <ErrorBanner message={resumeError.message} onClose={() => setResumeError(null)} />}
+              {resumeError?.jobId === showing.id && !resumeError.fromCareer && (
+                <ErrorBanner message={resumeError.message} onClose={() => setResumeError(null)} />
+              )}
               <div className="dym-hero__actions">
-                <button
-                  type="button"
-                  className="dym-play"
-                  disabled={busy !== null}
-                  onClick={() => {
-                    setResumeError(null);
-                    void run(
-                      'resume',
-                      async () => {
-                        const { resumeId } = await jobsApi.openResume(showing.id);
-                        onResume(resumeId);
-                      },
-                      (message) => setResumeError({ jobId: showing.id, message }),
-                    );
-                  }}
-                >
+                <button type="button" className="dym-play" disabled={busy !== null} onClick={() => openJobResume(showing.id)}>
                   <Icon name="play" />
                   {busy === 'resume' ? '이력서 여는 중…' : showing.tailoredResumeId ? '이 공고용 이력서 열기' : '이 공고용 이력서 만들기'}
                 </button>
@@ -515,6 +515,14 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
                     )}
                   </>
                 )}
+                <CareerRecommendations
+                  key={`${showing.id}:${showing.updatedAt}`}
+                  jobId={showing.id}
+                  busy={busy !== null}
+                  applyError={resumeError?.jobId === showing.id && resumeError.fromCareer ? resumeError.message : null}
+                  onDismissApplyError={() => setResumeError(null)}
+                  onApply={(ids) => openJobResume(showing.id, ids)}
+                />
               </div>
             </div>
           </div>

@@ -1,4 +1,5 @@
 // 공고·지원 현황 화면이 쓰는 API. 401이면 로그인으로 보낸다.
+import type { CareerRecommendation } from '../../shared/career.js';
 import type { JobPosting } from '../../shared/job.js';
 
 export const APPLICATION_STATUSES = ['지원 예정', '서류 제출', '과제', '1차 면접', '2차 면접', '최종 합격', '불합격', '보류'] as const;
@@ -84,7 +85,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 const enc = encodeURIComponent;
 
 export const jobsApi = {
-  openResume: (id: string) => request<{ resumeId: string }>(`/api/jobs/${enc(id)}/resume`, { method: 'POST', body: '{}' }),
+  openResume: (id: string, careerIds: string[] = []) =>
+    request<{ resumeId: string }>(`/api/jobs/${enc(id)}/resume`, { method: 'POST', body: JSON.stringify({ careerIds }) }),
+  careerRecommendations: (id: string) => request<CareerRecommendation[]>(`/api/jobs/${enc(id)}/career-recommendations`),
   resumeTarget: (resumeId: string) => request<JobPosting | null>(`/api/jobs/resume-target/${enc(resumeId)}`),
   list(filter: JobListFilter, q: string, sort: 'recent' | 'fit') {
     const params = new URLSearchParams();
