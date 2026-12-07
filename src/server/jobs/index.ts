@@ -281,6 +281,21 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
         const selected = new Set(ids);
         const items = selected.size ? profileGraph(store.path).items.filter((item) => selected.has(item.id)) : [];
         if (items.length !== selected.size) return c.json({ error: '경력 기록이 바뀌었습니다. 공고를 다시 열어 주세요.' }, 409);
+        const revisions = body?.careerDrafts ?? [];
+        if (
+          !Array.isArray(revisions) ||
+          revisions.length > 12 ||
+          revisions.some(
+            (entry) => !entry || typeof entry.id !== 'string' || !selected.has(entry.id) || typeof entry.detail !== 'string' || entry.detail.length > 5000,
+          )
+        ) {
+          return c.json({ error: '이력서에 넣을 문장을 확인해 주세요.' }, 400);
+        }
+        const details = new Map<string, string>(revisions.map(({ id, detail }) => [id, detail]));
+        const reviewedItems = items.map((item) => {
+          const detail = details.get(item.id);
+          return detail === undefined ? item : { ...item, detail };
+        });
         db.exec('BEGIN IMMEDIATE');
         try {
           const job = repo.get(jobId);
@@ -292,7 +307,7 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
           if (existing) {
             const resume = items.length ? store.getResume(existing) : null;
             if (resume) {
-              const updated = addCareerItems(resume.data, items);
+              const updated = addCareerItems(resume.data, reviewedItems);
               if (JSON.stringify(updated) !== JSON.stringify(resume.data)) store.updateResume(existing, resume.title, updated);
             }
             db.exec('COMMIT');
@@ -310,7 +325,7 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
           const profile = base ? null : savedProfile(db);
           const data = base ?? (profile ? starterResume(profile) : emptyResume());
           const title = `${job.company.slice(0, 80)} · ${job.title.slice(0, 110)} 이력서`;
-          const resume = store.createResume(title, items.length ? addCareerItems(data, items) : data);
+          const resume = store.createResume(title, items.length ? addCareerItems(data, reviewedItems) : data);
           repo.linkResume(jobId, resume.id);
           db.exec('COMMIT');
           return c.json({ resumeId: resume.id }, 201);

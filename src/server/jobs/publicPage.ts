@@ -24,7 +24,7 @@ for (const [address, bits] of [
   blocked.addSubnet(address, bits, 'ipv4');
 
 const fallback = '공고 페이지를 읽을 수 없습니다. 캡처나 공고 본문을 붙여 넣어 주세요.';
-const MAX_BYTES = 2 * 1024 * 1024;
+const MAX_BYTES = 4 * 1024 * 1024;
 
 function pageRequest(url: URL, address: string, signal: AbortSignal): Promise<{ redirect?: string; text?: string }> {
   return new Promise((resolve, reject) => {

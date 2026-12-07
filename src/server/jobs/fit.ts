@@ -15,6 +15,11 @@ const ko = (name: string, ...aliases: string[]): Term => ({ name, kind: 'ko', pa
 
 /** 기본 용어 사전. 이력서의 기술 섹션에서 뽑은 용어가 여기에 더해진다. */
 export const BASE_TERMS: Term[] = [
+  ko('사용자 인터뷰', '사용자 조사', 'userinterview'),
+  ko('사용자 흐름', '가입 흐름', 'userflow', 'onboardingflow'),
+  ko('온보딩', 'onboarding'),
+  ko('디자인 시스템', 'designsystem'),
+  ko('프로토타입', 'prototype', 'prototyping'),
   // 언어
   latin('Java'),
   latin('Kotlin'),

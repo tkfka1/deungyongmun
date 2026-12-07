@@ -1,5 +1,5 @@
 // 공고·지원 현황 화면이 쓰는 API. 401이면 로그인으로 보낸다.
-import type { CareerRecommendation } from '../../shared/career.js';
+import type { CareerRecommendation, CareerResumeSelection } from '../../shared/career.js';
 import type { JobPosting } from '../../shared/job.js';
 
 export const APPLICATION_STATUSES = ['지원 예정', '서류 제출', '과제', '1차 면접', '2차 면접', '최종 합격', '불합격', '보류'] as const;
@@ -87,8 +87,8 @@ const enc = encodeURIComponent;
 export const jobsApi = {
   importJob: (body: { text?: string; url?: string; image?: { mimeType: string; data: string } }, signal: AbortSignal) =>
     request<Required<NewJobInput> & { warning: string }>('/api/jobs/import', { method: 'POST', body: JSON.stringify(body), signal }),
-  openResume: (id: string, careerIds: string[] = []) =>
-    request<{ resumeId: string }>(`/api/jobs/${enc(id)}/resume`, { method: 'POST', body: JSON.stringify({ careerIds }) }),
+  openResume: (id: string, careerIds: string[] = [], careerDrafts: CareerResumeSelection[] = []) =>
+    request<{ resumeId: string }>(`/api/jobs/${enc(id)}/resume`, { method: 'POST', body: JSON.stringify({ careerIds, careerDrafts }) }),
   careerRecommendations: (id: string) => request<CareerRecommendation[]>(`/api/jobs/${enc(id)}/career-recommendations`),
   resumeTarget: (resumeId: string) => request<JobPosting | null>(`/api/jobs/resume-target/${enc(resumeId)}`),
   list(filter: JobListFilter, q: string, sort: 'recent' | 'fit') {

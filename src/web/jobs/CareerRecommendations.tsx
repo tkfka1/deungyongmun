@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { CareerRecommendation } from '../../shared/career.js';
+import type { CareerRecommendation, CareerResumeSelection } from '../../shared/career.js';
 import { ErrorBanner } from '../ui/parts';
 import { href } from '../ui/route';
 import { errorMessage, jobsApi } from './api';
@@ -15,10 +15,11 @@ export function CareerRecommendations({
   busy: boolean;
   applyError: string | null;
   onDismissApplyError: () => void;
-  onApply: (ids: string[]) => void;
+  onApply: (drafts: CareerResumeSelection[]) => void;
 }) {
   const [items, setItems] = useState<CareerRecommendation[] | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
+  const [drafts, setDrafts] = useState<CareerResumeSelection[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -64,6 +65,7 @@ export function CareerRecommendations({
                     checked={selected.includes(item.id)}
                     onChange={(e) => {
                       const checked = e.target.checked;
+                      setDrafts(null);
                       setSelected((ids) => (checked ? [...ids, item.id] : ids.filter((id) => id !== item.id)));
                     }}
                   />{' '}
@@ -76,10 +78,45 @@ export function CareerRecommendations({
               </li>
             ))}
           </ul>
+          {drafts && (
+            <section className="hk-stack" aria-labelledby="career-preview-title">
+              <h4 id="career-preview-title">이력서에 들어갈 문장</h4>
+              <p className="hk-text-ui hk-text-muted">확인이 필요한 표현은 고치거나 지우세요. 비워 두면 항목 이름만 들어갑니다.</p>
+              {drafts.map((draft) => (
+                <label key={draft.id} className="hk-field">
+                  <span className="hk-label">{items.find((item) => item.id === draft.id)?.name}</span>
+                  <textarea
+                    className="hk-textarea"
+                    rows={3}
+                    maxLength={5000}
+                    disabled={busy}
+                    value={draft.detail}
+                    onChange={(event) => {
+                      const detail = event.target.value;
+                      setDrafts((current) => current?.map((item) => (item.id === draft.id ? { ...item, detail } : item)) ?? null);
+                    }}
+                  />
+                </label>
+              ))}
+              <div className="hk-cluster">
+                <button className="hk-btn" type="button" disabled={busy} onClick={() => setDrafts(null)}>
+                  검토 닫기
+                </button>
+                <button className="hk-btn hk-btn--primary" type="button" disabled={busy} onClick={() => onApply(drafts)}>
+                  검토한 문장 반영
+                </button>
+              </div>
+            </section>
+          )}
           {applyError && <ErrorBanner message={applyError} onClose={onDismissApplyError} />}
           <div className="hk-cluster">
-            <button className="hk-btn hk-btn--primary" type="button" disabled={busy || !selected.length} onClick={() => onApply(selected)}>
-              선택한 경력을 공고용 이력서에 넣기
+            <button
+              className="hk-btn hk-btn--primary"
+              type="button"
+              disabled={busy || !selected.length}
+              onClick={() => setDrafts(items.filter((item) => selected.includes(item.id)).map(({ id, detail }) => ({ id, detail: detail.slice(0, 5000) })))}
+            >
+              이력서에 넣을 문장 검토
             </button>
           </div>
         </>

@@ -8,7 +8,7 @@ function recommendation(item: SavedCareerItem, keywords: string[], related: Care
 
 export function recommendCareer(job: FitInput, graph: CareerGraph): CareerRecommendation[] {
   const jobText = [job.title, job.experience, job.description].filter(Boolean).join('\n');
-  const terms = matchingTerms(jobText, BASE_TERMS);
+  const terms = matchingTerms(job.description || jobText, BASE_TERMS);
   const matches = new Map<string, string[]>();
   const items = new Map(graph.items.map((item) => [item.id, item]));
   for (const item of graph.items) {

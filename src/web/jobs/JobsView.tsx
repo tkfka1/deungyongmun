@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import type { CareerResumeSelection } from '../../shared/career.js';
 import type { JobPosting } from '../../shared/job.js';
 import { useDialogs } from '../ui/dialogs';
 import { FormDialog } from '../ui/FormDialog';
@@ -156,15 +157,19 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
     }
   }
 
-  function openJobResume(jobId: string, careerIds?: string[]) {
+  function openJobResume(jobId: string, careerDrafts?: CareerResumeSelection[]) {
     setResumeError(null);
     void run(
       'resume',
       async () => {
-        const { resumeId } = await jobsApi.openResume(jobId, careerIds);
+        const { resumeId } = await jobsApi.openResume(
+          jobId,
+          careerDrafts?.map((item) => item.id),
+          careerDrafts,
+        );
         onResume(resumeId);
       },
-      (message) => setResumeError({ jobId, message, fromCareer: !!careerIds?.length }),
+      (message) => setResumeError({ jobId, message, fromCareer: !!careerDrafts?.length }),
     );
   }
 

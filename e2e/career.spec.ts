@@ -53,7 +53,9 @@ test('공고 키워드와 연결된 경력을 추천하고 같은 작업본에 �
   await expect(page.getByText('Kotlin과 연결됨 · 사용 기술')).toBeVisible();
   await expect(page.getByRole('checkbox', { name: /운전면허/ })).toHaveCount(0);
   await page.getByRole('checkbox', { name: '정산 배치 · 프로젝트' }).check();
-  await page.getByRole('button', { name: '선택한 경력을 공고용 이력서에 넣기' }).click();
+  await page.getByRole('button', { name: '이력서에 넣을 문장 검토' }).click();
+  await expect(page.getByRole('textbox', { name: '정산 배치' })).toHaveValue('새벽 장애 대응');
+  await page.getByRole('button', { name: '검토한 문장 반영' }).click();
   await expect(page).toHaveURL(new RegExp(`#/resume/${resumeId}$`));
   const same = await page.request.post(`/api/jobs/${job.id}/resume`, { data: { careerIds: [project.id] } });
   expect(await same.json()).toEqual({ resumeId });

@@ -53,3 +53,8 @@ export interface SavedCareerItem extends CareerItem {
   categoryName: string;
   comment: string;
 }
+
+export interface CareerResumeSelection {
+  id: string;
+  detail: string;
+}
