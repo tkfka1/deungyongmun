@@ -9,6 +9,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { PromptImage } from './types.js';
 
 const PROTOCOL_VERSION = 1;
 
@@ -25,6 +26,7 @@ export interface AcpRunOptions {
   command: string;
   args: string[];
   prompt: string;
+  image?: PromptImage;
   env?: NodeJS.ProcessEnv;
   timeoutMs: number;
   signal?: AbortSignal;
@@ -155,11 +157,14 @@ export async function runAcp(opts: AcpRunOptions): Promise<string> {
     exited.catch(() => {});
 
     const work = (async () => {
-      await conn.request('initialize', {
+      const initialization = await conn.request<{ agentCapabilities?: { promptCapabilities?: { image?: boolean } } }>('initialize', {
         protocolVersion: PROTOCOL_VERSION,
         clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
         clientInfo: { name: 'deungyongmun', version: '0' },
       });
+      if (opts.image && !initialization.agentCapabilities?.promptCapabilities?.image) {
+        throw new AcpError('현재 AI 연결에서 캡처를 읽을 수 없습니다. 공고 본문을 붙여 넣어 주세요.');
+      }
       const session = await conn.request<{ sessionId: string; models?: { availableModels?: { modelId: string }[] } }>('session/new', {
         cwd,
         mcpServers: [],
@@ -172,7 +177,7 @@ export async function runAcp(opts: AcpRunOptions): Promise<string> {
       }
       const res = await conn.request<{ stopReason?: string }>('session/prompt', {
         sessionId,
-        prompt: [{ type: 'text', text: opts.prompt }],
+        prompt: [{ type: 'text', text: opts.prompt }, ...(opts.image ? [{ type: 'image', ...opts.image }] : [])],
       });
       if (res?.stopReason === 'refusal') throw new AcpError('에이전트가 요청을 거절했습니다.');
       return text;

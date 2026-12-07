@@ -85,6 +85,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 const enc = encodeURIComponent;
 
 export const jobsApi = {
+  importJob: (body: { text?: string; url?: string; image?: { mimeType: string; data: string } }, signal: AbortSignal) =>
+    request<Required<NewJobInput> & { warning: string }>('/api/jobs/import', { method: 'POST', body: JSON.stringify(body), signal }),
   openResume: (id: string, careerIds: string[] = []) =>
     request<{ resumeId: string }>(`/api/jobs/${enc(id)}/resume`, { method: 'POST', body: JSON.stringify({ careerIds }) }),
   careerRecommendations: (id: string) => request<CareerRecommendation[]>(`/api/jobs/${enc(id)}/career-recommendations`),

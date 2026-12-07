@@ -10,6 +10,7 @@ import type { AppContext, FeatureModule } from '../context.js';
 import { savedProfile, starterResume } from '../onboarding/index.js';
 import { emptyResume } from '../profile/importer.js';
 import { recommendCareer } from './career.js';
+import { importJob, JobImportError } from './import.js';
 import { scoreFit, type FitResult } from './fit.js';
 import { APPLICATION_STATUSES, JobsRepo, migrateJobs, type Application, type ApplicationStatus } from './repo.js';
 import { fetchWantedListings, WantedBlockedError, type FetchLike } from './wanted.js';
@@ -216,6 +217,17 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
         const jobs = repo.all();
         for (const j of jobs) repo.setScore(j.id, fitOf(j, resume)!.score);
         return c.json({ rescored: jobs.length, resumeId: resume.id });
+      });
+
+      app.post('/import', async (c) => {
+        const body = await readBody(c);
+        if (!body) return c.json({ error: '공고 입력을 확인해 주세요.' }, 400);
+        try {
+          return c.json(await importJob(ctx.ai, body, c.req.raw.signal));
+        } catch (err) {
+          if (err instanceof JobImportError) return c.json({ error: err.message }, err.status);
+          throw err;
+        }
       });
 
       app.post('/', async (c) => {

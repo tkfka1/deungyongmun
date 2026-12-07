@@ -16,7 +16,7 @@ export const BROWSER_LIKE_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64
 
 export const WANTED_BLOCKED_MESSAGE =
   '원티드가 이 컴퓨터의 요청을 막았습니다 (HTTP 403 / CloudFront). 서버·클라우드 IP는 막히는 경우가 많습니다. ' +
-  '등용문은 차단을 우회하지 않습니다. 집이나 회사 네트워크에서 다시 시도하거나, 공고를 "직접 추가"로 붙여 넣으세요.';
+  '등용문은 차단을 우회하지 않습니다. 집이나 회사 네트워크에서 다시 시도하거나, 공고를 "공고 추가"로 붙여 넣으세요.';
 
 /** 테스트에서 가짜로 바꿔 끼우는 fetch. 전역 fetch와 같은 모양이다. */
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;

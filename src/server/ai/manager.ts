@@ -170,6 +170,7 @@ export class AiManager implements AiService {
 
   async complete(req: CompletionRequest): Promise<CompletionResult> {
     const { preset, setting } = this.resolveProvider(req.providerId);
+    if (req.image && preset.kind !== 'acp') throw new Error('이 AI 연결은 캡처 입력을 지원하지 않습니다.');
     const model = req.model ?? setting.model ?? preset.defaultModel ?? null;
     const timeoutMs = req.timeoutMs ?? DEFAULT_TIMEOUT;
     const env = childEnv();
@@ -202,6 +203,7 @@ export class AiManager implements AiService {
           command: preset.command!,
           args: preset.args ?? [],
           prompt,
+          image: req.image,
           env,
           timeoutMs,
           signal: req.signal,

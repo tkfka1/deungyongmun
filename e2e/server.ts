@@ -59,7 +59,11 @@ class FakeAi extends AiManager {
               links: [{ from: 0, to: 1, label: '사용 기술' }],
             }
           : CHAT_REPLY;
-    const text = JSON.stringify(reply);
+    const text = JSON.stringify(
+      req.system?.startsWith('채용공고의 링크 본문')
+        ? { company: '테스트 회사', title: '백엔드 개발자', description: 'Kotlin 백엔드 개발자를 채용합니다.' }
+        : reply,
+    );
     return { text, providerId: 'claude', model: null };
   }
 }

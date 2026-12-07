@@ -1,11 +1,12 @@
 import { type App, expect, test } from './fixtures';
 
 async function addJob(app: App, company = '예시페이', title = '백엔드 개발자') {
-  await app.page.getByRole('button', { name: '직접 추가' }).click();
+  await app.page.getByRole('button', { name: '공고 추가', exact: true }).click();
+  await app.dialog.getByRole('button', { name: '직접 입력' }).click();
   await app.dialog.getByLabel('회사명').fill(company);
   await app.dialog.getByLabel('공고명').fill(title);
   await app.dialog.getByLabel('본문').fill('자격 요건: Kotlin, Spring Boot, MySQL, Kafka 3년 이상');
-  await app.dialog.getByRole('button', { name: '공고 추가' }).click();
+  await app.dialog.getByRole('button', { name: '공고 저장' }).click();
   // 같은 문구의 이전 토스트가 남아 있을 수 있으니 대화상자가 닫히고 목록에 들어온 것까지 확인한다.
   // 만들면 그 공고의 상세 모달이 열린다.
   await expect(app.page.locator('dialog.dym-modal[open]').getByRole('heading', { name: company })).toBeVisible();
@@ -20,6 +21,39 @@ test.describe('공고', () => {
   test('빈 목록은 할 일을 안내한다', async ({ app, page }) => {
     await app.open('#/jobs');
     await expect(page.getByRole('heading', { name: '아직 공고가 없습니다' })).toBeVisible();
+  });
+
+  test('텍스트로 만든 공고 초안은 확인하고 저장할 수 있다', async ({ app, page }) => {
+    await app.open('#/jobs');
+    await page.getByRole('button', { name: '공고 추가', exact: true }).click();
+    await app.dialog.getByLabel('공고 링크 또는 본문').fill('테스트 회사에서 Kotlin 백엔드 개발자를 채용합니다.');
+    await app.dialog.getByRole('button', { name: 'Kiro로 정리' }).click();
+    await expect(app.dialog.getByLabel('회사명')).toHaveValue('테스트 회사');
+    await app.dialog.getByLabel('공고명').fill('백엔드 플랫폼 개발자');
+    await app.dialog.getByRole('button', { name: '공고 저장' }).click();
+    await expect(page.getByRole('heading', { name: '테스트 회사' })).toBeVisible();
+    await expect(page.getByText('백엔드 플랫폼 개발자', { exact: true }).last()).toBeVisible();
+  });
+
+  test('붙여 넣은 캡처가 Kiro 초안 요청에 들어간다', async ({ app, page }) => {
+    await app.open('#/jobs');
+    await page.getByRole('button', { name: '공고 추가', exact: true }).click();
+    await app.dialog.getByLabel('공고 링크 또는 본문').evaluate(async (field) => {
+      const canvas = document.createElement('canvas');
+      const drawing = canvas.getContext('2d')!;
+      drawing.fillText('Kotlin backend role', 10, 30);
+      const blob = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob((value) => (value ? resolve(value) : reject(new Error('테스트 캡처를 만들 수 없습니다.'))), 'image/png');
+      });
+      const data = new DataTransfer();
+      data.items.add(new File([blob], '공고.png', { type: 'image/png' }));
+      field.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    });
+    await expect(app.dialog.getByText('공고.png', { exact: true })).toBeVisible();
+    const sent = page.waitForRequest((req) => req.url().endsWith('/api/jobs/import') && req.method() === 'POST');
+    await app.dialog.getByRole('button', { name: 'Kiro로 정리' }).click();
+    expect((await sent).postDataJSON().image.mimeType).toBe('image/jpeg');
+    await expect(app.dialog.getByLabel('회사명')).toHaveValue('테스트 회사');
   });
 
   test('직접 추가하면 적합도와 키워드가 나온다', async ({ app, page }) => {
@@ -37,11 +71,12 @@ test.describe('공고', () => {
 
   test('필수 칸이 비면 대화상자 안에서 알려 준다', async ({ app, page }) => {
     await app.open('#/jobs');
-    await page.getByRole('button', { name: '직접 추가' }).click();
+    await page.getByRole('button', { name: '공고 추가', exact: true }).click();
+    await app.dialog.getByRole('button', { name: '직접 입력' }).click();
     await app.dialog.getByLabel('회사명').fill('예시페이');
     await app.dialog.getByLabel('공고명').fill('개발자');
     await app.dialog.getByLabel('본문').fill('   ');
-    await app.dialog.getByRole('button', { name: '공고 추가' }).click();
+    await app.dialog.getByRole('button', { name: '공고 저장' }).click();
     await expect(app.dialog.locator('.hk-banner--danger')).toContainText('본문을 입력해 주세요');
     await app.dialog.getByRole('button', { name: '취소' }).click();
     await expect(app.dialog).toHaveCount(0);

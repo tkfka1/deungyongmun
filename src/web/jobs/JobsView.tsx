@@ -9,6 +9,7 @@ import { ErrorBanner } from '../ui/parts';
 import { go, href } from '../ui/route';
 import { errorMessage, jobsApi, type JobDetail, type JobListFilter } from './api';
 import { CareerRecommendations } from './CareerRecommendations';
+import { encodeJobCapture } from './jobCapture';
 
 export interface JobsViewProps {
   /** 주소(#/jobs/<id>)로 고른 공고 */
@@ -72,6 +73,12 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
   const [dialog, setDialog] = useState<'collect' | 'add' | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
+  const [importMode, setImportMode] = useState<'source' | 'review'>('source');
+  const [importText, setImportText] = useState('');
+  const [capture, setCapture] = useState<File | null>(null);
+  const captureInput = useRef<HTMLInputElement>(null);
+  const [importWarning, setImportWarning] = useState('');
+  const importRequest = useRef<AbortController | null>(null);
   const [resumeError, setResumeError] = useState<{ jobId: string; message: string; fromCareer: boolean } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [listTick, setListTick] = useState(0);
@@ -163,7 +170,54 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
 
   function openDialog(kind: 'collect' | 'add') {
     setDialogError(null);
+    if (kind === 'add') {
+      setImportMode('source');
+      setImportText('');
+      setCapture(null);
+      setImportWarning('');
+      setDraft(EMPTY_DRAFT);
+    }
     setDialog(kind);
+  }
+
+  function closeImport() {
+    const running = importRequest.current;
+    importRequest.current = null;
+    if (running) {
+      running.abort();
+      setBusy(null);
+    }
+    setDialog(null);
+  }
+
+  async function onImport(e: FormEvent) {
+    e.preventDefault();
+    const input = importText.trim();
+    if (!input && !capture) {
+      setDialogError('공고 링크, 캡처 또는 텍스트를 넣어 주세요.');
+      return;
+    }
+    const controller = new AbortController();
+    importRequest.current = controller;
+    setBusy('import');
+    setDialogError(null);
+    try {
+      const image = capture ? await encodeJobCapture(capture) : undefined;
+      const isLink = /^https?:\/\/[^\s]+$/i.test(input);
+      const { warning, ...draft } = await jobsApi.importJob({ url: isLink ? input : undefined, text: isLink ? undefined : input, image }, controller.signal);
+      if (!controller.signal.aborted) {
+        setDraft(draft);
+        setImportWarning(warning);
+        setImportMode('review');
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) setDialogError(errorMessage(err));
+    } finally {
+      if (importRequest.current === controller) {
+        importRequest.current = null;
+        setBusy(null);
+      }
+    }
   }
 
   function onCollect(e: FormEvent) {
@@ -299,11 +353,11 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
             <Icon name="refresh" small />
             다시 채점
           </button>
-          <button className="hk-btn" type="button" onClick={() => openDialog('add')}>
+          <button className="hk-btn hk-btn--primary" type="button" onClick={() => openDialog('add')}>
             <Icon name="plus" small />
-            직접 추가
+            공고 추가
           </button>
-          <button className="hk-btn hk-btn--primary" type="button" onClick={() => openDialog('collect')}>
+          <button className="hk-btn" type="button" onClick={() => openDialog('collect')}>
             <Icon name="download" small />
             원티드에서 가져오기
           </button>
@@ -585,81 +639,173 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
 
       <FormDialog
         open={dialog === 'add'}
-        title="공고 직접 추가"
-        submitLabel="공고 추가"
-        busy={busy === 'add'}
+        title={importMode === 'source' ? '공고 추가' : '공고 내용 확인'}
+        submitLabel={importMode === 'source' ? (busy === 'import' ? '정리 중…' : 'Kiro로 정리') : '공고 저장'}
+        busy={busy === 'add' || busy === 'import'}
         error={dialogError}
-        onClose={() => setDialog(null)}
-        onSubmit={onCreate}
+        onClose={closeImport}
+        onSubmit={importMode === 'source' ? (e) => void onImport(e) : onCreate}
       >
-        <div className="hk-field">
-          <label className="hk-label" htmlFor="add-company">
-            회사명
-          </label>
-          <input
-            className="hk-input"
-            id="add-company"
-            required
-            maxLength={200}
-            value={draft.company}
-            autoFocus
-            onChange={(e) => setField('company', e.target.value)}
-          />
-        </div>
-        <div className="hk-field">
-          <label className="hk-label" htmlFor="add-title">
-            공고명
-          </label>
-          <input className="hk-input" id="add-title" required maxLength={300} value={draft.title} onChange={(e) => setField('title', e.target.value)} />
-        </div>
-        <div className="dym-two">
-          <div className="hk-field">
-            <label className="hk-label" htmlFor="add-location">
-              근무지 <span className="hk-label__optional">(선택)</span>
-            </label>
-            <input className="hk-input" id="add-location" maxLength={200} value={draft.location} onChange={(e) => setField('location', e.target.value)} />
+        {importMode === 'source' ? (
+          <div
+            className="hk-stack"
+            onPaste={(e) => {
+              const file = Array.from(e.clipboardData.files).find((f) => f.type.startsWith('image/'));
+              if (file) {
+                e.preventDefault();
+                setCapture(file);
+              }
+            }}
+          >
+            <div className="hk-field">
+              <label className="hk-label" htmlFor="job-source">
+                공고 링크 또는 본문
+              </label>
+              <textarea
+                className="hk-textarea"
+                id="job-source"
+                rows={5}
+                maxLength={40000}
+                placeholder="공고 링크를 붙여 넣거나, 본문을 적어 주세요."
+                value={importText}
+                onChange={(e) => setImportText(e.target.value)}
+              />
+            </div>
+            <div className="hk-field">
+              <div className="hk-cluster">
+                <button className="hk-btn" type="button" onClick={() => captureInput.current?.click()}>
+                  <Icon name="upload" small />
+                  캡처 파일 선택
+                </button>
+              </div>
+              <input
+                ref={captureInput}
+                hidden
+                aria-label="공고 캡처 파일"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) setCapture(file);
+                  e.target.value = '';
+                }}
+              />
+              <p className="hk-help">위 입력칸에 캡처를 붙여 넣을 수도 있습니다.</p>
+              {capture && (
+                <div className="hk-cluster">
+                  <span className="hk-text-ui">{capture.name}</span>
+                  <button className="hk-btn hk-btn--sm hk-btn--ghost" type="button" onClick={() => setCapture(null)}>
+                    캡처 제거
+                  </button>
+                </div>
+              )}
+            </div>
+            <div>
+              <button
+                className="hk-btn hk-btn--ghost"
+                type="button"
+                disabled={busy === 'import'}
+                onClick={() => {
+                  setDialogError(null);
+                  setDraft({
+                    ...EMPTY_DRAFT,
+                    description: /^https?:\/\/[^\s]+$/i.test(importText.trim()) ? '' : importText.trim(),
+                    url: /^https?:\/\/[^\s]+$/i.test(importText.trim()) ? importText.trim() : '',
+                  });
+                  setImportMode('review');
+                }}
+              >
+                직접 입력
+              </button>
+            </div>
           </div>
-          <div className="hk-field">
-            <label className="hk-label" htmlFor="add-exp">
-              경력 <span className="hk-label__optional">(선택)</span>
-            </label>
-            <input
-              className="hk-input"
-              id="add-exp"
-              maxLength={200}
-              placeholder="예: 경력 3~7년"
-              value={draft.experience}
-              onChange={(e) => setField('experience', e.target.value)}
-            />
-          </div>
-        </div>
-        <div className="hk-field">
-          <label className="hk-label" htmlFor="add-url">
-            원문 주소 <span className="hk-label__optional">(선택)</span>
-          </label>
-          <input
-            className="hk-input"
-            id="add-url"
-            type="url"
-            maxLength={2000}
-            placeholder="https://"
-            value={draft.url}
-            onChange={(e) => setField('url', e.target.value)}
-          />
-        </div>
-        <div className="hk-field">
-          <label className="hk-label" htmlFor="add-desc">
-            본문
-          </label>
-          <textarea
-            className="hk-textarea"
-            id="add-desc"
-            required
-            maxLength={50000}
-            value={draft.description}
-            onChange={(e) => setField('description', e.target.value)}
-          />
-        </div>
+        ) : (
+          <>
+            {importWarning && <p className="hk-text-ui hk-text-warning">{importWarning}</p>}
+            <div>
+              <button
+                className="hk-btn hk-btn--ghost"
+                type="button"
+                disabled={busy === 'add'}
+                onClick={() => {
+                  setDialogError(null);
+                  setImportWarning('');
+                  setImportMode('source');
+                }}
+              >
+                입력으로 돌아가기
+              </button>
+            </div>
+            <div className="hk-field">
+              <label className="hk-label" htmlFor="add-company">
+                회사명
+              </label>
+              <input
+                className="hk-input"
+                id="add-company"
+                required
+                maxLength={200}
+                value={draft.company}
+                autoFocus
+                onChange={(e) => setField('company', e.target.value)}
+              />
+            </div>
+            <div className="hk-field">
+              <label className="hk-label" htmlFor="add-title">
+                공고명
+              </label>
+              <input className="hk-input" id="add-title" required maxLength={300} value={draft.title} onChange={(e) => setField('title', e.target.value)} />
+            </div>
+            <div className="dym-two">
+              <div className="hk-field">
+                <label className="hk-label" htmlFor="add-location">
+                  근무지 <span className="hk-label__optional">(선택)</span>
+                </label>
+                <input className="hk-input" id="add-location" maxLength={200} value={draft.location} onChange={(e) => setField('location', e.target.value)} />
+              </div>
+              <div className="hk-field">
+                <label className="hk-label" htmlFor="add-exp">
+                  경력 <span className="hk-label__optional">(선택)</span>
+                </label>
+                <input
+                  className="hk-input"
+                  id="add-exp"
+                  maxLength={200}
+                  placeholder="예: 경력 3~7년"
+                  value={draft.experience}
+                  onChange={(e) => setField('experience', e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="hk-field">
+              <label className="hk-label" htmlFor="add-url">
+                원문 주소 <span className="hk-label__optional">(선택)</span>
+              </label>
+              <input
+                className="hk-input"
+                id="add-url"
+                type="url"
+                maxLength={2000}
+                placeholder="https://"
+                value={draft.url}
+                onChange={(e) => setField('url', e.target.value)}
+              />
+            </div>
+            <div className="hk-field">
+              <label className="hk-label" htmlFor="add-desc">
+                본문
+              </label>
+              <textarea
+                className="hk-textarea"
+                id="add-desc"
+                required
+                maxLength={50000}
+                value={draft.description}
+                onChange={(e) => setField('description', e.target.value)}
+              />
+            </div>
+          </>
+        )}
       </FormDialog>
     </main>
   );

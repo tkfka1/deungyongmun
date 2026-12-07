@@ -1,7 +1,13 @@
 // AI 제공자 공통 인터페이스.
 // 다른 기능(이력서 가져오기 등)은 AiService.complete만 쓰면 된다.
 
+export interface PromptImage {
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  data: string;
+}
+
 export interface CompletionRequest {
+  image?: PromptImage;
   /** 시스템 지시. CLI 제공자는 프롬프트 앞에 붙인다. */
   system?: string;
   prompt: string;

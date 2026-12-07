@@ -27,7 +27,7 @@ for (const scheme of ['light', 'dark'] as const) {
 
     test('대화상자가 열린 상태', async ({ app, page }) => {
       await app.open('#/jobs');
-      await page.getByRole('button', { name: '직접 추가' }).click();
+      await page.getByRole('button', { name: '공고 추가', exact: true }).click();
       await expect(app.dialog).toBeVisible();
       await app.expectAccessible();
     });
