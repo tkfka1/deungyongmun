@@ -104,5 +104,4 @@ export const aiApi = {
   reject: (id: string) => post<{ proposals: Proposal[] }>(`/api/ai/proposals/${enc(id)}/reject`),
   acceptSafe: (resumeId: string) => post<{ accepted: number; proposals: Proposal[] }>(`/api/ai/resumes/${enc(resumeId)}/proposals/accept-safe`),
   rejectAll: (resumeId: string) => post<{ proposals: Proposal[] }>(`/api/ai/resumes/${enc(resumeId)}/proposals/reject-all`),
-  job: (id: string) => call<JobSummary>(`/api/jobs/${enc(id)}`),
 };

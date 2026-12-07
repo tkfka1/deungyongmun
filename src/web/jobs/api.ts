@@ -31,6 +31,7 @@ export interface FitView {
 
 export interface JobDetail extends JobPosting {
   fit: FitView | null;
+  tailoredResumeId: string | null;
   application: Application | null;
 }
 
@@ -83,6 +84,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 const enc = encodeURIComponent;
 
 export const jobsApi = {
+  openResume: (id: string) => request<{ resumeId: string }>(`/api/jobs/${enc(id)}/resume`, { method: 'POST', body: '{}' }),
+  resumeTarget: (resumeId: string) => request<JobPosting | null>(`/api/jobs/resume-target/${enc(resumeId)}`),
   list(filter: JobListFilter, q: string, sort: 'recent' | 'fit') {
     const params = new URLSearchParams();
     // 전체는 숨김을 빼는 기본 목록. 숨김만 보려면 status=hidden.

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { collectItems, type Annotation, type ResumeRecord } from '../shared/resume.js';
 import { aiApi, type JobSummary, type Message, type Proposal, type ProviderView } from './aiApi';
 import { api, type ResumeSummary } from './api';
+import { jobsApi } from './jobs/api';
 
 export interface Checked {
   itemId: string;
@@ -10,7 +11,7 @@ export interface Checked {
   comment: string;
 }
 
-export function useWorkspace(jobId: string | null) {
+export function useWorkspace() {
   const [list, setList] = useState<ResumeSummary[] | null>(null);
   const [record, setRecord] = useState<ResumeRecord | null>(null);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
@@ -18,7 +19,11 @@ export function useWorkspace(jobId: string | null) {
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [job, setJob] = useState<JobSummary | null>(null);
+  const [target, setTarget] = useState<{ resumeId: string; job: JobSummary } | null>(null);
+  const [dismissedResume, setDismissedResume] = useState<string | null>(null);
+  const recordId = record?.id ?? null;
+  const job = target && target.resumeId === recordId && dismissedResume !== recordId ? target.job : null;
+  const jobId = job?.id ?? null;
   const [providers, setProviders] = useState<ProviderView[]>([]);
   const resumeIdRef = useRef<string | null>(null);
 
@@ -26,9 +31,10 @@ export function useWorkspace(jobId: string | null) {
 
   const loadResume = useCallback(async (id: string) => {
     resumeIdRef.current = id;
-    const [r, a, t] = await Promise.all([api.resume(id), api.annotations(id), aiApi.thread(id)]);
+    const [r, a, t, job] = await Promise.all([api.resume(id), api.annotations(id), aiApi.thread(id), jobsApi.resumeTarget(id)]);
     if (resumeIdRef.current !== id) return;
     setRecord(r);
+    setTarget(job ? { resumeId: id, job } : null);
     setAnnotations(a);
     setMessages(t.messages);
     setProposals(t.proposals);
@@ -52,17 +58,6 @@ export function useWorkspace(jobId: string | null) {
       .then(setProviders)
       .catch(() => setProviders([]));
   }, [reloadList, loadResume, fail]);
-
-  useEffect(() => {
-    if (!jobId) {
-      setJob(null);
-      return;
-    }
-    aiApi
-      .job(jobId)
-      .then(setJob)
-      .catch(() => setJob(null));
-  }, [jobId]);
 
   const items = useMemo(() => (record ? collectItems(record.data) : new Map<string, { id: string; text: string }>()), [record]);
   const checked: Checked[] = useMemo(
@@ -209,6 +204,8 @@ export function useWorkspace(jobId: string | null) {
     error,
     setError,
     job,
+    clearJob: () => setDismissedResume(recordId),
+    restoreJob: () => setDismissedResume(null),
     providers,
     reloadProviders,
     reloadList,

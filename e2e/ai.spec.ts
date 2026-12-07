@@ -105,16 +105,32 @@ test.describe('AI 수정 제안', () => {
     await expect(app.paper.locator('.dym-prop')).toHaveCount(0);
   });
 
-  test('공고를 고르면 공고에 맞춰 다듬는다고 표시한다', async ({ app, page, request }) => {
+  test('공고용 이력서는 원본을 복제하고 새로고침과 재진입에도 같은 작업본을 연다', async ({ app, page, request }) => {
+    const [sample] = await (await request.get('/api/resumes')).json();
+    const { data } = await (await request.get(`/api/resumes/${sample.id}`)).json();
+    data.basics.name = '내 이름';
+    const original = await (await request.post('/api/editor/resumes', { data: { title: '기본 이력서', data } })).json();
     const job = await (
       await request.post('/api/jobs', { data: { company: '예시페이', title: '백엔드 개발자', description: 'Kotlin, Spring Boot, Kafka 경험' } })
     ).json();
     await app.open(`#/jobs/${job.id}`);
-    await page.getByRole('button', { name: '이 공고에 맞춰 고치기' }).click();
-    await expect(page).toHaveURL(/#\/resume(\/[\w-]+)?$/);
+    await page.getByRole('button', { name: '이 공고용 이력서 만들기' }).click();
+    await expect(page).toHaveURL(/#\/resume\/[\w-]+$/);
+    const tailoredUrl = page.url();
+    const tailoredId = new URL(tailoredUrl).hash.split('/').at(-1);
+    expect(tailoredId).not.toBe(original.id);
+    const tailored = await (await request.get(`/api/resumes/${tailoredId}`)).json();
+    expect(tailored.data).toEqual(data);
+    expect((await (await request.get(`/api/resumes/${original.id}`)).json()).title).toBe('기본 이력서');
+    await page.reload();
     await expect(page.locator('.hk-page-header__desc')).toContainText('예시페이');
     await expect(page.locator('.dym-context')).toContainText('공고: 예시페이');
     await page.getByRole('button', { name: '공고 선택 해제' }).click();
     await expect(page.locator('.dym-context')).not.toContainText('공고:');
+    await app.open(`#/jobs/${job.id}`);
+    await page.getByRole('button', { name: '이 공고용 이력서 열기' }).click();
+    await expect(page).toHaveURL(tailoredUrl);
+    await expect(page.locator('.dym-context')).toContainText('공고: 예시페이');
+    expect(await (await request.get('/api/resumes')).json()).toHaveLength(3);
   });
 });

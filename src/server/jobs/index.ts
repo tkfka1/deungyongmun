@@ -3,7 +3,10 @@ import { Hono } from 'hono';
 import type { DatabaseSync } from 'node:sqlite';
 import type { JobPosting } from '../../shared/job.js';
 import type { Resume } from '../../shared/resume.js';
+import { sampleResume } from '../../shared/sample.js';
 import type { AppContext, FeatureModule } from '../context.js';
+import { savedProfile, starterResume } from '../onboarding/index.js';
+import { emptyResume } from '../profile/importer.js';
 import { scoreFit, type FitResult } from './fit.js';
 import { APPLICATION_STATUSES, JobsRepo, migrateJobs, type Application, type ApplicationStatus } from './repo.js';
 import { fetchWantedListings, WantedBlockedError, type FetchLike } from './wanted.js';
@@ -241,12 +244,51 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
         return c.json(outcome.job, 201);
       });
 
+      app.get('/resume-target/:resumeId', (c) => {
+        const jobId = repo.jobForResume(c.req.param('resumeId'));
+        return c.json(jobId ? repo.get(jobId) : null);
+      });
+
+      app.post('/:id/resume', (c) => {
+        const jobId = c.req.param('id');
+        const { db, store } = ctx;
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          const job = repo.get(jobId);
+          const existing = job ? repo.resumeForJob(jobId) : null;
+          if (!job || existing) {
+            db.exec('COMMIT');
+            return job ? c.json({ resumeId: existing }) : c.json({ error: '공고를 찾을 수 없습니다.' }, 404);
+          }
+
+          const source = db
+            .prepare(
+              `SELECT id FROM resumes WHERE data <> ?
+             AND NOT EXISTS (SELECT 1 FROM job_resumes WHERE resume_id = resumes.id)
+             ORDER BY updated_at DESC, id LIMIT 1`,
+            )
+            .get(JSON.stringify(sampleResume)) as { id: string } | undefined;
+          const base = source ? store.getResume(source.id)?.data : undefined;
+          const profile = base ? null : savedProfile(db);
+          const data = base ?? (profile ? starterResume(profile) : emptyResume());
+          const title = `${job.company.slice(0, 80)} · ${job.title.slice(0, 110)} 이력서`;
+          const resume = store.createResume(title, data);
+          repo.linkResume(jobId, resume.id);
+          db.exec('COMMIT');
+          return c.json({ resumeId: resume.id }, 201);
+        } catch (err) {
+          db.exec('ROLLBACK');
+          throw err;
+        }
+      });
+
       app.get('/:id', (c) => {
         const job = repo.get(c.req.param('id'));
         if (!job) return c.json({ error: '공고를 찾을 수 없습니다.' }, 404);
-        const resume = latestResume();
+        const tailoredResumeId = repo.resumeForJob(job.id);
+        const resume = tailoredResumeId ? ctx.store.getResume(tailoredResumeId) : latestResume();
         const fit = fitOf(job, resume);
-        return c.json({ ...job, fit: fit ? { ...fit, resumeId: resume!.id } : null, application: repo.findApplicationByJob(job.id) });
+        return c.json({ ...job, tailoredResumeId, fit: fit ? { ...fit, resumeId: resume!.id } : null, application: repo.findApplicationByJob(job.id) });
       });
 
       app.patch('/:id', async (c) => {

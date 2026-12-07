@@ -12,8 +12,8 @@ import { errorMessage, jobsApi, type JobDetail, type JobListFilter } from './api
 export interface JobsViewProps {
   /** 주소(#/jobs/<id>)로 고른 공고 */
   selectedId: string | null;
+  onResume: (resumeId: string) => void;
   /** 「이 공고에 맞춰 이력서 고치기」 → 이력서 화면으로 이동 */
-  onTailor: (jobId: string) => void;
 }
 
 const FILTERS: { id: JobListFilter; label: string }[] = [
@@ -55,7 +55,7 @@ function parseYears(raw: string): number | undefined {
   return n;
 }
 
-export function JobsView({ selectedId, onTailor }: JobsViewProps) {
+export function JobsView({ selectedId, onResume }: JobsViewProps) {
   const dialogs = useDialogs();
   const [keyword, setKeyword] = useState('');
   const [maxPages, setMaxPages] = useState(1);
@@ -71,6 +71,7 @@ export function JobsView({ selectedId, onTailor }: JobsViewProps) {
   const [dialog, setDialog] = useState<'collect' | 'add' | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
+  const [resumeError, setResumeError] = useState<{ jobId: string; message: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [listTick, setListTick] = useState(0);
   const [detailTick, setDetailTick] = useState(0);
@@ -391,9 +392,26 @@ export function JobsView({ selectedId, onTailor }: JobsViewProps) {
               <p className="dym-hero__kicker">{sourceLabel(showing.source)}</p>
               <h2 id="job-title">{showing.company}</h2>
               <p className="dym-hero__desc">{showing.title}</p>
+              {resumeError?.jobId === showing.id && <ErrorBanner message={resumeError.message} onClose={() => setResumeError(null)} />}
               <div className="dym-hero__actions">
-                <button type="button" className="dym-play" onClick={() => onTailor(showing.id)}>
-                  <Icon name="play" />이 공고에 맞춰 고치기
+                <button
+                  type="button"
+                  className="dym-play"
+                  disabled={busy !== null}
+                  onClick={() => {
+                    setResumeError(null);
+                    void run(
+                      'resume',
+                      async () => {
+                        const { resumeId } = await jobsApi.openResume(showing.id);
+                        onResume(resumeId);
+                      },
+                      (message) => setResumeError({ jobId: showing.id, message }),
+                    );
+                  }}
+                >
+                  <Icon name="play" />
+                  {busy === 'resume' ? '이력서 여는 중…' : showing.tailoredResumeId ? '이 공고용 이력서 열기' : '이 공고용 이력서 만들기'}
                 </button>
                 <button
                   type="button"

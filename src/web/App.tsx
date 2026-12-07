@@ -69,10 +69,8 @@ export function App() {
 function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reload: () => Promise<void> }) {
   const route = useRoute();
   const [info, setInfo] = useState<ServerInfo | null>(null);
-  /** 공고 화면에서 고른 맞춤 대상 공고 */
-  const [jobId, setJobId] = useState<string | null>(null);
   const [onboarding, setOnboarding] = useState<OnboardingState | null>(null);
-  const ws = useWorkspace(jobId);
+  const ws = useWorkspace();
 
   useEffect(() => {
     api
@@ -146,7 +144,7 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
         <main id="main" className="dym-page">
           <div className="dym-work">
             <div className="dym-work__main">
-              <ResumeView ws={ws} onClearJob={() => setJobId(null)} />
+              <ResumeView ws={ws} onClearJob={() => ws.clearJob()} />
             </div>
             <ChatPanel ws={ws} />
           </div>
@@ -156,9 +154,9 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
       {route.page === 'jobs' && (
         <JobsView
           selectedId={route.sub}
-          onTailor={(id) => {
-            setJobId(id);
-            go('resume', ws.record?.id ?? null);
+          onResume={(id) => {
+            ws.restoreJob();
+            go('resume', id);
           }}
         />
       )}

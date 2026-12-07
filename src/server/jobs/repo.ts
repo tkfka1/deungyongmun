@@ -41,6 +41,10 @@ export function migrateJobs(db: DatabaseSync): void {
       UNIQUE (source, source_id)
     );
     CREATE INDEX IF NOT EXISTS jobs_dedupe_key ON jobs (dedupe_key);
+    CREATE TABLE IF NOT EXISTS job_resumes (
+      job_id TEXT PRIMARY KEY NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+      resume_id TEXT UNIQUE NOT NULL REFERENCES resumes(id) ON DELETE CASCADE
+    );
     CREATE TABLE IF NOT EXISTS applications (
       id TEXT PRIMARY KEY,
       job_id TEXT REFERENCES jobs(id) ON DELETE SET NULL,
@@ -143,6 +147,20 @@ export class JobsRepo {
   get(id: string): JobPosting | null {
     const row = this.db.prepare('SELECT * FROM jobs WHERE id = ?').get(id) as JobRow | undefined;
     return row ? toJob(row) : null;
+  }
+
+  resumeForJob(jobId: string): string | null {
+    const row = this.db.prepare('SELECT resume_id FROM job_resumes WHERE job_id = ?').get(jobId) as { resume_id: string } | undefined;
+    return row?.resume_id ?? null;
+  }
+
+  jobForResume(resumeId: string): string | null {
+    const row = this.db.prepare('SELECT job_id FROM job_resumes WHERE resume_id = ?').get(resumeId) as { job_id: string } | undefined;
+    return row?.job_id ?? null;
+  }
+
+  linkResume(jobId: string, resumeId: string): void {
+    this.db.prepare('INSERT INTO job_resumes (job_id, resume_id) VALUES (?, ?)').run(jobId, resumeId);
   }
 
   list(filter: { status?: JobPosting['status'] | 'all' | null; q?: string | null; sort?: 'fit' | 'recent' }): JobPosting[] {
