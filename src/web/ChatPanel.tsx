@@ -7,27 +7,35 @@ import { Icon } from './ui/Icon';
 import { href } from './ui/route';
 import type { Workspace } from './workspace';
 
-const STATUS_LABEL = { edited: '반영', cited: '이미 있음', missing: '이력서에 없음' } as const;
-const STATUS_BADGE = { edited: 'hk-badge--success', cited: '', missing: 'hk-badge--warning' } as const;
+const STATUS_LABEL = { edited: '수정안 있음', cited: '근거 있음', partial: '일부 근거', missing: '확인 필요' } as const;
+const STATUS_BADGE = { edited: 'hk-badge--success', cited: '', partial: 'hk-badge--warning', missing: 'hk-badge--warning' } as const;
 
 const short = (text: string, n: number) => (text.length > n ? `${text.slice(0, n)}…` : text);
 
 function Coverage({ m }: { m: Message }) {
   if (!m.coverage.length) return null;
-  const missing = m.coverage.filter((c) => c.status === 'missing').length;
+  const coverage = m.coverage.map((item) => ({ ...item, status: item.evidence?.length ? item.status : ('missing' as const) }));
+  const missing = coverage.filter((c) => c.status === 'missing' || c.status === 'partial').length;
   return (
     <details className="hk-tool" data-status={missing ? 'pending' : 'success'}>
       <summary>
         <Icon name={missing ? 'alert' : 'check'} className="hk-tool__icon" />
         <span className="hk-tool__name">공고 요구사항 {m.coverage.length}개</span>
-        <span className="hk-tool__detail">이력서에 없음 {missing}개</span>
+        <span className="hk-tool__detail">확인 필요 {missing}개</span>
       </summary>
       <div className="hk-tool__body">
         <ul className="dym-coverage">
-          {m.coverage.map((c) => (
+          {coverage.map((c) => (
             <li key={`${c.status}-${c.requirement}`}>
               <span className={`hk-badge ${STATUS_BADGE[c.status]}`}>{STATUS_LABEL[c.status]}</span>
-              <span>{c.requirement}</span>
+              <div className="hk-stack hk-gap-2">
+                <span>{c.requirement}</span>
+                {c.evidence?.map(({ itemId, text }) => (
+                  <p className="hk-text-ui hk-text-muted" key={itemId}>
+                    이력서 원문 · {text}
+                  </p>
+                ))}
+              </div>
             </li>
           ))}
         </ul>

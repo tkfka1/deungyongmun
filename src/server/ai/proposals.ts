@@ -1,4 +1,5 @@
 // 수정 제안: 프롬프트 만들기, 응답 해석, 사실 검증.
+import type { Coverage } from '../../shared/coverage.js';
 import type { JobPosting } from '../../shared/job.js';
 import { collectItems, type Resume } from '../../shared/resume.js';
 
@@ -25,11 +26,6 @@ export interface Question {
   itemId: string | null;
   question: string;
   choices: string[];
-}
-
-export interface Coverage {
-  requirement: string;
-  status: 'edited' | 'cited' | 'missing';
 }
 
 export interface ParsedReply {
@@ -74,9 +70,9 @@ export const SYSTEM_PROMPT = `너는 한국어 이력서 편집 도우미다. �
     }
   ],
   "questions": [{ "itemId": "관련 문장 id 또는 null", "question": "질문", "choices": ["선택지1", "선택지2"] }],
-  "coverage": [{ "requirement": "공고 요구사항", "status": "edited | cited | missing" }]
+  "coverage": [{ "requirement": "공고 요구사항", "status": "edited | cited | partial | missing", "evidenceIds": ["이력서 원문 문장 id"] }]
 }
-addsClaims는 원문에 없던 주장(범위, 성과, 역할)을 더했다면 true. coverage는 공고가 있을 때만 채우고, 이력서에 근거가 없는 요구사항은 missing으로 둔다.`;
+addsClaims는 원문에 없던 주장(범위, 성과, 역할)을 더했다면 true. coverage는 공고가 있을 때만 채우고, 이력서에 근거가 없는 요구사항은 missing, 요건의 일부에만 근거가 있으면 partial로 둔다. 예를 들어 대시보드 경험만 있고 공고에 지정된 BI 도구의 근거가 없으면 partial이다. 모든 근거는 해당 사실을 직접 지원하는 원문 문장 id로 제시한다. 공고, 제안 문장 또는 추정은 근거로 쓰지 않는다.`;
 
 /** 프롬프트에 넣는 값에서 데이터 블록 경계 태그를 무력화한다. */
 function neutralize(text: string): string {
@@ -191,7 +187,8 @@ export function parseReply(text: string): ParsedReply {
   const coverage: Coverage[] = (Array.isArray(raw.coverage) ? raw.coverage : [])
     .map((c: any) => ({
       requirement: str(c?.requirement, 300),
-      status: (['edited', 'cited', 'missing'] as const).includes(c?.status) ? c.status : 'missing',
+      evidenceIds: Array.isArray(c?.evidenceIds) ? c.evidenceIds.filter((id: unknown) => typeof id === 'string').slice(0, 5) : [],
+      status: (['edited', 'cited', 'partial', 'missing'] as const).includes(c?.status) ? c.status : 'missing',
     }))
     .filter((c: Coverage) => c.requirement)
     .slice(0, 20);

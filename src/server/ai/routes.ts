@@ -1,3 +1,5 @@
+import type { Coverage } from '../../shared/coverage.js';
+import { reviewCoverage } from './coverage.js';
 // AI 연결 설정, 채팅, 수정 제안. /api/ai 아래에 붙는다.
 import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
@@ -7,7 +9,7 @@ import type { AppContext, FeatureModule } from '../context.js';
 import { findPreset } from './catalog.js';
 import type { AiManager } from './manager.js';
 import { migrateAi } from './manager.js';
-import { buildPrompt, checkProposals, parseReply, replaceItem, SYSTEM_PROMPT, type Coverage, type Question } from './proposals.js';
+import { buildPrompt, checkProposals, parseReply, replaceItem, SYSTEM_PROMPT, type Question } from './proposals.js';
 import { AiNotConfiguredError } from './types.js';
 
 export type ProposalStatus = 'pending' | 'accepted' | 'rejected' | 'superseded' | 'stale';
@@ -264,7 +266,7 @@ export function createAiRoutes(ctx: AppContext): Hono {
         jobId,
         providerId: result.providerId,
         questions: reply.questions,
-        coverage: reply.coverage,
+        coverage: job ? reviewCoverage(reply.coverage, record.data, accepted) : [],
         checkedIds: [],
       });
 

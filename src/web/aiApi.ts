@@ -1,3 +1,4 @@
+import type { Coverage } from '../shared/coverage.js';
 // AI 관련 API 호출과 타입 (서버 src/server/ai/routes.ts와 맞춘다).
 
 export interface ProviderView {
@@ -23,11 +24,6 @@ export interface Question {
   itemId: string | null;
   question: string;
   choices: string[];
-}
-
-export interface Coverage {
-  requirement: string;
-  status: 'edited' | 'cited' | 'missing';
 }
 
 export interface Message {
