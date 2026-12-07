@@ -9,12 +9,11 @@ import type { DatabaseSync } from 'node:sqlite';
 import { Hono, type Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import type { AiService } from './ai/types.js';
-import { authMiddleware } from './auth.js';
+import { authMiddleware, PROFILE_COOKIE } from './auth.js';
 import type { Config } from './config.js';
 import { Store } from './db.js';
 import type { PdfRenderer } from './pdf.js';
 
-export const PROFILE_COOKIE = 'dym_profile';
 export const DEFAULT_PROFILE = 'default';
 export const PROFILE_COLORS = ['crimson', 'gold', 'jade', 'azure', 'violet', 'ember'] as const;
 export type ProfileColor = (typeof PROFILE_COLORS)[number];

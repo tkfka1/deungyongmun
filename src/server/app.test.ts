@@ -229,6 +229,17 @@ describe('http: username and password required', () => {
     assert.equal((await req('/api/resumes', { headers: { cookie: `${value}x` } })).status, 401);
   });
 
+  test('a new login clears the selected profile cookie', async () => {
+    const headers = { cookie: 'dym_profile=previous-profile' };
+    const failed = await login(username, 'wrong', headers);
+    assert.equal(failed.headers.get('set-cookie'), null);
+    const res = await login(username, password, headers);
+    assert.equal(res.status, 302);
+    const cookies = res.headers.getSetCookie();
+    assert.ok(cookies.some((value) => value.startsWith('dym_session=')));
+    assert.ok(cookies.some((value) => value.startsWith('dym_profile=;') && value.includes('Max-Age=0') && value.includes('Path=/')));
+  });
+
   test('login form with Origin: null is accepted only when the browser says same-origin', async () => {
     assert.equal((await login(username, password, { origin: 'null', 'sec-fetch-site': 'same-origin' })).status, 302);
     assert.equal((await login(username, password, { origin: 'null', 'sec-fetch-site': 'cross-site' })).status, 403);

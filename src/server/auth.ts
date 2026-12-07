@@ -6,11 +6,12 @@ import { createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { bodyLimit } from 'hono/body-limit';
 import type { Context, MiddlewareHandler } from 'hono';
-import { getCookie, setCookie } from 'hono/cookie';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { escapeHtml } from '../shared/render.js';
 import { changeAccountPassword, isLoopbackHost, validPassword, type Account } from './config.js';
 
 export const SESSION_COOKIE = 'dym_session';
+export const PROFILE_COOKIE = 'dym_profile';
 
 const SESSION_SECONDS = 60 * 60 * 24 * 7;
 const scryptAsync = promisify(scrypt);
@@ -158,6 +159,7 @@ export function loginRoutes(account: Account | null) {
       if (username.length <= 64 && (await passwordMatches(account, password)) && safeEqual(username, account.username)) {
         attempts = 0;
         setSession(c, account);
+        deleteCookie(c, PROFILE_COOKIE, { path: '/' });
         return c.redirect('/');
       }
       return page(c, '아이디 또는 비밀번호가 올바르지 않습니다.', 401);
