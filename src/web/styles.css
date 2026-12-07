@@ -313,3 +313,11 @@
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
+
+.dym-career-saved__header {
+  justify-content: space-between;
+}
+
+.dym-career-saved__header h2 {
+  margin: 0;
+}

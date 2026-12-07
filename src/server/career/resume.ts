@@ -1,14 +1,15 @@
 import { createHash } from 'node:crypto';
-import { CAREER_KINDS, type CareerGraph } from '../../shared/career.js';
+import type { CareerGraph } from '../../shared/career.js';
 import type { Resume } from '../../shared/resume.js';
 
 export function addCareerItems(resume: Resume, items: CareerGraph['items']): Resume {
   const sections = structuredClone(resume.sections);
   const usedBulletIds = new Set(sections.flatMap((s) => s.entries.flatMap((e) => [...(e.text ? [e.text.id] : []), ...e.bullets.map((b) => b.id)])));
   for (const item of items) {
-    let section = sections.find((s) => s.kind === item.kind);
+    const sectionId = `career-section-${item.categoryId}`;
+    let section = sections.find((s) => s.id === sectionId || (item.categoryId === item.kind && item.kind !== 'custom' && s.kind === item.kind));
     if (!section) {
-      section = { id: `career-section-${item.kind}`, kind: item.kind, title: CAREER_KINDS[item.kind], entries: [] };
+      section = { id: sectionId, kind: item.kind, title: item.categoryName, entries: [] };
       sections.push(section);
     }
     const entryId = `career-${item.id}`;

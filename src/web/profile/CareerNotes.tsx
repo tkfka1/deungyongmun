@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { CAREER_KINDS, type CareerDraft, type CareerGraph } from '../../shared/career.js';
+import { DEFAULT_CAREER_CATEGORIES, type CareerDraft, type CareerGraph } from '../../shared/career.js';
+import { FormDialog } from '../ui/FormDialog';
 import { ErrorBanner } from '../ui/parts';
 import { go, href } from '../ui/route';
 
@@ -20,6 +21,8 @@ async function request<T>(path = '', body?: unknown): Promise<T> {
   return data as T;
 }
 
+type Edit = { type: 'category'; id: string; name: string } | { type: 'item'; id: string; name: string; categoryId: string; comment: string };
+
 export function CareerNotes() {
   const [text, setText] = useState('');
   const [draft, setDraft] = useState<CareerDraft | null>(null);
@@ -28,6 +31,35 @@ export function CareerNotes() {
   const [busy, setBusy] = useState<'organize' | 'save' | 'resume' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
+  const [edit, setEdit] = useState<Edit | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const categories = graph?.categories ?? DEFAULT_CAREER_CATEGORIES;
+  const editedItem = edit?.type === 'item' ? graph?.items.find((item) => item.id === edit.id) : null;
+
+  function openEdit(value: Edit) {
+    setEditError(null);
+    setEdit(value);
+  }
+
+  async function saveEdit() {
+    if (!edit || editing) return;
+    setEditing(true);
+    setEditError(null);
+    try {
+      const updated =
+        edit.type === 'category'
+          ? await request<CareerGraph>('/categories', { id: edit.id || undefined, name: edit.name })
+          : await request<CareerGraph>(`/items/${encodeURIComponent(edit.id)}`, { name: edit.name, categoryId: edit.categoryId, comment: edit.comment });
+      setGraph(updated);
+      setEdit(null);
+      setNotice(edit.type === 'category' ? '분류를 저장했습니다.' : '경력 기록을 수정했습니다.');
+    } catch (err) {
+      setEditError((err as Error).message);
+    } finally {
+      setEditing(false);
+    }
+  }
 
   useEffect(() => {
     void request<CareerGraph>()
@@ -92,9 +124,29 @@ export function CareerNotes() {
       {draft && (
         <section className="hk-panel dym-career-panel" aria-labelledby="career-review">
           <h2 id="career-review">정리 결과 확인</h2>
+          <p className="hk-text-ui hk-text-muted">AI가 입력한 메모를 기준으로 분류를 제안합니다. 저장하기 전에 분류를 바꿀 수 있습니다.</p>
           {draft.items.map((item, index) => (
             <fieldset key={index} disabled={busy !== null}>
-              <legend>{CAREER_KINDS[item.kind]}</legend>
+              <legend>{item.name || '경력 항목'}</legend>
+              <label className="hk-label" htmlFor={`career-kind-${index}`}>
+                분류
+              </label>
+              <div className="hk-select">
+                <select
+                  id={`career-kind-${index}`}
+                  value={item.kind}
+                  onChange={(e) => {
+                    const kind = e.target.value;
+                    setDraft({ ...draft, items: draft.items.map((entry, n) => (n === index ? { ...entry, kind } : entry)) });
+                  }}
+                >
+                  {categories.map((category) => (
+                    <option key={category.id} value={category.id}>
+                      {category.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <button
                 className="hk-btn hk-btn--ghost hk-btn--sm"
                 type="button"
@@ -179,23 +231,37 @@ export function CareerNotes() {
         </section>
       )}
       <section className="hk-panel dym-career-panel" aria-labelledby="career-saved">
-        <h2 id="career-saved">저장한 기록</h2>
+        <div className="hk-cluster dym-career-saved__header">
+          <h2 id="career-saved">저장한 기록</h2>
+          <button className="hk-btn" type="button" disabled={!graph || busy !== null} onClick={() => openEdit({ type: 'category', id: '', name: '' })}>
+            분류 관리
+          </button>
+        </div>
         {graph && !graph.items.length && <p>저장한 경력 기록이 없습니다.</p>}
         {graph && graph.items.length > 0 && (
           <>
-            <p>이력서에 넣을 항목을 선택하세요.</p>
+            <p className="hk-text-ui hk-text-muted">제목을 누르면 기록을 수정할 수 있습니다. 체크한 항목은 이력서에 넣을 수 있습니다.</p>
             <ul className="dym-career-items">
               {graph.items.map((item) => (
                 <li key={item.id}>
-                  <label>
+                  <div className="hk-cluster">
                     <input
                       type="checkbox"
+                      aria-label={`${item.name} · ${item.categoryName}`}
                       checked={selected.includes(item.id)}
                       disabled={busy !== null || (selected.length >= 100 && !selected.includes(item.id))}
                       onChange={(e) => setSelected(e.target.checked ? [...selected, item.id] : selected.filter((id) => id !== item.id))}
-                    />{' '}
-                    {item.name} · {CAREER_KINDS[item.kind]}
-                  </label>
+                    />
+                    <button
+                      className="hk-btn hk-btn--ghost hk-btn--sm"
+                      type="button"
+                      onClick={() => openEdit({ type: 'item', id: item.id, name: item.name, categoryId: item.categoryId, comment: item.comment })}
+                    >
+                      {item.name}
+                    </button>
+                    <span className="hk-badge">{item.categoryName}</span>
+                  </div>
+                  {item.comment && <p className="hk-text-ui hk-text-muted">코멘트 · {item.comment}</p>}
                   {item.detail && <p>{item.detail}</p>}
                   {graph.links
                     .filter((l) => l.from === item.id)
@@ -223,6 +289,102 @@ export function CareerNotes() {
           </>
         )}
       </section>
+      {edit && (
+        <FormDialog
+          open
+          title={edit.type === 'category' ? '분류 관리' : '경력 기록 수정'}
+          submitLabel="저장"
+          error={editError}
+          busy={editing}
+          onClose={() => setEdit(null)}
+          onSubmit={() => void saveEdit()}
+        >
+          {edit.type === 'category' ? (
+            <>
+              <div className="hk-field">
+                <label className="hk-label" htmlFor="career-category-choice">
+                  편집할 분류
+                </label>
+                <div className="hk-select">
+                  <select
+                    id="career-category-choice"
+                    value={edit.id}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setEdit({ type: 'category', id, name: categories.find((category) => category.id === id)?.name ?? '' });
+                    }}
+                  >
+                    <option value="">새 분류 추가</option>
+                    {categories.map((category) => (
+                      <option key={category.id} value={category.id}>
+                        {category.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="hk-field">
+                <label className="hk-label" htmlFor="career-category-name">
+                  분류 이름
+                </label>
+                <input
+                  id="career-category-name"
+                  className="hk-input"
+                  required
+                  maxLength={60}
+                  value={edit.name}
+                  onChange={(e) => setEdit({ ...edit, name: e.target.value })}
+                />
+              </div>
+            </>
+          ) : (
+            <>
+              {editedItem?.detail && <p className="hk-text-ui hk-text-muted">{editedItem.detail}</p>}
+              <div className="hk-field">
+                <label className="hk-label" htmlFor="career-edit-name">
+                  항목 이름
+                </label>
+                <input
+                  id="career-edit-name"
+                  className="hk-input"
+                  required
+                  maxLength={120}
+                  value={edit.name}
+                  onChange={(e) => setEdit({ ...edit, name: e.target.value })}
+                />
+              </div>
+              <div className="hk-field">
+                <label className="hk-label" htmlFor="career-edit-kind">
+                  분류
+                </label>
+                <div className="hk-select">
+                  <select id="career-edit-kind" value={edit.categoryId} onChange={(e) => setEdit({ ...edit, categoryId: e.target.value })}>
+                    {categories.map((category) => (
+                      <option key={category.id} value={category.id}>
+                        {category.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="hk-field">
+                <label className="hk-label" htmlFor="career-edit-comment">
+                  코멘트
+                </label>
+                <textarea
+                  id="career-edit-comment"
+                  className="hk-textarea"
+                  rows={4}
+                  maxLength={4000}
+                  value={edit.comment}
+                  onChange={(e) => setEdit({ ...edit, comment: e.target.value })}
+                />
+                <p className="hk-help">이 코멘트는 경력 기록에만 표시됩니다.</p>
+              </div>
+            </>
+          )}
+        </FormDialog>
+      )}
     </main>
   );
 }

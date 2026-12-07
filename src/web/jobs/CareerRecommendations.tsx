@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CAREER_KINDS, type CareerRecommendation } from '../../shared/career.js';
+import type { CareerRecommendation } from '../../shared/career.js';
 import { ErrorBanner } from '../ui/parts';
 import { href } from '../ui/route';
 import { errorMessage, jobsApi } from './api';
@@ -67,7 +67,7 @@ export function CareerRecommendations({
                       setSelected((ids) => (checked ? [...ids, item.id] : ids.filter((id) => id !== item.id)));
                     }}
                   />{' '}
-                  {item.name} · {CAREER_KINDS[item.kind]}
+                  {item.name} · {item.categoryName}
                 </label>
                 <p className="hk-text-ui hk-text-muted">
                   {item.related ? `${item.related.name}과 연결됨 · ${item.related.label}` : `공고 키워드 · ${item.keywords.join(', ')}`}

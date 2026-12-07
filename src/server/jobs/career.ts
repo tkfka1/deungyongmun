@@ -1,5 +1,10 @@
-import type { CareerGraph, CareerRecommendation } from '../../shared/career.js';
+import type { CareerGraph, CareerRecommendation, SavedCareerItem } from '../../shared/career.js';
 import { BASE_TERMS, matchesCareerName, matchingTerms, type FitInput } from './fit.js';
+
+function recommendation(item: SavedCareerItem, keywords: string[], related: CareerRecommendation['related']): CareerRecommendation {
+  const { id, kind, name, detail, categoryName } = item;
+  return { id, kind, name, detail, categoryName, keywords, related };
+}
 
 export function recommendCareer(job: FitInput, graph: CareerGraph): CareerRecommendation[] {
   const jobText = [job.title, job.experience, job.description].filter(Boolean).join('\n');
@@ -14,7 +19,7 @@ export function recommendCareer(job: FitInput, graph: CareerGraph): CareerRecomm
 
   const direct = graph.items
     .filter((item) => matches.has(item.id))
-    .map((item) => ({ ...item, keywords: matches.get(item.id)!, related: null }))
+    .map((item) => recommendation(item, matches.get(item.id)!, null))
     .sort((a, b) => b.keywords.length - a.keywords.length || a.name.localeCompare(b.name));
   const related: CareerRecommendation[] = [];
   const seen = new Set(matches.keys());
@@ -25,7 +30,7 @@ export function recommendCareer(job: FitInput, graph: CareerGraph): CareerRecomm
       const item = items.get(otherId);
       if (!item) continue;
       seen.add(otherId);
-      related.push({ ...item, keywords: match.keywords, related: { name: match.name, label: link.label } });
+      related.push(recommendation(item, match.keywords, { name: match.name, label: link.label }));
     }
   }
   return [...direct, ...related].slice(0, 12);
