@@ -192,7 +192,7 @@ export class ProfileHub {
     api.use('*', async (c, next) => {
       await next();
       c.header('X-Content-Type-Options', 'nosniff');
-      c.header('Referrer-Policy', 'no-referrer');
+      c.header('Referrer-Policy', 'same-origin');
     });
     api.use('*', authMiddleware({ bindHost: config.host, token: config.token }));
 

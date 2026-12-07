@@ -216,6 +216,18 @@ describe('http: token required (0.0.0.0)', () => {
     const value = cookie.split(';')[0]!;
     assert.equal((await req('/api/resumes', { headers: { cookie: value } })).status, 200);
   });
+
+  test('login form with Origin: null is accepted only when the browser says same-origin', async () => {
+    const form = (extra: Record<string, string>) =>
+      req('/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'null', ...extra },
+        body: `token=${token}`,
+      });
+    assert.equal((await form({ 'sec-fetch-site': 'same-origin' })).status, 302);
+    assert.equal((await form({ 'sec-fetch-site': 'cross-site' })).status, 403);
+    assert.equal((await form({})).status, 403);
+  });
 });
 
 describe('web index', () => {

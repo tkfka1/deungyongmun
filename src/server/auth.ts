@@ -51,7 +51,10 @@ export function authMiddleware({ bindHost, token }: AuthOptions): MiddlewareHand
 
     if (UNSAFE_METHODS.has(c.req.method)) {
       const origin = c.req.header('origin');
-      if (origin) {
+      // 일부 브라우저는 폼 제출 때 Origin을 "null"로 보낸다. 그때는 브라우저가 붙이는 Sec-Fetch-Site로 같은 출처인지 본다.
+      if (origin === 'null') {
+        if (c.req.header('sec-fetch-site') !== 'same-origin') return c.json({ error: '다른 출처에서 보낸 요청은 받지 않습니다.' }, 403);
+      } else if (origin) {
         let originHost = '';
         try {
           originHost = new URL(origin).host;
