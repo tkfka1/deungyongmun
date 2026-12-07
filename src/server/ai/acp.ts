@@ -145,6 +145,8 @@ async function executeAcp(opts: AcpRunOptions, modelsOnly = false): Promise<{ te
 
     let text = '';
     let sessionId: string | null = null;
+    const configUpdates = new Map<string, AcpSession['configOptions']>();
+    let onConfigUpdate: (() => void) | undefined;
     const conn = new Connection(
       child,
       async (method) => {
@@ -152,8 +154,13 @@ async function executeAcp(opts: AcpRunOptions, modelsOnly = false): Promise<{ te
         throw new Error(`등용문은 ${method}을(를) 지원하지 않습니다.`);
       },
       (method, params) => {
-        if (method !== 'session/update' || params?.sessionId !== sessionId) return;
-        const u = params.update;
+        if (method !== 'session/update') return;
+        const u = params?.update;
+        if (u?.sessionUpdate === 'config_option_update' && Array.isArray(u.configOptions)) {
+          configUpdates.set(params.sessionId, u.configOptions);
+          if (params.sessionId === sessionId) onConfigUpdate?.();
+        }
+        if (params?.sessionId !== sessionId) return;
         if (u?.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text' && typeof u.content.text === 'string') {
           text += u.content.text;
           opts.onChunk?.(u.content.text);
@@ -189,7 +196,22 @@ async function executeAcp(opts: AcpRunOptions, modelsOnly = false): Promise<{ te
         mcpServers: [],
       });
       sessionId = session.sessionId;
-      const config = session.configOptions?.find((option) => option.category === 'model' || option.id === 'model');
+      const modelConfig = () =>
+        [...(configUpdates.get(session.sessionId) ?? []), ...(session.configOptions ?? [])].find(
+          (option) => option.category === 'model' || option.id === 'model',
+        );
+      const kiro = /(?:^|[\\/])kiro-cli(?:\.exe)?$/.test(opts.command);
+      if (modelsOnly && kiro && !modelConfig() && !session.models) {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 2500);
+          onConfigUpdate = () => {
+            if (!modelConfig()) return;
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+      }
+      const config = modelConfig();
       const models: AcpModels = {
         current: config?.currentValue ?? session.models?.currentModelId ?? null,
         options: (
@@ -203,13 +225,13 @@ async function executeAcp(opts: AcpRunOptions, modelsOnly = false): Promise<{ te
         if (models.options.length && !models.options.some((option) => option.id === opts.model)) {
           throw new AcpError('이 연결에서 사용할 수 없는 모델입니다. 다른 모델을 선택해 주세요.');
         }
-        if (config) {
+        if (config || (kiro && !session.models)) {
           const result = await conn.request<{ configOptions?: AcpSession['configOptions'] }>('session/set_config_option', {
             sessionId,
-            configId: config.id,
+            configId: config?.id ?? 'model',
             value: opts.model,
           });
-          const current = result.configOptions?.find((option) => option.id === config.id)?.currentValue;
+          const current = result.configOptions?.find((option) => option.id === (config?.id ?? 'model'))?.currentValue;
           if (current !== opts.model) throw new AcpError('AI 연결이 선택한 모델을 적용하지 못했습니다.');
         } else {
           await conn.request('session/set_model', { sessionId, modelId: opts.model });
