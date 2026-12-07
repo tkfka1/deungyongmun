@@ -206,8 +206,38 @@
 }
 
 /* 설정: AI 제공자 */
+.dym-settings-page {
+  max-inline-size: 74rem;
+}
 .dym-settings {
-  margin-inline: 0;
+  display: grid;
+  grid-template-areas: "account" "ai" "info";
+  gap: var(--hk-space-4);
+  align-items: start;
+}
+.dym-settings__account {
+  grid-area: account;
+}
+.dym-settings__ai {
+  grid-area: ai;
+  min-inline-size: 0;
+}
+.dym-settings__info {
+  grid-area: info;
+  min-inline-size: 0;
+}
+@media (min-width: 900px) {
+  .dym-settings {
+    grid-template-columns: minmax(15rem, 1fr) minmax(0, 2fr);
+    grid-template-rows: auto 1fr;
+    grid-template-areas: "account ai" "info ai";
+  }
+}
+.dym-provider__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--hk-space-2);
 }
 .dym-provider {
   display: flex;

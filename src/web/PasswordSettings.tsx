@@ -1,16 +1,24 @@
-import { useState, type FormEvent } from 'react';
-import { ErrorBanner } from './ui/parts';
+import { useState } from 'react';
+import { FormDialog } from './ui/FormDialog';
 import { toast } from './ui/hk';
 
 export function PasswordSettings() {
+  const [open, setOpen] = useState(false);
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  async function save(event: FormEvent) {
-    event.preventDefault();
+  function close() {
+    setOpen(false);
+    setCurrent('');
+    setNext('');
+    setConfirm('');
+    setError(null);
+  }
+
+  async function save() {
     if (saving) return;
     if (next !== confirm) {
       setError('새 비밀번호가 서로 다릅니다.');
@@ -33,9 +41,7 @@ export function PasswordSettings() {
         setError(body?.error ?? '비밀번호를 변경하지 못했습니다.');
         return;
       }
-      setCurrent('');
-      setNext('');
-      setConfirm('');
+      close();
       toast('비밀번호를 변경했습니다.');
     } catch {
       setError('서버에 연결하지 못했습니다. 다시 시도해 주세요.');
@@ -45,11 +51,11 @@ export function PasswordSettings() {
   }
 
   return (
-    <section className="hk-panel" aria-labelledby="s-account">
-      <h2 className="hk-panel__title" id="s-account">
-        로그인 계정
-      </h2>
-      <form className="hk-stack" onSubmit={(event) => void save(event)}>
+    <>
+      <button className="hk-btn" type="button" onClick={() => setOpen(true)}>
+        비밀번호 변경
+      </button>
+      <FormDialog open={open} title="비밀번호 변경" submitLabel="변경 저장" busy={saving} error={error} onClose={close} onSubmit={() => void save()}>
         <div className="hk-field">
           <label className="hk-label" htmlFor="account-current">
             현재 비밀번호
@@ -97,13 +103,7 @@ export function PasswordSettings() {
             onChange={(event) => setConfirm(event.target.value)}
           />
         </div>
-        {error && <ErrorBanner message={error} onClose={() => setError(null)} />}
-        <div>
-          <button className="hk-btn hk-btn--primary" type="submit" disabled={saving}>
-            {saving ? '변경 중…' : '비밀번호 변경'}
-          </button>
-        </div>
-      </form>
-    </section>
+      </FormDialog>
+    </>
   );
 }

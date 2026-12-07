@@ -24,7 +24,7 @@ function ProviderRow({ p, onChange }: { p: ProviderView; onChange: () => void })
   const keyRef = useRef<HTMLInputElement>(null);
   const usable = p.kind === 'api' || !!p.installed;
   const needsKeyFirst = p.kind === 'api' && p.needsKey && !p.hasKey;
-  const open = usable && (p.enabled || expanded);
+  const open = usable && expanded;
   const custom = p.id === 'custom-openai' || p.id === 'ollama' || p.id === 'lmstudio';
 
   const save = async (patch: Parameters<typeof aiApi.saveProvider>[1], done?: string) => {
@@ -52,30 +52,48 @@ function ProviderRow({ p, onChange }: { p: ProviderView; onChange: () => void })
     if (testing) return;
     setTesting(true);
     setStatus({ tone: 'busy', text: '연결을 확인하고 있습니다.' });
-    await aiApi.saveProvider(p.id, { enabled: true, model, baseUrl, ...(apiKey ? { apiKey } : {}) }).catch(() => {});
-    if (apiKey) setApiKey('');
-    const r = await aiApi.test(p.id).catch((e: Error) => ({ ok: false, error: e.message, seconds: 0 }));
-    setStatus(r.ok ? { tone: 'ok', text: `연결했습니다. (${r.seconds.toFixed(1)}초)` } : { tone: 'err', text: `연결하지 못했습니다. ${r.error ?? ''}` });
-    setTesting(false);
-    onChange();
+    try {
+      await aiApi.saveProvider(p.id, { enabled: true, model, baseUrl, ...(apiKey ? { apiKey } : {}) });
+      if (apiKey) setApiKey('');
+      const r = await aiApi.test(p.id);
+      setStatus(r.ok ? { tone: 'ok', text: `연결했습니다. (${r.seconds.toFixed(1)}초)` } : { tone: 'err', text: `연결하지 못했습니다. ${r.error ?? ''}` });
+    } catch (err) {
+      setStatus({ tone: 'err', text: (err as Error).message });
+    } finally {
+      setTesting(false);
+      onChange();
+    }
   };
 
   return (
     <div className="dym-provider">
-      <label className="hk-switch hk-switch--row">
-        <input type="checkbox" role="switch" checked={p.enabled} disabled={!usable} onChange={(e) => toggle(e.target.checked)} />
-        <span>
-          <span className="dym-provider__name">
-            {p.label}
-            {p.kind !== 'api' && <span className={`hk-badge${p.installed ? ' hk-badge--success' : ''}`}>{p.installed ? '설치됨' : '설치 안 됨'}</span>}
-            {p.isDefault && <span className="hk-badge hk-badge--accent">기본</span>}
+      <div className="dym-provider__row">
+        <label className="hk-switch hk-switch--row">
+          <input type="checkbox" role="switch" checked={p.enabled} disabled={!usable} onChange={(e) => toggle(e.target.checked)} />
+          <span>
+            <span className="dym-provider__name">
+              {p.label}
+              {p.kind !== 'api' && <span className={`hk-badge${p.installed ? ' hk-badge--success' : ''}`}>{p.installed ? '설치됨' : '설치 안 됨'}</span>}
+              {p.isDefault && <span className="hk-badge hk-badge--accent">기본</span>}
+            </span>
+            <span className="hk-row-desc">
+              {p.plan}
+              {!usable && ` · 설치: ${p.setup}`}
+            </span>
           </span>
-          <span className="hk-row-desc">
-            {p.plan}
-            {!usable && ` · 설치: ${p.setup}`}
-          </span>
-        </span>
-      </label>
+        </label>
+        {usable && (
+          <button
+            className="hk-btn hk-btn--sm hk-btn--icon"
+            type="button"
+            aria-label={`${p.label} 연결 설정`}
+            aria-expanded={open}
+            onClick={() => setExpanded(!open)}
+          >
+            <Icon name={open ? 'chevron-up' : 'chevron-down'} small />
+          </button>
+        )}
+      </div>
       {p.caution && (
         <p className="hk-text-ui hk-text-warning dym-provider__note">
           <Icon name="alert" small /> {p.caution}
@@ -181,75 +199,67 @@ export function Settings({
   const [showAll, setShowAll] = useState(false);
   const hiddenCount = providers.filter((p) => p.kind !== 'api' && !p.installed && !p.enabled).length;
   return (
-    <main id="main" className="dym-page dym-page--narrow">
+    <main id="main" className="dym-page dym-settings-page">
       <div className="hk-page-header">
         <div className="hk-page-header__text">
           <h1>설정</h1>
         </div>
       </div>
 
-      <div className="hk-stack hk-prose-width dym-settings">
-        {info?.auth && <PasswordSettings />}
-        <section className="hk-panel" aria-labelledby="s-ai">
-          <h2 className="hk-panel__title" id="s-ai">
-            AI 연결
+      <div className="dym-settings">
+        <section className="hk-panel dym-settings__account" aria-labelledby="s-account">
+          <h2 className="hk-panel__title" id="s-account">
+            계정 및 프로필
           </h2>
-          <p className="hk-text-ui hk-text-muted">CLI는 도구를 끈 채 빈 폴더에서 실행합니다.</p>
-          {hiddenCount > 0 && (
-            <label className="hk-switch hk-switch--row">
-              <input type="checkbox" role="switch" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
-              <span>
-                설치되지 않은 CLI도 보기<span className="hk-row-desc">설치 방법과 함께 {hiddenCount}개를 더 보여 줍니다.</span>
-              </span>
-            </label>
-          )}
-        </section>
-
-        {GROUPS.map((g) => {
-          const rows = providers.filter((p) => p.kind === g.kind && (showAll || g.kind === 'api' || p.installed || p.enabled));
-          if (!rows.length) return null;
-          return (
-            <section key={g.kind} className="hk-panel" aria-labelledby={`s-${g.kind}`}>
-              <h2 className="hk-panel__title" id={`s-${g.kind}`}>
-                {g.title}
-              </h2>
-              <p className="hk-text-ui hk-text-muted">{g.note}</p>
-              <div className="hk-stack hk-gap-0">
-                {rows.map((p) => (
-                  <ProviderRow key={p.id} p={p} onChange={onChange} />
-                ))}
-              </div>
-            </section>
-          );
-        })}
-
-        <section className="hk-panel" aria-labelledby="s-profiles">
-          <h2 className="hk-panel__title" id="s-profiles">
-            프로필
-          </h2>
-          <p className="hk-text-ui hk-text-muted">AI 연결은 모든 프로필이 함께 씁니다.</p>
-          <div>
+          <div className="hk-cluster">
+            {info?.auth && <PasswordSettings />}
             <button className="hk-btn" type="button" onClick={onManageProfiles}>
               <Icon name="users" small />
               프로필 관리
             </button>
-          </div>
-        </section>
-
-        <section className="hk-panel" aria-labelledby="s-start">
-          <h2 className="hk-panel__title" id="s-start">
-            처음 설정
-          </h2>
-          <p className="hk-text-ui hk-text-muted">있는 이력서는 지우지 않습니다.</p>
-          <div>
-            <button className="hk-btn" type="button" onClick={() => void onRestartOnboarding()}>
+            <button className="hk-btn hk-btn--ghost" type="button" onClick={() => void onRestartOnboarding()}>
               처음 설정 다시 하기
             </button>
           </div>
         </section>
 
+        <section className="hk-stack dym-settings__ai" aria-labelledby="s-ai">
+          <div className="hk-panel">
+            <h2 className="hk-panel__title" id="s-ai">
+              AI 연결
+            </h2>
+            <p className="hk-text-ui hk-text-muted">CLI는 도구를 끈 채 빈 폴더에서 실행합니다.</p>
+            {hiddenCount > 0 && (
+              <label className="hk-switch hk-switch--row">
+                <input type="checkbox" role="switch" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
+                <span>
+                  설치되지 않은 CLI도 보기<span className="hk-row-desc">설치 방법과 함께 {hiddenCount}개를 더 보여 줍니다.</span>
+                </span>
+              </label>
+            )}
+          </div>
+
+          {GROUPS.map((g) => {
+            const rows = providers.filter((p) => p.kind === g.kind && (showAll || g.kind === 'api' || p.installed || p.enabled));
+            if (!rows.length) return null;
+            return (
+              <section key={g.kind} className="hk-panel" aria-labelledby={`s-${g.kind}`}>
+                <h3 className="hk-panel__title" id={`s-${g.kind}`}>
+                  {g.title}
+                </h3>
+                <p className="hk-text-ui hk-text-muted">{g.note}</p>
+                <div className="hk-stack hk-gap-0">
+                  {rows.map((p) => (
+                    <ProviderRow key={p.id} p={p} onChange={onChange} />
+                  ))}
+                </div>
+              </section>
+            );
+          })}
+        </section>
+
         {info && (
-          <section className="hk-panel" aria-labelledby="s-info">
+          <section className="hk-panel dym-settings__info" aria-labelledby="s-info">
             <h2 className="hk-panel__title" id="s-info">
               이 컴퓨터
             </h2>

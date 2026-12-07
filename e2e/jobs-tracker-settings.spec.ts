@@ -164,6 +164,12 @@ test.describe('설정', () => {
     await expect(sw).toBeChecked();
     const row = page.locator('.dym-provider').filter({ hasText: 'Claude Code' });
     await expect(row).toContainText('설치됨');
+    const details = row.getByRole('button', { name: 'Claude Code 연결 설정' });
+    await expect(details).toHaveAttribute('aria-expanded', 'false');
+    await details.click();
+    await expect(row.getByRole('button', { name: '연결 테스트' })).toBeVisible();
+    await details.click();
+    await expect(row.getByRole('button', { name: '연결 테스트' })).toHaveCount(0);
     await row.locator('label.hk-switch').click();
     await app.toast(/껐습니다/);
     await expect(sw).not.toBeChecked();
