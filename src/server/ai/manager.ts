@@ -2,7 +2,7 @@
 import { accessSync, constants, statSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { runAcp } from './acp.js';
+import { listAcpModels, runAcp } from './acp.js';
 import { buildCliArgs, findPreset, PRESETS, type ProviderPreset } from './catalog.js';
 import { runHeadless } from './headless.js';
 import { runAnthropic, runGemini, runOpenAiCompatible } from './http.js';
@@ -168,9 +168,19 @@ export class AiManager implements AiService {
     throw new AiNotConfiguredError();
   }
 
+  async models(id: string) {
+    const { preset, setting } = this.resolveProvider(id);
+    if (preset.kind !== 'acp') {
+      return { current: setting.model ?? preset.defaultModel ?? null, options: [], custom: preset.kind === 'api' || !!preset.modelArgs };
+    }
+    const result = await listAcpModels({ command: preset.command!, args: preset.args ?? [], env: childEnv(), timeoutMs: 12_000 });
+    return { ...result, custom: false };
+  }
+
   async complete(req: CompletionRequest): Promise<CompletionResult> {
     const { preset, setting } = this.resolveProvider(req.providerId);
     if (req.image && preset.kind !== 'acp') throw new Error('이 AI 연결은 캡처 입력을 지원하지 않습니다.');
+    if (req.model && preset.kind === 'cli' && !preset.modelArgs) throw new Error('이 CLI 연결은 채팅에서 모델을 바꿀 수 없습니다.');
     const model = req.model ?? setting.model ?? preset.defaultModel ?? null;
     const timeoutMs = req.timeoutMs ?? DEFAULT_TIMEOUT;
     const env = childEnv();

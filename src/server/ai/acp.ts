@@ -113,7 +113,26 @@ class Connection {
   }
 }
 
+interface AcpSession {
+  sessionId: string;
+  models?: { currentModelId?: string; availableModels?: { modelId: string; name?: string }[] };
+  configOptions?: { id: string; category?: string; currentValue?: string; options?: { value: string; name?: string }[] }[];
+}
+
+export interface AcpModels {
+  current: string | null;
+  options: { id: string; label: string }[];
+}
+
 export async function runAcp(opts: AcpRunOptions): Promise<string> {
+  return (await executeAcp(opts)).text;
+}
+
+export async function listAcpModels(opts: Omit<AcpRunOptions, 'prompt'>): Promise<AcpModels> {
+  return (await executeAcp({ ...opts, prompt: '' }, true)).models;
+}
+
+async function executeAcp(opts: AcpRunOptions, modelsOnly = false): Promise<{ text: string; models: AcpModels }> {
   const cwd = await mkdtemp(join(tmpdir(), 'dym-acp-'));
   let child: ChildProcess | null = null;
   let stderr = '';
@@ -165,22 +184,43 @@ export async function runAcp(opts: AcpRunOptions): Promise<string> {
       if (opts.image && !initialization.agentCapabilities?.promptCapabilities?.image) {
         throw new AcpError('현재 AI 연결에서 캡처를 읽을 수 없습니다. 공고 본문을 붙여 넣어 주세요.');
       }
-      const session = await conn.request<{ sessionId: string; models?: { availableModels?: { modelId: string }[] } }>('session/new', {
+      const session = await conn.request<AcpSession>('session/new', {
         cwd,
         mcpServers: [],
       });
       sessionId = session.sessionId;
-      if (opts.model) {
-        await conn.request('session/set_model', { sessionId, modelId: opts.model }).catch(() => {
-          /* 모델 선택을 지원하지 않으면 기본 모델로 진행 */
-        });
+      const config = session.configOptions?.find((option) => option.category === 'model' || option.id === 'model');
+      const models: AcpModels = {
+        current: config?.currentValue ?? session.models?.currentModelId ?? null,
+        options: (
+          config?.options?.map(({ value, name }) => ({ id: value, label: name || value })) ??
+          session.models?.availableModels?.map(({ modelId, name }) => ({ id: modelId, label: name || modelId })) ??
+          []
+        ).filter((option) => typeof option.id === 'string' && option.id),
+      };
+      if (modelsOnly) return { text: '', models };
+      if (opts.model && opts.model !== models.current) {
+        if (models.options.length && !models.options.some((option) => option.id === opts.model)) {
+          throw new AcpError('이 연결에서 사용할 수 없는 모델입니다. 다른 모델을 선택해 주세요.');
+        }
+        if (config) {
+          const result = await conn.request<{ configOptions?: AcpSession['configOptions'] }>('session/set_config_option', {
+            sessionId,
+            configId: config.id,
+            value: opts.model,
+          });
+          const current = result.configOptions?.find((option) => option.id === config.id)?.currentValue;
+          if (current !== opts.model) throw new AcpError('AI 연결이 선택한 모델을 적용하지 못했습니다.');
+        } else {
+          await conn.request('session/set_model', { sessionId, modelId: opts.model });
+        }
       }
       const res = await conn.request<{ stopReason?: string }>('session/prompt', {
         sessionId,
         prompt: [{ type: 'text', text: opts.prompt }, ...(opts.image ? [{ type: 'image', ...opts.image }] : [])],
       });
       if (res?.stopReason === 'refusal') throw new AcpError('에이전트가 요청을 거절했습니다.');
-      return text;
+      return { text, models };
     })();
 
     let timer: NodeJS.Timeout | undefined;

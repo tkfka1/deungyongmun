@@ -1,6 +1,7 @@
 // 이력서 작업 화면 오른쪽의 AI 패널. 좁은 화면에서는 아래에 붙고, 누르면 펼쳐진다.
 import { type FormEvent, type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
-import type { Message } from './aiApi';
+import { aiApi, type Message } from './aiApi';
+import { FormDialog } from './ui/FormDialog';
 import { useDialogs } from './ui/dialogs';
 import { announce, withHk } from './ui/hk';
 import { Icon } from './ui/Icon';
@@ -53,6 +54,29 @@ export function ChatPanel({ ws }: { ws: Workspace }) {
   const [providerId, setProviderId] = useState('');
   const chosen = enabled.some((p) => p.id === providerId) ? providerId : defaultId;
   const chosenLabel = enabled.find((p) => p.id === chosen)?.label ?? '없음';
+  const [models, setModels] = useState<Record<string, string>>({});
+  const [modelDialog, setModelDialog] = useState(false);
+  const [modelDraft, setModelDraft] = useState('');
+  const [modelList, setModelList] = useState<Awaited<ReturnType<typeof aiApi.models>> | null>(null);
+  const [modelError, setModelError] = useState<string | null>(null);
+  const selectedModel = models[chosen] || undefined;
+
+  useEffect(() => {
+    if (!modelDialog || !chosen) return;
+    let active = true;
+    void aiApi.models(chosen).then(
+      (result) => {
+        if (active) setModelList(result);
+      },
+      (err: Error) => {
+        if (active) setModelError(err.message);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [chosen, modelDialog]);
+
   const root = useRef<HTMLElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -82,7 +106,7 @@ export function ChatPanel({ ws }: { ws: Workspace }) {
 
   const submit = (message: string) => {
     if (!message.trim() || !canSend) return;
-    ws.send(message.trim(), chosen || undefined);
+    ws.send(message.trim(), chosen || undefined, selectedModel);
     setText('');
     setOpen(true);
     requestAnimationFrame(() => {
@@ -294,6 +318,23 @@ export function ChatPanel({ ws }: { ws: Workspace }) {
             ) : (
               <span className="hk-composer__hint">{enabled.length ? chosenLabel : 'Enter 전송 · Shift+Enter 줄바꿈'}</span>
             )}
+            {chosen && (
+              <button
+                className="hk-btn hk-btn--ghost hk-btn--sm"
+                type="button"
+                disabled={ws.running}
+                aria-label={`AI 모델: ${selectedModel ?? '기본 모델'}`}
+                onClick={() => {
+                  setModelList(null);
+                  setModelError(null);
+                  setModelDraft(selectedModel ?? '');
+                  setModelDialog(true);
+                }}
+              >
+                {selectedModel ? short(selectedModel, 20) : '모델'}
+                <Icon name="chevron-down" small />
+              </button>
+            )}
             <button
               className="hk-btn hk-btn--icon hk-btn--sm hk-btn--primary"
               type="submit"
@@ -306,6 +347,50 @@ export function ChatPanel({ ws }: { ws: Workspace }) {
           </div>
         </form>
       </div>
+      <FormDialog
+        open={modelDialog}
+        title={`${chosenLabel} 모델 선택`}
+        submitLabel="적용"
+        busy={!modelList}
+        error={modelError}
+        onClose={() => setModelDialog(false)}
+        onSubmit={() => {
+          if (!modelList) return;
+          setModels((current) => ({ ...current, [chosen]: modelDraft.trim() }));
+          setModelDialog(false);
+        }}
+      >
+        {!modelList && !modelError && <p role="status">사용 가능한 모델을 불러오는 중…</p>}
+        {modelList && (
+          <div className="hk-field">
+            <label className="hk-label" htmlFor="chat-model">
+              모델
+            </label>
+            {modelList.custom ? (
+              <input
+                id="chat-model"
+                className="hk-input"
+                value={modelDraft}
+                maxLength={128}
+                placeholder={modelList.current ?? '제공자 기본값'}
+                onChange={(e) => setModelDraft(e.target.value)}
+              />
+            ) : (
+              <div className="hk-select">
+                <select id="chat-model" value={modelDraft} onChange={(e) => setModelDraft(e.target.value)}>
+                  <option value="">기본 모델{modelList.current ? ` · ${modelList.current}` : ''}</option>
+                  {modelList.options.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <p className="hk-help">이 채팅에서 보낼 요청에 적용됩니다.</p>
+          </div>
+        )}
+      </FormDialog>
     </aside>
   );
 }

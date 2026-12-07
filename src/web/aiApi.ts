@@ -33,6 +33,7 @@ export interface Message {
   content: string;
   jobId: string | null;
   providerId: string | null;
+  model?: string | null;
   questions: Question[];
   coverage: Coverage[];
   checkedIds: string[];
@@ -86,6 +87,7 @@ const enc = encodeURIComponent;
 const post = <T>(path: string, body: unknown = {}) => call<T>(path, { method: 'POST', body: JSON.stringify(body) });
 
 export const aiApi = {
+  models: (id: string) => call<{ current: string | null; options: { id: string; label: string }[]; custom: boolean }>(`/api/ai/providers/${enc(id)}/models`),
   providers: () => call<ProviderView[]>('/api/ai/providers'),
   saveProvider: (id: string, patch: Partial<{ enabled: boolean; model: string; apiKey: string; baseUrl: string }>) =>
     call<ProviderView>(`/api/ai/providers/${enc(id)}`, { method: 'PUT', body: JSON.stringify(patch) }),
@@ -94,7 +96,7 @@ export const aiApi = {
   test: (id: string) => post<{ ok: boolean; reply?: string; error?: string; seconds: number }>(`/api/ai/providers/${enc(id)}/test`),
   thread: (resumeId: string) => call<Thread>(`/api/ai/resumes/${enc(resumeId)}/thread`),
   clearThread: (resumeId: string) => call<void>(`/api/ai/resumes/${enc(resumeId)}/thread`, { method: 'DELETE' }),
-  chat: (resumeId: string, body: { message: string; jobId?: string | null; providerId?: string }) =>
+  chat: (resumeId: string, body: { message: string; jobId?: string | null; providerId?: string; model?: string }) =>
     post<{ messages: Message[]; proposals: Proposal[]; error?: string }>(`/api/ai/resumes/${enc(resumeId)}/chat`, body),
   accept: (id: string, text?: string) => post<{ proposals: Proposal[] }>(`/api/ai/proposals/${enc(id)}/accept`, text === undefined ? {} : { text }),
   reject: (id: string) => post<{ proposals: Proposal[] }>(`/api/ai/proposals/${enc(id)}/reject`),

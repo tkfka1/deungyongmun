@@ -146,7 +146,7 @@ export function useWorkspace() {
   }, [record, fail]);
 
   const send = useCallback(
-    async (message: string, providerId?: string) => {
+    async (message: string, providerId?: string, model?: string) => {
       if (!record || !message.trim()) return;
       const resumeId = record.id;
       setRunning(true);
@@ -166,7 +166,7 @@ export function useWorkspace() {
       };
       setMessages((prev) => [...prev, temp]);
       try {
-        await aiApi.chat(resumeId, { message, jobId, providerId });
+        await aiApi.chat(resumeId, { message, jobId, providerId, model });
       } catch (e) {
         if (!(e as { body?: { messages?: unknown } }).body?.messages) fail(e);
       } finally {

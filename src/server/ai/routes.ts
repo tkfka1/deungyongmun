@@ -38,6 +38,7 @@ export interface MessageView {
   content: string;
   jobId: string | null;
   providerId: string | null;
+  model?: string | null;
   questions: Question[];
   coverage: Coverage[];
   checkedIds: string[];
@@ -104,6 +105,7 @@ const toMessage = (r: any): MessageView => {
     content: r.content,
     jobId: r.job_id,
     providerId: r.provider_id,
+    model: meta.model ?? null,
     questions: meta.questions ?? [],
     coverage: meta.coverage ?? [],
     checkedIds: meta.checkedIds ?? [],
@@ -146,7 +148,7 @@ export function createAiRoutes(ctx: AppContext): Hono {
       m.content,
       m.jobId,
       m.providerId,
-      JSON.stringify({ questions: m.questions, coverage: m.coverage, checkedIds: m.checkedIds }),
+      JSON.stringify({ questions: m.questions, coverage: m.coverage, checkedIds: m.checkedIds, model: m.model }),
       createdAt,
     );
     return { ...m, id, createdAt };
@@ -192,6 +194,14 @@ export function createAiRoutes(ctx: AppContext): Hono {
     return c.json({ ok: true });
   });
 
+  app.get('/providers/:id/models', async (c) => {
+    try {
+      return c.json(await requireManager().models(c.req.param('id')));
+    } catch {
+      return c.json({ error: '모델 목록을 불러올 수 없습니다. AI 연결이 켜져 있는지 확인해 주세요.' }, 502);
+    }
+  });
+
   app.post('/providers/:id/test', async (c) => {
     const id = c.req.param('id');
     const started = Date.now();
@@ -221,11 +231,15 @@ export function createAiRoutes(ctx: AppContext): Hono {
     const resumeId = c.req.param('id');
     const record = store.getResume(resumeId);
     if (!record) return c.json({ error: '이력서를 찾을 수 없습니다.' }, 404);
-    const body = (await c.req.json().catch(() => ({}))) as { message?: unknown; jobId?: unknown; providerId?: unknown; itemIds?: unknown };
+    const body = (await c.req.json().catch(() => ({}))) as { message?: unknown; jobId?: unknown; providerId?: unknown; model?: unknown; itemIds?: unknown };
     const message = typeof body.message === 'string' ? body.message.trim().slice(0, 4000) : '';
     if (!message) return c.json({ error: '메시지를 입력하세요.' }, 400);
     const jobId = typeof body.jobId === 'string' && body.jobId ? body.jobId : null;
     const providerId = typeof body.providerId === 'string' && body.providerId ? body.providerId : undefined;
+    if (body.model !== undefined && (typeof body.model !== 'string' || !/^[\w][\w./:@+ -]{0,127}$/.test(body.model))) {
+      return c.json({ error: '모델 이름을 확인해 주세요.' }, 400);
+    }
+    const model = typeof body.model === 'string' ? body.model : undefined;
     if (running.has(resumeId)) return c.json({ error: '이미 AI가 답하는 중입니다. 끝난 뒤 다시 보내 주세요.' }, 409);
 
     const job = jobId ? readJob(db, jobId) : null;
@@ -248,7 +262,7 @@ export function createAiRoutes(ctx: AppContext): Hono {
     running.add(resumeId);
     try {
       const prompt = buildPrompt({ resume: record.data, job, checked, history, message });
-      const result = await ctx.ai.complete({ system: SYSTEM_PROMPT, prompt, providerId });
+      const result = await ctx.ai.complete({ system: SYSTEM_PROMPT, prompt, providerId, model });
       const reply = parseReply(result.text);
       const userTurns = [...history.filter((h) => h.role === 'user').map((h) => h.content), message];
       const { accepted, dropped } = checkProposals(
@@ -265,6 +279,7 @@ export function createAiRoutes(ctx: AppContext): Hono {
         content,
         jobId,
         providerId: result.providerId,
+        model: result.model,
         questions: reply.questions,
         coverage: job ? reviewCoverage(reply.coverage, record.data, accepted) : [],
         checkedIds: [],
