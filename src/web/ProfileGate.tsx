@@ -138,7 +138,7 @@ export function ProfileGate({ state, onEntered, onChanged }: { state: ProfilesSt
         const p = await profilesApi.create({ name: name.trim(), color, ...(pinOn ? { pin } : {}) });
         setEditing(null);
         await onChanged();
-        onEntered(p.id); // 새 프로필은 처음 설정으로 간다
+        onEntered(p.id);
       } else {
         const p = editing.profile;
         const pinChange = !pinOn ? (p.locked ? null : undefined) : pin ? pin : undefined;

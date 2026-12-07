@@ -1,24 +1,28 @@
 import { expect, test } from './fixtures';
 
 test.describe('프로필 (누가 쓰나요?)', () => {
-  test.use({ noProfile: true });
+  test.use({ noProfile: true, firstVisit: true });
 
-  test('처음 열면 프로필을 고르고, 고른 프로필로 들어간다', async ({ page }) => {
-    await page.goto('/');
+  test('처음 열면 프로필을 고르고, 고른 프로필로 들어간다', async ({ app, page }) => {
+    void app;
+    await page.goto('/#/welcome');
     await expect(page.getByRole('heading', { name: '누가 쓰나요?' })).toBeVisible();
     await page.getByRole('button', { name: '나', exact: true }).click();
+    await expect(page).toHaveURL(/#\/home$/);
     await expect(page.locator('.dym-hero__kicker')).toHaveText('이어서 다듬기');
     await page.reload();
     await expect(page.getByRole('button', { name: '프로필 메뉴: 나' })).toBeVisible();
   });
 
-  test('프로필을 추가하면 데이터가 따로이고, 처음 설정부터 시작한다', async ({ app, page }) => {
+  test('프로필을 추가하면 홈으로 이동하고 데이터가 따로 관리된다', async ({ app, page }) => {
     await page.goto('/');
     await page.getByRole('button', { name: '프로필 추가' }).click();
     await app.dialog.getByLabel('이름').fill('동생');
     await app.dialog.getByRole('radio', { name: '옥' }).click();
     await app.dialog.getByRole('button', { name: '프로필 만들기' }).click();
-    await expect(page).toHaveURL(/#\/welcome$/);
+    await expect(page).toHaveURL(/#\/home$/);
+    await page.getByRole('banner').getByRole('link', { name: '설정' }).click();
+    await page.getByRole('button', { name: '처음 설정 다시 하기' }).click();
     await expect(page.getByLabel('이름', { exact: true })).toHaveValue('동생');
     await page.getByRole('button', { name: '내 이력서 만들기' }).click();
     await expect(page.locator('h1')).toHaveText('동생 이력서');
@@ -39,7 +43,7 @@ test.describe('프로필 (누가 쓰나요?)', () => {
     await app.dialog.getByRole('switch', { name: /PIN으로 잠그기/ }).check({ force: true });
     await app.dialog.getByLabel('PIN 숫자 4자리').fill('1234');
     await app.dialog.getByRole('button', { name: '프로필 만들기' }).click();
-    await expect(page).toHaveURL(/#\/welcome$/);
+    await expect(page).toHaveURL(/#\/home$/);
 
     await page.getByRole('button', { name: '프로필 메뉴: 잠금' }).click();
     await page.getByRole('menuitem', { name: '프로필 나가기' }).click();
@@ -49,6 +53,7 @@ test.describe('프로필 (누가 쓰나요?)', () => {
     await expect(app.dialog.locator('.hk-banner--danger')).toContainText('PIN이 맞지 않습니다');
     await app.dialog.getByLabel('PIN 숫자 4자리').fill('1234');
     await app.dialog.getByRole('button', { name: '들어가기' }).click();
+    await expect(page).toHaveURL(/#\/home$/);
     await expect(page.getByRole('button', { name: '프로필 메뉴: 잠금' })).toBeVisible();
   });
 

@@ -14,7 +14,7 @@ import { TrackerView } from './tracker/TrackerView';
 import { DialogProvider } from './ui/dialogs';
 import { loadHk, toast } from './ui/hk';
 import { IconSprite } from './ui/Icon';
-import { go, parseRoute, useRoute, type Page } from './ui/route';
+import { go, useRoute, type Page } from './ui/route';
 import { useWorkspace } from './workspace';
 
 const TITLES: Record<Page, string> = {
@@ -55,7 +55,7 @@ export function App() {
           onChanged={reload}
           onEntered={() => {
             // 프로필을 바꾸면 화면 상태를 모두 새로 읽는다.
-            if (parseRoute(window.location.hash).page === 'profiles') go('home', null, { replace: true });
+            go('home', null, { replace: true });
             window.location.reload();
           }}
         />
@@ -79,13 +79,9 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
       .info()
       .then(setInfo)
       .catch(() => setInfo(null));
-    // 이 프로필에서 처음이면 처음 설정으로 보낸다.
     onboardingApi
       .get()
-      .then((s) => {
-        setOnboarding(s);
-        if (!s.done && parseRoute(window.location.hash).page !== 'welcome') go('welcome', null, { replace: true });
-      })
+      .then(setOnboarding)
       .catch(() => setOnboarding({ done: true, profile: null, hasOwnResume: true }));
   }, []);
 

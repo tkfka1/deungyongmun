@@ -3,9 +3,8 @@ import { expect, test } from './fixtures';
 test.describe('처음 설정', () => {
   test.use({ firstVisit: true });
 
-  test('처음 접속하면 처음 설정으로 가고, 새로 쓰기로 내 이력서를 만든다', async ({ app, page }) => {
-    await page.goto('/#/resume');
-    await expect(page).toHaveURL(/#\/welcome$/);
+  test('처음 설정에서 새로 쓰기로 내 이력서를 만든다', async ({ app, page }) => {
+    await app.open('#/welcome');
     await expect(page.locator('h1')).toHaveText('시작하기');
 
     // 이름은 프로필 이름으로 미리 채워진다. 지우고 만들면 이유를 알려 준다.
