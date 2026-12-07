@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from 'react';
 import { aiApi, type ProviderView } from './aiApi';
 import type { ServerInfo } from './api';
+import { PasswordSettings } from './PasswordSettings';
 import { Icon } from './ui/Icon';
 import { toast } from './ui/hk';
 
@@ -188,6 +189,7 @@ export function Settings({
       </div>
 
       <div className="hk-stack hk-prose-width dym-settings">
+        {info?.auth && <PasswordSettings />}
         <section className="hk-panel" aria-labelledby="s-ai">
           <h2 className="hk-panel__title" id="s-ai">
             AI 연결
@@ -267,7 +269,7 @@ export function Settings({
               <li className="hk-list__item">
                 <div className="hk-list__main">
                   <span className="hk-list__meta">인증</span>
-                  <span className="hk-list__title">{info.auth ? '접속 토큰 사용' : '없음 (이 컴퓨터에서만 접속할 수 있습니다)'}</span>
+                  <span className="hk-list__title">{info.auth ? '아이디·비밀번호' : '없음 (이 컴퓨터에서만 접속할 수 있습니다)'}</span>
                 </div>
               </li>
               <li className="hk-list__item">

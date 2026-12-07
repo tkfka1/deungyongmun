@@ -288,6 +288,7 @@ export class ProfileHub {
     app.all('/api/*', (c) => {
       const id = this.verify(getCookie(c, PROFILE_COOKIE));
       const path = c.req.path;
+      if (path === '/api/account/password') return this.appFor(DEFAULT_PROFILE).fetch(c.req.raw);
       if (!id) {
         if (shared.has(path) || path.startsWith('/api/ai/providers/')) return this.appFor(DEFAULT_PROFILE).fetch(c.req.raw);
         return c.json({ error: '프로필을 먼저 골라 주세요.', code: 'profile_required' }, 409);

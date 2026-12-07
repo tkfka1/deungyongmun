@@ -1,6 +1,6 @@
 // 실행 옵션: 명령줄 인자 > 환경변수 > 기본값.
 import { randomBytes, scryptSync } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -28,11 +28,31 @@ export interface Account {
   salt: Buffer;
   passwordHash: Buffer;
   sessionKey: Buffer;
+  passwordFile?: string;
 }
 
-export function makeAccount(username: string, password: string): Account {
+export function makeAccount(username: string, password: string, passwordFile?: string): Account {
   const salt = randomBytes(16);
-  return { username, salt, passwordHash: scryptSync(password, salt, 32), sessionKey: randomBytes(32) };
+  return { username, salt, passwordHash: scryptSync(password, salt, 32), sessionKey: randomBytes(32), passwordFile };
+}
+
+export function validPassword(password: string): boolean {
+  return password.length >= 4 && password.length <= 256 && !!password.trim() && !/[\r\n]/.test(password);
+}
+
+export function changeAccountPassword(account: Account, password: string): void {
+  const file = account.passwordFile;
+  if (!file) throw new Error('비밀번호 파일이 설정되지 않았습니다.');
+  const next = makeAccount(account.username, password, file);
+  const pending = `${file}.${randomBytes(8).toString('hex')}.tmp`;
+  writeFileSync(pending, password + '\n', { mode: 0o600, flag: 'wx' });
+  try {
+    renameSync(pending, file);
+  } catch (err) {
+    unlinkSync(pending);
+    throw err;
+  }
+  Object.assign(account, next);
 }
 
 export const HELP = `등용문 (deungyongmun): 로컬 AI 이력서 작업실
@@ -109,8 +129,7 @@ function readPassword(dataDir: string, configuredFile: string | undefined): { pa
     writeFileSync(passwordFile, randomBytes(24).toString('base64url') + '\n', { mode: 0o600, flag: 'wx' });
   }
   const password = readFileSync(passwordFile, 'utf8').replace(/\r?\n$/, '');
-  if (password.length < 12 || password.length > 256 || !password.trim()) throw new Error('비밀번호 파일에 12~256자의 비밀번호를 한 줄로 저장하세요.');
-  if (/[\r\n]/.test(password)) throw new Error('비밀번호 파일에는 비밀번호 한 줄만 저장하세요.');
+  if (!validPassword(password)) throw new Error('비밀번호 파일에 4~256자의 비밀번호를 한 줄로 저장하세요.');
   chmodSync(passwordFile, 0o600);
   return { password, passwordFile };
 }
@@ -131,5 +150,5 @@ export function resolveConfig(opts: CliOptions, env: NodeJS.ProcessEnv = process
   const username = env.DYM_USERNAME ?? 'admin';
   if (!/^[a-zA-Z0-9._-]{1,64}$/.test(username)) throw new Error('DYM_USERNAME에는 영문자, 숫자, 점, 밑줄, 하이픈을 쓸 수 있습니다.');
   const { password, passwordFile } = readPassword(dataDir, env.DYM_PASSWORD_FILE);
-  return { host, port, dataDir, account: makeAccount(username, password), passwordFile };
+  return { host, port, dataDir, account: makeAccount(username, password, passwordFile), passwordFile };
 }

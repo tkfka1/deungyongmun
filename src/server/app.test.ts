@@ -80,8 +80,8 @@ describe('config', () => {
   test('short password in configured file is rejected', () => {
     const dataDir = tempDir();
     const passwordFile = join(dataDir, 'configured-password');
-    writeFileSync(passwordFile, 'short');
-    assert.throws(() => resolveConfig({ host: '0.0.0.0', dataDir }, { DYM_PASSWORD_FILE: passwordFile }), /12~256자/);
+    writeFileSync(passwordFile, '123');
+    assert.throws(() => resolveConfig({ host: '0.0.0.0', dataDir }, { DYM_PASSWORD_FILE: passwordFile }), /4~256자/);
   });
 });
 
@@ -233,6 +233,44 @@ describe('http: username and password required', () => {
     assert.equal((await login(username, password, { origin: 'null', 'sec-fetch-site': 'same-origin' })).status, 302);
     assert.equal((await login(username, password, { origin: 'null', 'sec-fetch-site': 'cross-site' })).status, 403);
     assert.equal((await login(username, password, { origin: 'null' })).status, 403);
+  });
+
+  test('password change persists, replaces the caller session and revokes old sessions', async () => {
+    const dataDir = tempDir();
+    const passwordFile = join(dataDir, 'auth-password');
+    writeFileSync(passwordFile, '1234\n', { mode: 0o600 });
+    const initial = resolveConfig({ host: '0.0.0.0', dataDir }, { DYM_USERNAME: 'test-user' });
+    const { app: passwordApp } = setup(initial.host, initial.account);
+    function signIn(pass: string) {
+      return passwordApp.request(`http://${host}/login`, {
+        method: 'POST',
+        headers: { host },
+        body: new URLSearchParams({ username: 'test-user', password: pass }),
+      });
+    }
+    const first = await signIn('1234');
+    assert.equal(first.status, 302);
+    const previous = first.headers.get('set-cookie')!.split(';')[0]!;
+    function change(currentPassword: string, newPassword: string, cookie?: string) {
+      return passwordApp.request(`http://${host}/api/account/password`, {
+        method: 'PUT',
+        headers: { host, 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+    }
+    assert.equal((await change('1234', '5678')).status, 401);
+    assert.equal((await change('wrong', '5678', previous)).status, 400);
+    assert.equal(readFileSync(passwordFile, 'utf8').trim(), '1234');
+    const changed = await change('1234', '5678', previous);
+    assert.equal(changed.status, 204);
+    const updated = changed.headers.get('set-cookie')!.split(';')[0]!;
+    assert.notEqual(previous, updated);
+    assert.equal(readFileSync(passwordFile, 'utf8').trim(), '5678');
+    if (process.platform !== 'win32') assert.equal(statSync(passwordFile).mode & 0o777, 0o600);
+    assert.equal((await passwordApp.request(`http://${host}/api/info`, { headers: { host, cookie: previous } })).status, 401);
+    assert.equal((await passwordApp.request(`http://${host}/api/info`, { headers: { host, cookie: updated } })).status, 200);
+    assert.equal((await signIn('1234')).status, 401);
+    assert.equal((await signIn('5678')).status, 302);
   });
 
   test('repeated failed login attempts are throttled', async () => {

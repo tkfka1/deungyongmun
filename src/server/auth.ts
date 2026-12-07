@@ -8,7 +8,7 @@ import { bodyLimit } from 'hono/body-limit';
 import type { Context, MiddlewareHandler } from 'hono';
 import { getCookie, setCookie } from 'hono/cookie';
 import { escapeHtml } from '../shared/render.js';
-import { isLoopbackHost, type Account } from './config.js';
+import { changeAccountPassword, isLoopbackHost, validPassword, type Account } from './config.js';
 
 export const SESSION_COOKIE = 'dym_session';
 
@@ -23,6 +23,23 @@ function newSession(account: Account): string {
   const expires = Math.floor(Date.now() / 1000) + SESSION_SECONDS;
   const payload = `${expires}.${randomBytes(24).toString('base64url')}`;
   return `${payload}.${signature(account.sessionKey, payload)}`;
+}
+
+function setSession(c: Context, account: Account): void {
+  setCookie(c, SESSION_COOKIE, newSession(account), {
+    httpOnly: true,
+    sameSite: 'Strict',
+    path: '/',
+    secure: c.req.header('x-forwarded-proto') === 'https' || c.req.url.startsWith('https:'),
+    maxAge: SESSION_SECONDS,
+  });
+  c.header('Cache-Control', 'no-store');
+}
+
+async function passwordMatches(account: Account, candidate: string): Promise<boolean> {
+  if (candidate.length > 256) return false;
+  const hash = (await scryptAsync(candidate, account.salt, 32)) as Buffer;
+  return timingSafeEqual(hash, account.passwordHash);
 }
 
 function safeEqual(a: string, b: string): boolean {
@@ -109,6 +126,21 @@ export function loginRoutes(account: Account | null) {
   // 이 서비스의 로그인 계정은 하나다. 프록시에서 전달한 IP 헤더는 제한 키로 쓰지 않는다.
   let attempts = 0;
   let retryAt = 0;
+  const retryMessage = '인증 시도가 너무 많습니다. 잠시 뒤 다시 시도해 주세요.';
+  function takeAttempt(c: Context): boolean {
+    const now = Date.now();
+    if (now >= retryAt) {
+      attempts = 0;
+      retryAt = now + 60_000;
+    }
+    if (attempts >= 8) {
+      c.header('Retry-After', String(Math.ceil((retryAt - now) / 1000)));
+      return false;
+    }
+    attempts++;
+    return true;
+  }
+
   function page(c: Context, message = '', status: 200 | 401 | 429 = 200) {
     c.header('Cache-Control', 'no-store');
     return c.html(LOGIN_PAGE(message), status);
@@ -122,32 +154,39 @@ export function loginRoutes(account: Account | null) {
       const body = await c.req.parseBody();
       const username = typeof body.username === 'string' ? body.username : '';
       const password = typeof body.password === 'string' ? body.password : '';
-      const now = Date.now();
-      if (now >= retryAt) {
+      if (!takeAttempt(c)) return page(c, retryMessage, 429);
+      if (username.length <= 64 && (await passwordMatches(account, password)) && safeEqual(username, account.username)) {
         attempts = 0;
-        retryAt = now + 60_000;
-      }
-      if (attempts >= 8) {
-        c.header('Retry-After', String(Math.ceil((retryAt - now) / 1000)));
-        return page(c, '로그인 시도가 너무 많습니다. 잠시 뒤 다시 시도해 주세요.', 429);
-      }
-      attempts++;
-      if (password.length <= 256 && username.length <= 64) {
-        const hash = (await scryptAsync(password, account.salt, 32)) as Buffer;
-        if (timingSafeEqual(hash, account.passwordHash) && safeEqual(username, account.username)) {
-          attempts = 0;
-          setCookie(c, SESSION_COOKIE, newSession(account), {
-            httpOnly: true,
-            sameSite: 'Strict',
-            path: '/',
-            secure: c.req.header('x-forwarded-proto') === 'https' || c.req.url.startsWith('https:'),
-            maxAge: SESSION_SECONDS,
-          });
-          c.header('Cache-Control', 'no-store');
-          return c.redirect('/');
-        }
+        setSession(c, account);
+        return c.redirect('/');
       }
       return page(c, '아이디 또는 비밀번호가 올바르지 않습니다.', 401);
+    },
+    changePassword: async (c: Context) => {
+      if (!account?.passwordFile) return c.json({ error: '이 계정의 비밀번호를 변경할 수 없습니다.' }, 404);
+      const body = await c.req.json().catch(() => null);
+      const current: unknown = body?.currentPassword;
+      const next: unknown = body?.newPassword;
+      if (typeof current !== 'string' || !current || current.length > 256) {
+        return c.json({ error: '현재 비밀번호를 입력해 주세요.' }, 400);
+      }
+      if (typeof next !== 'string' || !validPassword(next)) {
+        return c.json({ error: '새 비밀번호는 4~256자로 입력해 주세요.' }, 400);
+      }
+      if (current === next) return c.json({ error: '현재 비밀번호와 다른 비밀번호를 입력해 주세요.' }, 400);
+      if (!takeAttempt(c)) return c.json({ error: retryMessage }, 429);
+      const key = account.sessionKey;
+      const valid = await passwordMatches(account, current);
+      if (key !== account.sessionKey || !isAuthenticated(c, account)) return c.json({ error: '다시 로그인해 주세요.' }, 401);
+      if (!valid) return c.json({ error: '현재 비밀번호가 올바르지 않습니다.' }, 400);
+      try {
+        changeAccountPassword(account, next);
+      } catch {
+        return c.json({ error: '비밀번호 파일을 저장할 수 없습니다.' }, 500);
+      }
+      attempts = 0;
+      setSession(c, account);
+      return c.body(null, 204);
     },
   };
 }
