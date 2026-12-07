@@ -25,7 +25,7 @@ function setup() {
   dirs.push(dataDir);
   const store = Store.open(dataDir);
   store.seedIfEmpty();
-  const config = { host: '127.0.0.1', token: null, dataDir };
+  const config = { host: '127.0.0.1', account: null, dataDir };
   const pdf = { render: async () => Buffer.from('') };
   const ai = new AiManager(store.db, () => null);
   const hub = new ProfileHub({ config, store, pdf, ai, createApp: (s) => createApp({ config, store: s, pdf, ai }) });
@@ -142,7 +142,7 @@ describe('profiles', () => {
     const store = Store.open(dataDir);
     store.db.exec('CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
     store.db.prepare("INSERT INTO app_settings (key, value) VALUES ('profile.basics', ?)").run(JSON.stringify({ name: '홍길동', links: [] }));
-    const config = { host: '127.0.0.1', token: null, dataDir };
+    const config = { host: '127.0.0.1', account: null, dataDir };
     const ai = { complete: async () => ({ text: '', providerId: 'f', model: null }) };
     const hub = new ProfileHub({
       config,

@@ -7,7 +7,7 @@ import { renderResumeHtml } from '../shared/render.js';
 import { collectItems, validateResume } from '../shared/resume.js';
 import { sampleResume } from '../shared/sample.js';
 import { createApp } from './app.js';
-import { isLoopbackHost, parseArgs, resolveConfig } from './config.js';
+import { isLoopbackHost, makeAccount, parseArgs, resolveConfig, type Account } from './config.js';
 import { Store } from './db.js';
 
 const dirs: string[] = [];
@@ -30,11 +30,11 @@ after(() =>
 const fakePdf = { render: async () => Buffer.from('%PDF-fake') };
 const fakeAi = { complete: async () => ({ text: '', providerId: 'fake', model: null }) };
 
-function setup(host: string, token: string | null) {
+function setup(host: string, account: Account | null) {
   const dataDir = tempDir();
   const store = Store.open(dataDir);
   store.seedIfEmpty();
-  const app = createApp({ config: { host, token, dataDir }, store, pdf: fakePdf, ai: fakeAi });
+  const app = createApp({ config: { host, account, dataDir }, store, pdf: fakePdf, ai: fakeAi });
   const id = store.listResumes()[0]!.id;
   return { app, store, id };
 }
@@ -55,29 +55,33 @@ describe('config', () => {
     for (const h of ['0.0.0.0', '192.168.1.5', '::', 'example.com']) assert.ok(!isLoopbackHost(h), h);
   });
 
-  test('loopback has no token by default', () => {
+  test('loopback has no account by default', () => {
     const c = resolveConfig({ dataDir: tempDir() }, {});
     assert.equal(c.host, '127.0.0.1');
     assert.equal(c.port, 4747);
-    assert.equal(c.token, null);
+    assert.equal(c.account, null);
   });
 
-  test('0.0.0.0 generates and persists a token file with 0600', () => {
+  test('network setup generates a protected password file and leaves old tokens unused', () => {
     const dataDir = tempDir();
+    writeFileSync(join(dataDir, 'auth-token'), 'previous-token-for-test');
     const a = resolveConfig({ host: '0.0.0.0', dataDir }, {});
-    assert.ok(a.token && a.token.length >= 16);
-    assert.equal(a.tokenGenerated, true);
-    const file = join(dataDir, 'auth-token');
-    assert.equal(readFileSync(file, 'utf8').trim(), a.token);
-    // Windows에는 POSIX 파일 권한이 없다.
+    assert.equal(a.account?.username, 'admin');
+    const file = join(dataDir, 'auth-password');
+    assert.equal(a.passwordFile, file);
+    const password = readFileSync(file, 'utf8').trim();
+    assert.ok(password.length >= 12);
+    assert.notEqual(password, 'previous-token-for-test');
     if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
-    const b = resolveConfig({ host: '0.0.0.0', dataDir }, {});
-    assert.equal(b.token, a.token);
-    assert.equal(b.tokenGenerated, false);
+    assert.equal(resolveConfig({ host: '0.0.0.0', dataDir }, {}).passwordFile, file);
+    assert.equal(readFileSync(file, 'utf8').trim(), password);
   });
 
-  test('short explicit token is rejected', () => {
-    assert.throws(() => resolveConfig({ host: '0.0.0.0', dataDir: tempDir(), token: 'short' }, {}), /16자/);
+  test('short password in configured file is rejected', () => {
+    const dataDir = tempDir();
+    const passwordFile = join(dataDir, 'configured-password');
+    writeFileSync(passwordFile, 'short');
+    assert.throws(() => resolveConfig({ host: '0.0.0.0', dataDir }, { DYM_PASSWORD_FILE: passwordFile }), /12~256자/);
   });
 });
 
@@ -183,60 +187,66 @@ describe('http: loopback', () => {
   });
 });
 
-describe('http: token required (0.0.0.0)', () => {
-  const token = 'test-token-0123456789abcdef';
-  const { app } = setup('0.0.0.0', token);
+describe('http: username and password required', () => {
+  const username = 'admin';
+  const password = 'test-password-0123456789';
+  const account = makeAccount(username, password);
+  const { app } = setup('0.0.0.0', account);
   const host = '192.168.1.105:4747';
   const req = (path: string, init: RequestInit = {}) =>
     app.request(`http://${host}${path}`, { ...init, headers: { host, ...init.headers }, redirect: 'manual' });
 
-  test('api without token is 401, page redirects to login', async () => {
+  const login = (user: string, pass: string, headers: Record<string, string> = {}) =>
+    req('/login', { method: 'POST', headers, body: new URLSearchParams({ username: user, password: pass }) });
+
+  test('unauthenticated API is 401 and the page redirects to login', async () => {
     assert.equal((await req('/api/resumes')).status, 401);
     const page = await req('/');
     assert.equal(page.status, 302);
     assert.equal(page.headers.get('location'), '/login');
   });
 
-  const login = (candidate: string) =>
-    req('/login', {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ token: candidate }),
-    });
-
-  test('wrong token is rejected', async () => {
-    assert.equal((await login('wrong')).status, 401);
-    assert.equal((await req('/api/resumes', { headers: { authorization: 'Bearer wrong' } })).status, 401);
+  test('wrong password, wrong username and old bearer authentication are rejected', async () => {
+    assert.equal((await login(username, 'wrong')).status, 401);
+    assert.equal((await login('wrong', password)).status, 401);
+    assert.equal((await req('/api/resumes', { headers: { authorization: `Bearer ${password}` } })).status, 401);
   });
 
-  test('bearer token works', async () => {
-    assert.equal((await req('/api/resumes', { headers: { authorization: `Bearer ${token}` } })).status, 200);
-  });
-
-  test('login sets HttpOnly cookie that grants access', async () => {
-    const urlLogin = await req(`/login?token=${token}`);
+  test('credentials in URL are ignored and form login sets a signed session cookie', async () => {
+    const urlLogin = await req(`/login?username=${username}&password=${password}`);
     assert.equal(urlLogin.status, 200);
     assert.equal(urlLogin.headers.get('set-cookie'), null);
-    const res = await login(token);
+    assert.match(await urlLogin.text(), /autocomplete="username"/);
+    const res = await login(username, password, { 'x-forwarded-proto': 'https' });
     assert.equal(res.status, 302);
     const cookie = res.headers.get('set-cookie')!;
     assert.match(cookie, /HttpOnly/);
     assert.match(cookie, /SameSite=Strict/);
-    assert.ok(!cookie.includes(token), 'cookie must not contain raw token');
+    assert.match(cookie, /Secure/);
+    assert.ok(!cookie.includes(password));
     const value = cookie.split(';')[0]!;
     assert.equal((await req('/api/resumes', { headers: { cookie: value } })).status, 200);
+    assert.equal((await req('/api/resumes', { headers: { cookie: `${value}x` } })).status, 401);
   });
 
   test('login form with Origin: null is accepted only when the browser says same-origin', async () => {
-    const form = (extra: Record<string, string>) =>
-      req('/login', {
+    assert.equal((await login(username, password, { origin: 'null', 'sec-fetch-site': 'same-origin' })).status, 302);
+    assert.equal((await login(username, password, { origin: 'null', 'sec-fetch-site': 'cross-site' })).status, 403);
+    assert.equal((await login(username, password, { origin: 'null' })).status, 403);
+  });
+
+  test('repeated failed login attempts are throttled', async () => {
+    const { app: limited } = setup('0.0.0.0', account);
+    const attempt = () =>
+      limited.request(`http://${host}/login`, {
         method: 'POST',
-        headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'null', ...extra },
-        body: `token=${token}`,
+        headers: { host },
+        body: new URLSearchParams({ username, password: 'wrong' }),
       });
-    assert.equal((await form({ 'sec-fetch-site': 'same-origin' })).status, 302);
-    assert.equal((await form({ 'sec-fetch-site': 'cross-site' })).status, 403);
-    assert.equal((await form({})).status, 403);
+    for (let i = 0; i < 8; i++) assert.equal((await attempt()).status, 401);
+    const blocked = await attempt();
+    assert.equal(blocked.status, 429);
+    assert.ok(Number(blocked.headers.get('retry-after')) > 0);
   });
 });
 
@@ -246,7 +256,7 @@ describe('web index', () => {
     writeFileSync(join(webDir, 'index.html'), '<!doctype html><div id="root"></div>');
     const dataDir = tempDir();
     const store = Store.open(dataDir);
-    const app = createApp({ config: { host: '127.0.0.1', token: null, dataDir }, store, pdf: fakePdf, ai: fakeAi, webDir });
+    const app = createApp({ config: { host: '127.0.0.1', account: null, dataDir }, store, pdf: fakePdf, ai: fakeAi, webDir });
     for (const path of ['/', '/anything']) {
       const res = await app.request(`http://127.0.0.1:4747${path}`, { headers: { host: '127.0.0.1:4747' } });
       assert.equal(res.status, 200);

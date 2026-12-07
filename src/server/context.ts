@@ -5,7 +5,7 @@ import type { Store } from './db.js';
 
 /** 기능 모듈(jobs, profile 등)이 받는 공용 의존성. */
 export interface AppContext {
-  config: Pick<Config, 'host' | 'token' | 'dataDir'>;
+  config: Pick<Config, 'host' | 'account' | 'dataDir'>;
   store: Store;
   /** 기능 모듈이 자기 테이블을 만들고 쓰는 DB 연결 */
   db: DatabaseSync;

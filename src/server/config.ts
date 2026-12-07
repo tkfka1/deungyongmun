@@ -1,5 +1,5 @@
 // 실행 옵션: 명령줄 인자 > 환경변수 > 기본값.
-import { randomBytes } from 'node:crypto';
+import { randomBytes, scryptSync } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -11,7 +11,6 @@ export interface CliOptions {
   host?: string;
   port?: number;
   dataDir?: string;
-  token?: string;
   help?: boolean;
   version?: boolean;
 }
@@ -20,10 +19,20 @@ export interface Config {
   host: string;
   port: number;
   dataDir: string;
-  /** null이면 인증 없이 연다 (루프백 전용일 때만). */
-  token: string | null;
-  /** 토큰 파일을 새로 만들었으면 true. */
-  tokenGenerated: boolean;
+  account: Account | null;
+  passwordFile: string | null;
+}
+
+export interface Account {
+  username: string;
+  salt: Buffer;
+  passwordHash: Buffer;
+  sessionKey: Buffer;
+}
+
+export function makeAccount(username: string, password: string): Account {
+  const salt = randomBytes(16);
+  return { username, salt, passwordHash: scryptSync(password, salt, 32), sessionKey: randomBytes(32) };
 }
 
 export const HELP = `등용문 (deungyongmun): 로컬 AI 이력서 작업실
@@ -33,10 +42,11 @@ export const HELP = `등용문 (deungyongmun): 로컬 AI 이력서 작업실
 
 옵션:
   --host <주소>      접속을 받을 주소 (기본 ${DEFAULT_HOST}, 환경변수 HOST)
-                     0.0.0.0 처럼 외부에 열면 접속 토큰이 필수입니다.
+                     루프백 주소 이외에는 아이디와 비밀번호가 필요합니다.
   --port <번호>      포트 (기본 ${DEFAULT_PORT}, 환경변수 PORT)
   --data-dir <경로>  데이터 저장 위치 (기본 ~/.deungyongmun, 환경변수 DYM_DATA_DIR)
-  --token <값>       접속 토큰을 직접 지정 (환경변수 DYM_TOKEN). 없으면 자동 생성
+  DYM_USERNAME      로그인 아이디 (기본 admin)
+  DYM_PASSWORD_FILE  비밀번호 파일 (기본 데이터 폴더의 auth-password, 최초 실행 시 생성)
   -h, --help         도움말
   -v, --version      버전
 `;
@@ -64,9 +74,6 @@ export function parseArgs(argv: string[]): CliOptions {
       }
       case '--data-dir':
         opts.dataDir = value();
-        break;
-      case '--token':
-        opts.token = value();
         break;
       case '-h':
       case '--help':
@@ -96,23 +103,16 @@ export function ensureDataDir(dir: string): void {
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
 }
 
-const MIN_TOKEN_LENGTH = 16;
-
-/** 외부에 열 때 쓸 토큰을 정한다. 지정값이 없으면 데이터 폴더에 저장된 토큰을 쓰거나 새로 만든다. */
-function resolveToken(dataDir: string, explicit: string | undefined): { token: string; generated: boolean } {
-  if (explicit) {
-    if (explicit.length < MIN_TOKEN_LENGTH) throw new Error(`접속 토큰은 ${MIN_TOKEN_LENGTH}자 이상이어야 합니다.`);
-    return { token: explicit, generated: false };
+function readPassword(dataDir: string, configuredFile: string | undefined): { password: string; passwordFile: string } {
+  const passwordFile = configuredFile ? resolve(configuredFile) : join(dataDir, 'auth-password');
+  if (!configuredFile && !existsSync(passwordFile)) {
+    writeFileSync(passwordFile, randomBytes(24).toString('base64url') + '\n', { mode: 0o600, flag: 'wx' });
   }
-  const file = join(dataDir, 'auth-token');
-  if (existsSync(file)) {
-    const saved = readFileSync(file, 'utf8').trim();
-    if (saved.length >= MIN_TOKEN_LENGTH) return { token: saved, generated: false };
-  }
-  const token = randomBytes(24).toString('base64url');
-  writeFileSync(file, token + '\n', { mode: 0o600 });
-  chmodSync(file, 0o600);
-  return { token, generated: true };
+  const password = readFileSync(passwordFile, 'utf8').replace(/\r?\n$/, '');
+  if (password.length < 12 || password.length > 256 || !password.trim()) throw new Error('비밀번호 파일에 12~256자의 비밀번호를 한 줄로 저장하세요.');
+  if (/[\r\n]/.test(password)) throw new Error('비밀번호 파일에는 비밀번호 한 줄만 저장하세요.');
+  chmodSync(passwordFile, 0o600);
+  return { password, passwordFile };
 }
 
 export function resolveConfig(opts: CliOptions, env: NodeJS.ProcessEnv = process.env): Config {
@@ -125,11 +125,11 @@ export function resolveConfig(opts: CliOptions, env: NodeJS.ProcessEnv = process
   const dataDir = resolve(opts.dataDir ?? env.DYM_DATA_DIR ?? defaultDataDir());
   ensureDataDir(dataDir);
 
-  const explicitToken = opts.token ?? env.DYM_TOKEN;
-  // 루프백이라도 토큰을 직접 지정하면 인증을 켠다.
-  if (isLoopbackHost(host) && !explicitToken) {
-    return { host, port, dataDir, token: null, tokenGenerated: false };
+  if (isLoopbackHost(host) && !env.DYM_USERNAME && !env.DYM_PASSWORD_FILE) {
+    return { host, port, dataDir, account: null, passwordFile: null };
   }
-  const { token, generated } = resolveToken(dataDir, explicitToken);
-  return { host, port, dataDir, token, tokenGenerated: generated };
+  const username = env.DYM_USERNAME ?? 'admin';
+  if (!/^[a-zA-Z0-9._-]{1,64}$/.test(username)) throw new Error('DYM_USERNAME에는 영문자, 숫자, 점, 밑줄, 하이픈을 쓸 수 있습니다.');
+  const { password, passwordFile } = readPassword(dataDir, env.DYM_PASSWORD_FILE);
+  return { host, port, dataDir, account: makeAccount(username, password), passwordFile };
 }

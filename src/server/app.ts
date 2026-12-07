@@ -62,7 +62,7 @@ const CSP = [
 ].join('; ');
 
 export interface AppDeps {
-  config: Pick<Config, 'host' | 'token' | 'dataDir'>;
+  config: Pick<Config, 'host' | 'account' | 'dataDir'>;
   store: Store;
   pdf: Pick<PdfRenderer, 'render'>;
   ai: AiService;
@@ -90,11 +90,11 @@ export function createApp({ config, store, pdf, ai, webDir = join(packageRoot(),
     c.header('Referrer-Policy', 'same-origin');
     c.header('Content-Security-Policy', CSP);
   });
-  app.use('*', authMiddleware({ bindHost: config.host, token: config.token }));
+  app.use('*', authMiddleware({ bindHost: config.host, account: config.account }));
 
-  const login = loginRoutes(config.token);
+  const login = loginRoutes(config.account);
   app.get('/login', login.get);
-  app.post('/login', login.post);
+  app.post('/login', login.limit, login.post);
 
   const api = new Hono();
   api.use('*', bodyLimit({ maxSize: 1024 * 1024, onError: (c) => c.json({ error: '요청이 너무 큽니다.' }, 413) }));
@@ -105,7 +105,7 @@ export function createApp({ config, store, pdf, ai, webDir = join(packageRoot(),
     return next();
   });
 
-  api.get('/info', (c) => c.json({ name: 'deungyongmun', version: packageVersion(), host: config.host, auth: !!config.token, dataDir: config.dataDir }));
+  api.get('/info', (c) => c.json({ name: 'deungyongmun', version: packageVersion(), host: config.host, auth: !!config.account, dataDir: config.dataDir }));
 
   api.get('/resumes', (c) => c.json(store.listResumes()));
 

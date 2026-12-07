@@ -83,7 +83,7 @@ function reset(onboarding = false) {
   store.seedIfEmpty();
   // claude CLI가 설치된 것처럼 보이게 하고 켜 둔다. 실제 실행은 FakeAi.complete가 대신한다.
   const ai = new FakeAi(store.db, (command) => (command === 'claude' ? '/usr/bin/claude' : null));
-  const config = { host: '127.0.0.1', token: null, dataDir };
+  const config = { host: '127.0.0.1', account: null, dataDir };
   const oldHub = hub;
   hub = new ProfileHub({ config, store, pdf, ai, createApp: (s) => createApp({ config, store: s, pdf, ai }) });
   app = hub.root();

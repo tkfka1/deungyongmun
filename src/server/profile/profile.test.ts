@@ -30,7 +30,7 @@ function setup(ai: AiService = { complete: async () => ({ text: '', providerId: 
   dirs.push(dataDir);
   const store = Store.open(dataDir);
   store.seedIfEmpty();
-  const app = createApp({ config: { host: '127.0.0.1', token: null, dataDir }, store, pdf: fakePdf, ai, features: [profileModule] });
+  const app = createApp({ config: { host: '127.0.0.1', account: null, dataDir }, store, pdf: fakePdf, ai, features: [profileModule] });
   const host = '127.0.0.1:4747';
   const req = (path: string, init: RequestInit = {}) => app.request(`http://${host}${path}`, { ...init, headers: { host, ...init.headers } });
   const post = (path: string, body: unknown) => req(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });

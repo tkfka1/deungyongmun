@@ -154,7 +154,7 @@ describe('ai routes', () => {
       return { text: reply, providerId: 'fake', model: null };
     },
   };
-  const app = createApp({ config: { host: '127.0.0.1', token: null, dataDir }, store, pdf: { render: async () => Buffer.from('') }, ai });
+  const app = createApp({ config: { host: '127.0.0.1', account: null, dataDir }, store, pdf: { render: async () => Buffer.from('') }, ai });
   const req = (path: string, body?: unknown) =>
     app.request(`http://127.0.0.1:4747${path}`, {
       method: body === undefined ? 'GET' : 'POST',

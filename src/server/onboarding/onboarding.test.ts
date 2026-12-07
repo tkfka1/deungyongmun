@@ -25,7 +25,7 @@ function setup() {
   const store = Store.open(dataDir);
   store.seedIfEmpty();
   const app = createApp({
-    config: { host: '127.0.0.1', token: null, dataDir },
+    config: { host: '127.0.0.1', account: null, dataDir },
     store,
     pdf: { render: async () => Buffer.from('') },
     ai: { complete: async () => ({ text: '', providerId: 'fake', model: null }) },

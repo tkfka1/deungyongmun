@@ -67,7 +67,7 @@ const cleanName = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, 20)
 const cleanColor = (v: unknown): ProfileColor | null => (PROFILE_COLORS.includes(v as ProfileColor) ? (v as ProfileColor) : null);
 
 export interface HubDeps {
-  config: Pick<Config, 'host' | 'token' | 'dataDir'>;
+  config: Pick<Config, 'host' | 'account' | 'dataDir'>;
   /** 기본 프로필의 저장소 (데이터 폴더의 원래 DB) */
   store: Store;
   pdf: Pick<PdfRenderer, 'render'>;
@@ -194,7 +194,6 @@ export class ProfileHub {
       c.header('X-Content-Type-Options', 'nosniff');
       c.header('Referrer-Policy', 'same-origin');
     });
-    api.use('*', authMiddleware({ bindHost: config.host, token: config.token }));
 
     api.get('/', (c) => {
       const current = this.verify(getCookie(c, PROFILE_COOKIE));
@@ -281,6 +280,7 @@ export class ProfileHub {
       return c.body(null, 204);
     });
 
+    app.use('*', authMiddleware({ bindHost: config.host, account: config.account }));
     app.route('/api/profiles', api);
 
     // 그 밖의 API는 고른 프로필의 앱이 받는다. 프로필을 고르지 않았으면 409로 알려 주고 화면이 고르기로 보낸다.

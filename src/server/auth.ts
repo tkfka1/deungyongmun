@@ -1,17 +1,28 @@
 // 접속 보호.
 // 1) 루프백으로 열면: Host 헤더가 localhost 계열이어야 한다 (DNS 리바인딩 차단).
-// 2) 토큰이 있으면: 쿠키나 Bearer 토큰이 맞아야 한다.
+// 2) 계정 인증이 켜져 있으면 서명한 세션 쿠키를 확인한다.
 // 3) 값을 바꾸는 요청은 Origin이 같은 주소여야 한다 (다른 사이트에서 보낸 요청 차단).
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
+import { bodyLimit } from 'hono/body-limit';
 import type { Context, MiddlewareHandler } from 'hono';
 import { getCookie, setCookie } from 'hono/cookie';
 import { escapeHtml } from '../shared/render.js';
-import { isLoopbackHost } from './config.js';
+import { isLoopbackHost, type Account } from './config.js';
 
 export const SESSION_COOKIE = 'dym_session';
 
-function sessionValue(token: string): string {
-  return createHash('sha256').update(`deungyongmun-session:${token}`).digest('base64url');
+const SESSION_SECONDS = 60 * 60 * 24 * 7;
+const scryptAsync = promisify(scrypt);
+
+function signature(key: Buffer, payload: string): string {
+  return createHmac('sha256', key).update(payload).digest('base64url');
+}
+
+function newSession(account: Account): string {
+  const expires = Math.floor(Date.now() / 1000) + SESSION_SECONDS;
+  const payload = `${expires}.${randomBytes(24).toString('base64url')}`;
+  return `${payload}.${signature(account.sessionKey, payload)}`;
 }
 
 function safeEqual(a: string, b: string): boolean {
@@ -30,18 +41,17 @@ const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 export interface AuthOptions {
   bindHost: string;
-  token: string | null;
+  account: Account | null;
 }
 
-function isAuthenticated(c: Context, token: string): boolean {
+function isAuthenticated(c: Context, account: Account): boolean {
   const cookie = getCookie(c, SESSION_COOKIE);
-  if (cookie && safeEqual(cookie, sessionValue(token))) return true;
-  const header = c.req.header('authorization');
-  if (header?.startsWith('Bearer ') && safeEqual(header.slice(7), token)) return true;
-  return false;
+  if (!cookie || !/^\d{10}\.[a-zA-Z0-9_-]{32}\.[a-zA-Z0-9_-]{43}$/.test(cookie)) return false;
+  const [expires, nonce, sig] = cookie.split('.') as [string, string, string];
+  return Number(expires) > Date.now() / 1000 && safeEqual(sig, signature(account.sessionKey, `${expires}.${nonce}`));
 }
 
-export function authMiddleware({ bindHost, token }: AuthOptions): MiddlewareHandler {
+export function authMiddleware({ bindHost, account }: AuthOptions): MiddlewareHandler {
   const loopbackOnly = isLoopbackHost(bindHost);
   return async (c, next) => {
     const hostHeader = c.req.header('host') ?? '';
@@ -65,11 +75,11 @@ export function authMiddleware({ bindHost, token }: AuthOptions): MiddlewareHand
       }
     }
 
-    if (!token) return next();
+    if (!account) return next();
 
     const path = c.req.path;
     if (path === '/login') return next();
-    if (isAuthenticated(c, token)) return next();
+    if (isAuthenticated(c, account)) return next();
 
     if (path.startsWith('/api/')) return c.json({ error: '로그인이 필요합니다.' }, 401);
     return c.redirect('/login');
@@ -79,36 +89,65 @@ export function authMiddleware({ bindHost, token }: AuthOptions): MiddlewareHand
 const LOGIN_PAGE = (message: string) => `<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>등용문 로그인</title>
-<style>body{font-family:system-ui,'Noto Sans KR',sans-serif;display:grid;place-items:center;height:100vh;margin:0;background:#f3f4f6}
-form{background:#fff;padding:28px;border-radius:12px;box-shadow:0 2px 12px rgba(0,0,0,.08);width:320px}
-h1{font-size:18px;margin:0 0 12px}input{width:100%;padding:10px;border:1px solid #d1d5db;border-radius:8px;box-sizing:border-box}
-button{margin-top:12px;width:100%;padding:10px;border:0;border-radius:8px;background:#0f766e;color:#fff;font-size:14px}
-p{color:#b91c1c;font-size:13px;min-height:1em}</style></head>
-<body><form method="post" action="/login"><h1>등용문</h1>
-<input name="token" type="password" placeholder="접속 토큰" autocomplete="current-password" autofocus>
-<p>${escapeHtml(message)}</p><button type="submit">들어가기</button></form></body></html>`;
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,sans-serif;margin:0;background:#13100f;color:#faf6f2;min-height:100vh;display:grid;place-items:center;padding:20px}
+main{width:min(100%,380px);background:#201b19;border:1px solid #51453f;border-radius:14px;padding:28px}h1{margin:0 0 24px;font-size:26px}
+form{display:grid;gap:10px}label{font-size:14px;font-weight:600}input,button{width:100%;min-height:44px;border-radius:7px;font:inherit;padding:10px 12px}
+input{color:inherit;background:#171412;border:1px solid #796d66;margin-bottom:6px}button{margin-top:8px;background:#a82d23;color:#fff;border:0;cursor:pointer;font-weight:700}
+:focus-visible{outline:2px solid #ffab92;outline-offset:3px}.error{margin:0;color:#ffbbac;font-size:14px}
+</style></head>
+<body><main><h1>등용문 로그인</h1><form method="post" action="/login">
+<label for="login-username">아이디</label>
+<input id="login-username" name="username" autocomplete="username" maxlength="64" required>
+<label for="login-password">비밀번호</label>
+<input id="login-password" name="password" type="password" autocomplete="current-password" maxlength="256" required>
+${message ? `<p class="error" role="alert">${escapeHtml(message)}</p>` : ''}
+<button type="submit">로그인</button>
+</form></main></body></html>`;
 
-/** 로그인 폼을 열고 POST로 접속 토큰을 제출한다. */
-export function loginRoutes(token: string | null) {
-  const accept = (c: Context, candidate: string | undefined) => {
-    if (!token) return c.redirect('/');
-    if (candidate && safeEqual(candidate, token)) {
-      setCookie(c, SESSION_COOKIE, sessionValue(token), {
-        httpOnly: true,
-        sameSite: 'Strict',
-        path: '/',
-        secure: c.req.header('x-forwarded-proto') === 'https' || c.req.url.startsWith('https:'),
-        maxAge: 60 * 60 * 24 * 30,
-      });
-      return c.redirect('/');
-    }
-    return c.html(LOGIN_PAGE(candidate ? '토큰이 맞지 않습니다.' : ''), candidate ? 401 : 200);
-  };
+export function loginRoutes(account: Account | null) {
+  // 이 서비스의 로그인 계정은 하나다. 프록시에서 전달한 IP 헤더는 제한 키로 쓰지 않는다.
+  let attempts = 0;
+  let retryAt = 0;
+  function page(c: Context, message = '', status: 200 | 401 | 429 = 200) {
+    c.header('Cache-Control', 'no-store');
+    return c.html(LOGIN_PAGE(message), status);
+  }
+
   return {
-    get: (c: Context) => accept(c, undefined),
+    limit: bodyLimit({ maxSize: 4096 }),
+    get: (c: Context) => (account ? page(c) : c.redirect('/')),
     post: async (c: Context) => {
+      if (!account) return c.redirect('/');
       const body = await c.req.parseBody();
-      return accept(c, typeof body.token === 'string' ? body.token : undefined);
+      const username = typeof body.username === 'string' ? body.username : '';
+      const password = typeof body.password === 'string' ? body.password : '';
+      const now = Date.now();
+      if (now >= retryAt) {
+        attempts = 0;
+        retryAt = now + 60_000;
+      }
+      if (attempts >= 8) {
+        c.header('Retry-After', String(Math.ceil((retryAt - now) / 1000)));
+        return page(c, '로그인 시도가 너무 많습니다. 잠시 뒤 다시 시도해 주세요.', 429);
+      }
+      attempts++;
+      if (password.length <= 256 && username.length <= 64) {
+        const hash = (await scryptAsync(password, account.salt, 32)) as Buffer;
+        if (timingSafeEqual(hash, account.passwordHash) && safeEqual(username, account.username)) {
+          attempts = 0;
+          setCookie(c, SESSION_COOKIE, newSession(account), {
+            httpOnly: true,
+            sameSite: 'Strict',
+            path: '/',
+            secure: c.req.header('x-forwarded-proto') === 'https' || c.req.url.startsWith('https:'),
+            maxAge: SESSION_SECONDS,
+          });
+          c.header('Cache-Control', 'no-store');
+          return c.redirect('/');
+        }
+      }
+      return page(c, '아이디 또는 비밀번호가 올바르지 않습니다.', 401);
     },
   };
 }
