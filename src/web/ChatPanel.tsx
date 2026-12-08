@@ -57,6 +57,7 @@ export function ChatPanel({ ws }: { ws: Workspace }) {
   const [models, setModels] = useState<Record<string, string>>({});
   const [modelDialog, setModelDialog] = useState(false);
   const [modelDraft, setModelDraft] = useState('');
+  const [customModel, setCustomModel] = useState(false);
   const [modelList, setModelList] = useState<Awaited<ReturnType<typeof aiApi.models>> | null>(null);
   const [modelError, setModelError] = useState<string | null>(null);
   const selectedModel = models[chosen] || undefined;
@@ -66,7 +67,10 @@ export function ChatPanel({ ws }: { ws: Workspace }) {
     let active = true;
     void aiApi.models(chosen).then(
       (result) => {
-        if (active) setModelList(result);
+        if (active) {
+          setModelList(result);
+          setCustomModel(result.custom && (!result.options.length || (!!selectedModel && !result.options.some((item) => item.id === selectedModel))));
+        }
       },
       (err: Error) => {
         if (active) setModelError(err.message);
@@ -75,7 +79,7 @@ export function ChatPanel({ ws }: { ws: Workspace }) {
     return () => {
       active = false;
     };
-  }, [chosen, modelDialog]);
+  }, [chosen, modelDialog, selectedModel]);
 
   const root = useRef<HTMLElement>(null);
   const log = useRef<HTMLDivElement>(null);
@@ -366,7 +370,7 @@ export function ChatPanel({ ws }: { ws: Workspace }) {
             <label className="hk-label" htmlFor="chat-model">
               모델
             </label>
-            {modelList.custom ? (
+            {customModel ? (
               <input
                 id="chat-model"
                 className="hk-input"
@@ -386,6 +390,18 @@ export function ChatPanel({ ws }: { ws: Workspace }) {
                   ))}
                 </select>
               </div>
+            )}
+            {modelList.custom && modelList.options.length > 0 && (
+              <button
+                className="hk-btn hk-btn--ghost hk-btn--sm"
+                type="button"
+                onClick={() => {
+                  if (customModel && !modelList.options.some((option) => option.id === modelDraft)) setModelDraft('');
+                  setCustomModel(!customModel);
+                }}
+              >
+                {customModel ? '모델 목록 보기' : '모델 ID 직접 입력'}
+              </button>
             )}
             <p className="hk-help">이 채팅에서 보낼 요청에 적용됩니다.</p>
           </div>

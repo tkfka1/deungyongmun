@@ -136,16 +136,13 @@ test.describe('AI 수정 제안', () => {
 });
 
 test('채팅에서 선택한 모델을 요청에 전달한다', async ({ app, page }) => {
-  await page.route('**/api/ai/providers/claude/models', (route) =>
-    route.fulfill({ json: { current: 'auto', options: [{ id: 'sample-model', label: '샘플 모델' }], custom: false } }),
-  );
   await app.open();
   await page.getByRole('button', { name: 'AI 모델: 기본 모델' }).click();
-  await app.dialog.getByLabel('모델', { exact: true }).selectOption('sample-model');
+  await app.dialog.getByLabel('모델', { exact: true }).selectOption('haiku');
   await app.dialog.getByRole('button', { name: '적용' }).click();
   await app.chatInput.fill('문장을 확인해 줘');
   const sent = page.waitForRequest((req) => req.url().endsWith('/chat') && req.method() === 'POST');
   await page.getByRole('button', { name: '보내기' }).click();
-  expect((await sent).postDataJSON()).toMatchObject({ model: 'sample-model', providerId: 'claude' });
+  expect((await sent).postDataJSON()).toMatchObject({ model: 'haiku', providerId: 'claude' });
   await expect(page.locator('.hk-msg--assistant').last()).toBeVisible();
 });

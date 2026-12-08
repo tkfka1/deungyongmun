@@ -4,6 +4,7 @@ import { delimiter, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { listAcpModels, runAcp } from './acp.js';
 import { buildCliArgs, findPreset, PRESETS, type ProviderPreset } from './catalog.js';
+import { apiModels, cliModels } from './modelCatalog.js';
 import { runHeadless } from './headless.js';
 import { runAnthropic, runGemini, runOpenAiCompatible } from './http.js';
 import { AiNotConfiguredError, type AiService, type CompletionRequest, type CompletionResult } from './types.js';
@@ -170,11 +171,16 @@ export class AiManager implements AiService {
 
   async models(id: string) {
     const { preset, setting } = this.resolveProvider(id);
+    const current = setting.model ?? preset.defaultModel ?? null;
     if (preset.kind !== 'acp') {
-      return { current: setting.model ?? preset.defaultModel ?? null, options: [], custom: preset.kind === 'api' || !!preset.modelArgs };
+      const custom = preset.kind === 'api' || !!preset.modelArgs;
+      const list = preset.kind === 'api' ? apiModels(preset, setting.baseUrl ?? preset.baseUrl ?? '', setting.apiKey) : cliModels(preset, childEnv());
+      const options: { id: string; label: string }[] = await list.catch(() => []);
+      if (current && !options.some((item) => item.id === current)) options.unshift({ id: current, label: current });
+      return { current, options, custom };
     }
     const result = await listAcpModels({ command: preset.command!, args: preset.args ?? [], env: childEnv(), timeoutMs: 12_000 });
-    return { ...result, custom: false };
+    return { ...result, current: current ?? result.current, custom: false };
   }
 
   async complete(req: CompletionRequest): Promise<CompletionResult> {

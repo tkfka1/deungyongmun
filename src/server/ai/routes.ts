@@ -1,3 +1,4 @@
+import { isModelId } from './modelCatalog.js';
 import type { Coverage } from '../../shared/coverage.js';
 import { reviewCoverage } from './coverage.js';
 // AI 연결 설정, 채팅, 수정 제안. /api/ai 아래에 붙는다.
@@ -236,7 +237,7 @@ export function createAiRoutes(ctx: AppContext): Hono {
     if (!message) return c.json({ error: '메시지를 입력하세요.' }, 400);
     const jobId = typeof body.jobId === 'string' && body.jobId ? body.jobId : null;
     const providerId = typeof body.providerId === 'string' && body.providerId ? body.providerId : undefined;
-    if (body.model !== undefined && (typeof body.model !== 'string' || !/^[\w][\w./:@+ -]{0,127}$/.test(body.model))) {
+    if (body.model !== undefined && !isModelId(body.model)) {
       return c.json({ error: '모델 이름을 확인해 주세요.' }, 400);
     }
     const model = typeof body.model === 'string' ? body.model : undefined;
