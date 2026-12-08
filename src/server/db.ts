@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { Annotation, Resume, ResumeRecord } from '../shared/resume.js';
+import { DOCUMENT_TYPES, RESUME_TYPE, type Annotation, type Resume, type ResumeRecord } from '../shared/resume.js';
 import { sampleResume } from '../shared/sample.js';
 
 interface ResumeRow {
@@ -10,6 +10,7 @@ interface ResumeRow {
   title: string;
   data: string;
   updated_at: string;
+  document_type: string;
 }
 
 interface AnnotationRow {
@@ -23,6 +24,7 @@ interface AnnotationRow {
 const toRecord = (r: ResumeRow): ResumeRecord => ({
   id: r.id,
   title: r.title,
+  documentType: r.document_type,
   data: JSON.parse(r.data) as Resume,
   updatedAt: r.updated_at,
 });
@@ -48,8 +50,10 @@ export class Store {
         id TEXT PRIMARY KEY,
         title TEXT NOT NULL,
         data TEXT NOT NULL,
-        updated_at TEXT NOT NULL
+        updated_at TEXT NOT NULL,
+        document_type TEXT NOT NULL DEFAULT '이력서'
       );
+      CREATE TABLE IF NOT EXISTS document_types (name TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS annotations (
         id TEXT PRIMARY KEY,
         resume_id TEXT NOT NULL REFERENCES resumes(id) ON DELETE CASCADE,
@@ -59,6 +63,20 @@ export class Store {
         UNIQUE (resume_id, item_id)
       );
     `);
+    if (!this.db.prepare("SELECT 1 FROM pragma_table_info('resumes') WHERE name = 'document_type'").get()) {
+      this.db.exec("ALTER TABLE resumes ADD COLUMN document_type TEXT NOT NULL DEFAULT '이력서'");
+    }
+  }
+
+  documentTypes(): string[] {
+    const custom = this.db.prepare('SELECT name FROM document_types ORDER BY rowid').all() as { name: string }[];
+    return [...DOCUMENT_TYPES, ...custom.map(({ name }) => name)];
+  }
+
+  addDocumentType(name: string): boolean {
+    if (this.documentTypes().includes(name)) return false;
+    this.db.prepare('INSERT INTO document_types (name) VALUES (?)').run(name);
+    return true;
   }
 
   static open(dataDir: string): Store {
@@ -75,8 +93,8 @@ export class Store {
   }
 
   listResumes(): Omit<ResumeRecord, 'data'>[] {
-    const rows = this.db.prepare('SELECT id, title, updated_at FROM resumes ORDER BY updated_at DESC').all() as unknown as ResumeRow[];
-    return rows.map((r) => ({ id: r.id, title: r.title, updatedAt: r.updated_at }));
+    const rows = this.db.prepare('SELECT id, title, updated_at, document_type FROM resumes ORDER BY updated_at DESC').all() as unknown as ResumeRow[];
+    return rows.map((r) => ({ id: r.id, title: r.title, documentType: r.document_type, updatedAt: r.updated_at }));
   }
 
   getResume(id: string): ResumeRecord | null {
@@ -84,17 +102,21 @@ export class Store {
     return row ? toRecord(row) : null;
   }
 
-  createResume(title: string, data: Resume): ResumeRecord {
+  createResume(title: string, data: Resume, documentType: string = RESUME_TYPE): ResumeRecord {
     const id = randomUUID();
     const now = new Date().toISOString();
-    this.db.prepare('INSERT INTO resumes (id, title, data, updated_at) VALUES (?, ?, ?, ?)').run(id, title, JSON.stringify(data), now);
-    return { id, title, data, updatedAt: now };
+    this.db
+      .prepare('INSERT INTO resumes (id, title, data, updated_at, document_type) VALUES (?, ?, ?, ?, ?)')
+      .run(id, title, JSON.stringify(data), now, documentType);
+    return { id, title, data, documentType, updatedAt: now };
   }
 
-  updateResume(id: string, title: string, data: Resume): ResumeRecord | null {
+  updateResume(id: string, title: string, data: Resume, documentType?: string): ResumeRecord | null {
     const now = new Date().toISOString();
-    const res = this.db.prepare('UPDATE resumes SET title = ?, data = ?, updated_at = ? WHERE id = ?').run(title, JSON.stringify(data), now, id);
-    return res.changes ? { id, title, data, updatedAt: now } : null;
+    const row = this.db
+      .prepare('UPDATE resumes SET title = ?, data = ?, updated_at = ?, document_type = COALESCE(?, document_type) WHERE id = ? RETURNING *')
+      .get(title, JSON.stringify(data), now, documentType ?? null, id) as ResumeRow | undefined;
+    return row ? toRecord(row) : null;
   }
 
   listAnnotations(resumeId: string): Annotation[] {

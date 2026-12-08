@@ -75,7 +75,7 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
 
       /** 가장 최근에 고친 이력서 */
       const latestResume = (): { id: string; data: Resume } | null => {
-        const first = ctx.store.listResumes()[0];
+        const first = ctx.store.listResumes().find((record) => record.documentType === '이력서');
         const r = first ? ctx.store.getResume(first.id) : null;
         return r ? { id: r.id, data: r.data } : null;
       };
@@ -316,7 +316,7 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
 
           const source = db
             .prepare(
-              `SELECT id FROM resumes WHERE data <> ?
+              `SELECT id FROM resumes WHERE document_type = '이력서' AND data <> ?
              AND NOT EXISTS (SELECT 1 FROM job_resumes WHERE resume_id = resumes.id)
              ORDER BY updated_at DESC, id LIMIT 1`,
             )

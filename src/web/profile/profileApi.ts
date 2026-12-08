@@ -30,11 +30,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 const enc = encodeURIComponent;
 
 export const profileApi = {
-  create: (title: string, data?: Resume) => request<ResumeRecord>('/api/editor/resumes', { method: 'POST', body: JSON.stringify({ title, data }) }),
+  documentTypes: () => request<string[]>('/api/editor/document-types'),
+  addDocumentType: (name: string) => request<string[]>('/api/editor/document-types', { method: 'POST', body: JSON.stringify({ name }) }),
+  create: (title: string, data?: Resume, documentType?: string) =>
+    request<ResumeRecord>('/api/editor/resumes', { method: 'POST', body: JSON.stringify({ title, data, documentType }) }),
   duplicate: (id: string, title?: string) =>
     request<ResumeRecord>(`/api/editor/resumes/${enc(id)}/duplicate`, { method: 'POST', body: JSON.stringify({ title }) }),
   remove: (id: string) => request<void>(`/api/editor/resumes/${enc(id)}`, { method: 'DELETE' }),
-  save: (id: string, title: string, data: Resume) => request<ResumeRecord>(`/api/resumes/${enc(id)}`, { method: 'PUT', body: JSON.stringify({ title, data }) }),
+  save: (id: string, title: string, data: Resume, documentType?: string) =>
+    request<ResumeRecord>(`/api/resumes/${enc(id)}`, { method: 'PUT', body: JSON.stringify({ title, data, documentType }) }),
   importText: (text: string) => request<{ data: Resume }>('/api/editor/import/text', { method: 'POST', body: JSON.stringify({ text }) }),
   importJson: (data: unknown) => request<{ data: Resume }>('/api/editor/import/json', { method: 'POST', body: JSON.stringify({ data }) }),
   async exportJson(id: string): Promise<void> {

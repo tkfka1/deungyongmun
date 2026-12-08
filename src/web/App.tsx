@@ -108,7 +108,7 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
     if (!resumeWorkbench && route.page !== 'home') return;
     reloadList().then((rs) => {
       const want = route.page === 'resume' && route.sub && rs.some((r) => r.id === route.sub) ? route.sub : null;
-      const keep = want ?? (record && rs.some((r) => r.id === record.id) ? record.id : rs[0]?.id);
+      const keep = want ?? (record && rs.some((r) => r.id === record.id) ? record.id : (rs.find((r) => r.documentType === '이력서') ?? rs[0])?.id);
       if (keep) selectResume(keep);
     });
   }, [route.page, route.sub, resumeWorkbench]);

@@ -1,10 +1,11 @@
 // 이력서 목록, 편집, 가져오기.
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
-import { validateResume, type Resume, type ResumeRecord } from '../../shared/resume.js';
+import { DOCUMENT_TYPES, RESUME_TYPE, validateResume, type Resume, type ResumeRecord } from '../../shared/resume.js';
 import { api, type ResumeSummary } from '../api';
 import { useDialogs } from '../ui/dialogs';
 import { Icon } from '../ui/Icon';
 import { toast, withHk } from '../ui/hk';
+import { FormDialog } from '../ui/FormDialog';
 import { ErrorBanner } from '../ui/parts';
 import { go, href } from '../ui/route';
 import { ImportPanel } from './ImportPanel';
@@ -13,6 +14,7 @@ import { ResumeEditor } from './ResumeEditor';
 
 interface Draft {
   title: string;
+  documentType: string;
   data: Resume;
 }
 
@@ -35,6 +37,11 @@ interface Props {
 export function ProfileView({ sub, onTitle }: Props) {
   const dialogs = useDialogs();
   const [list, setList] = useState<ResumeSummary[]>([]);
+  const [types, setTypes] = useState<string[]>([...DOCUMENT_TYPES]);
+  const [activeType, setActiveType] = useState<string>(RESUME_TYPE);
+  const [newType, setNewType] = useState<string | null>(null);
+  const [typeError, setTypeError] = useState<string | null>(null);
+  const [creatingType, setCreatingType] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -44,10 +51,12 @@ export function ProfileView({ sub, onTitle }: Props) {
   const root = useRef<HTMLElement>(null);
 
   const view: 'list' | 'import' | 'edit' | 'hidden' = sub === undefined ? 'hidden' : sub === null ? 'list' : sub === 'import' ? 'import' : 'edit';
+  const visibleDocs = list.filter((record) => record.documentType === activeType);
   const dirty = !!draft && snapshot(draft) !== saved;
 
   const refreshList = useCallback(async () => {
-    const rs = await api.resumes();
+    const [rs, documentTypes] = await Promise.all([api.resumes(), profileApi.documentTypes()]);
+    setTypes(documentTypes);
     setList(rs);
     return rs;
   }, []);
@@ -57,7 +66,7 @@ export function ProfileView({ sub, onTitle }: Props) {
     setError(null);
     try {
       const r = await api.resume(id);
-      const d = { title: r.title, data: r.data };
+      const d = { title: r.title, data: r.data, documentType: r.documentType };
       setDraft(d);
       setSaved(snapshot(d));
     } catch (e) {
@@ -68,10 +77,11 @@ export function ProfileView({ sub, onTitle }: Props) {
 
   /** 저장된 레코드를 바로 편집 화면으로 연다 (만들기, 복제, 가져오기 직후). */
   const openRecord = (r: ResumeRecord) => {
-    const d = { title: r.title, data: r.data };
+    const d = { title: r.title, data: r.data, documentType: r.documentType };
     setSelected(r.id);
     setDraft(d);
     setSaved(snapshot(d));
+    setActiveType(r.documentType);
     go('resume', `edit/${r.id}`);
   };
 
@@ -137,7 +147,7 @@ export function ProfileView({ sub, onTitle }: Props) {
     if (view === 'hidden' || !root.current) return;
     const el = root.current;
     withHk((hk) => hk.initMenus(el));
-  }, [view, list, selected]);
+  }, [view, list, selected, activeType]);
 
   const save = useCallback(async () => {
     if (!draft || !selected || saving) return;
@@ -154,10 +164,11 @@ export function ProfileView({ sub, onTitle }: Props) {
     setSaving(true);
     setError(null);
     try {
-      const r = await profileApi.save(selected, title, draft.data);
-      const d = { title: r.title, data: r.data };
+      const r = await profileApi.save(selected, title, draft.data, draft.documentType);
+      const d = { title: r.title, data: r.data, documentType: r.documentType };
       setDraft(d);
       setSaved(snapshot(d));
+      setActiveType(r.documentType);
       toast('변경 사항을 저장했습니다.');
       await refreshList();
     } catch (e) {
@@ -203,10 +214,10 @@ export function ProfileView({ sub, onTitle }: Props) {
   const createNew = () =>
     guarded(() =>
       run(async () => {
-        const r = await profileApi.create('새 이력서');
+        const r = await profileApi.create(`새 ${activeType}`, undefined, activeType);
         await refreshList();
         openRecord(r);
-        toast('새 이력서를 만들었습니다.');
+        toast(activeType === RESUME_TYPE ? '새 이력서를 만들었습니다.' : '새 문서를 만들었습니다.');
       }),
     );
 
@@ -297,7 +308,7 @@ export function ProfileView({ sub, onTitle }: Props) {
 
   return (
     <main id="main" className="dym-page dym-page--narrow" ref={root}>
-      {view === 'import' && <ImportPanel error={error} onError={setError} onSaved={(r) => void onImported(r)} />}
+      {view === 'import' && <ImportPanel documentType={activeType} error={error} onError={setError} onSaved={(r) => void onImported(r)} />}
 
       {view === 'list' && (
         <>
@@ -311,10 +322,69 @@ export function ProfileView({ sub, onTitle }: Props) {
                 가져오기
               </a>
               <button className="hk-btn hk-btn--primary" type="button" onClick={() => void createNew()}>
-                <Icon name="plus" small />새 이력서
+                <Icon name="plus" small />새 {activeType}
               </button>
             </div>
           </div>
+          <div className="hk-cluster" role="group" aria-label="문서 유형">
+            {types.map((type) => (
+              <button
+                key={type}
+                type="button"
+                className={`hk-btn hk-btn--sm ${activeType === type ? 'hk-btn--primary' : 'hk-btn--ghost'}`}
+                aria-pressed={activeType === type}
+                onClick={() => setActiveType(type)}
+              >
+                {type}
+              </button>
+            ))}
+            <button
+              className="hk-btn hk-btn--sm"
+              type="button"
+              onClick={() => {
+                setTypeError(null);
+                setNewType('');
+              }}
+            >
+              <Icon name="plus" small />
+              문서 탭 추가
+            </button>
+          </div>
+          <FormDialog
+            open={newType !== null}
+            title="문서 탭 추가"
+            submitLabel="추가"
+            busy={creatingType}
+            error={typeError}
+            onClose={() => setNewType(null)}
+            onSubmit={async (event) => {
+              event.preventDefault();
+              const name = newType?.trim();
+              if (creatingType) return;
+              if (!name) {
+                setTypeError('탭 이름을 입력해 주세요.');
+                return;
+              }
+              setCreatingType(true);
+              setTypeError(null);
+              try {
+                setTypes(await profileApi.addDocumentType(name));
+                setActiveType(name);
+                setNewType(null);
+              } catch (err) {
+                setTypeError((err as Error).message);
+              } finally {
+                setCreatingType(false);
+              }
+            }}
+          >
+            <div className="hk-field">
+              <label className="hk-label" htmlFor="pf-new-type">
+                탭 이름
+              </label>
+              <input id="pf-new-type" className="hk-input" required maxLength={20} value={newType ?? ''} onChange={(event) => setNewType(event.target.value)} />
+            </div>
+          </FormDialog>
           {error && <ErrorBanner message={error} onClose={() => setError(null)} />}
           {dirty && draft && selected && (
             <div className="hk-banner hk-banner--warning">
@@ -327,14 +397,14 @@ export function ProfileView({ sub, onTitle }: Props) {
               </div>
             </div>
           )}
-          {loaded && list.length === 0 ? (
+          {loaded && visibleDocs.length === 0 ? (
             <div className="hk-empty hk-panel">
               <Icon name="file" />
-              <h2 className="hk-empty__title">아직 이력서가 없습니다</h2>
+              <h2 className="hk-empty__title">{activeType === RESUME_TYPE ? '아직 이력서가 없습니다' : `아직 저장된 ${activeType} 문서가 없습니다`}</h2>
               <p className="hk-empty__desc">새로 만들거나 가져오세요.</p>
               <div className="hk-empty__actions">
                 <a className="hk-btn" href={href('resume', 'import')}>
-                  이력서 가져오기
+                  {activeType} 가져오기
                 </a>
               </div>
             </div>
@@ -342,9 +412,9 @@ export function ProfileView({ sub, onTitle }: Props) {
             <section className="hk-panel" aria-labelledby="pf-list-title">
               <div className="hk-panel__header">
                 <h2 className="hk-panel__title" id="pf-list-title">
-                  내 이력서
+                  {activeType === RESUME_TYPE ? '내 이력서' : activeType}
                 </h2>
-                {loaded && <span className="hk-text-ui hk-text-muted">{list.length}개</span>}
+                {loaded && <span className="hk-text-ui hk-text-muted">{visibleDocs.length}개</span>}
               </div>
               {!loaded ? (
                 <div className="hk-stack hk-gap-2" aria-hidden="true">
@@ -353,7 +423,7 @@ export function ProfileView({ sub, onTitle }: Props) {
                 </div>
               ) : (
                 <ul className="hk-list">
-                  {list.map((r) => (
+                  {visibleDocs.map((r) => (
                     <li key={r.id} className="hk-list__item">
                       <span className="hk-list__icon">
                         <Icon name="file" />
@@ -420,24 +490,44 @@ export function ProfileView({ sub, onTitle }: Props) {
               data={draft.data}
               onChange={(data) => setDraft((d) => d && { ...d, data })}
               head={
-                <div className="hk-field">
-                  <label className="hk-label" htmlFor="pf-title">
-                    이력서 이름
-                  </label>
-                  <input
-                    className="hk-input"
-                    id="pf-title"
-                    value={draft.title}
-                    maxLength={200}
-                    aria-describedby="pf-title-help"
-                    onChange={(e) => {
-                      const title = e.target.value;
-                      setDraft((d) => d && { ...d, title });
-                    }}
-                  />
-                  <p className="hk-help" id="pf-title-help">
-                    이력서 목록에서 구분하는 이름입니다. 예: 백엔드 지원용
-                  </p>
+                <div className="hk-stack">
+                  <div className="hk-field">
+                    <label className="hk-label" htmlFor="pf-document-type">
+                      문서 유형
+                    </label>
+                    <select
+                      id="pf-document-type"
+                      className="hk-select"
+                      value={draft.documentType}
+                      onChange={(event) => {
+                        const documentType = event.target.value;
+                        setDraft((d) => d && { ...d, documentType });
+                      }}
+                    >
+                      {types.map((type) => (
+                        <option key={type}>{type}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="hk-field">
+                    <label className="hk-label" htmlFor="pf-title">
+                      {draft.documentType === RESUME_TYPE ? '이력서 이름' : '문서 이름'}
+                    </label>
+                    <input
+                      className="hk-input"
+                      id="pf-title"
+                      value={draft.title}
+                      maxLength={200}
+                      aria-describedby="pf-title-help"
+                      onChange={(e) => {
+                        const title = e.target.value;
+                        setDraft((d) => d && { ...d, title });
+                      }}
+                    />
+                    <p className="hk-help" id="pf-title-help">
+                      목록에서 문서를 구분하는 이름입니다.
+                    </p>
+                  </div>
                 </div>
               }
             />

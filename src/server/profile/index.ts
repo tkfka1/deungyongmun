@@ -45,6 +45,15 @@ export const profileModule: FeatureModule = {
     const { store, db, ai } = ctx;
     const app = new Hono();
 
+    app.get('/document-types', (c) => c.json(store.documentTypes()));
+    app.post('/document-types', async (c) => {
+      const body = await readBody(c);
+      const name = typeof body?.name === 'string' ? body.name.trim() : '';
+      if (!name || name.length > 20 || /[\r\n]/.test(name)) return c.json({ error: '문서 탭 이름을 1~20자로 입력해 주세요.' }, 400);
+      if (!store.addDocumentType(name)) return c.json({ error: '같은 이름의 문서 탭이 있습니다.' }, 409);
+      return c.json(store.documentTypes(), 201);
+    });
+
     app.post('/resumes', async (c) => {
       const body = await readBody(c);
       const title = cleanTitle(body?.title);
@@ -57,7 +66,24 @@ export const profileModule: FeatureModule = {
         if (problem) return c.json({ error: problem }, 400);
         data = body.data as Resume;
       }
-      return c.json(store.createResume(title, data), 201);
+      const type = body?.documentType;
+      if (type !== undefined && (typeof type !== 'string' || !store.documentTypes().includes(type))) {
+        return c.json({ error: '문서 유형을 확인해 주세요.' }, 400);
+      }
+      if (type && type !== '이력서' && body?.data === undefined) {
+        data = {
+          ...data,
+          sections: [
+            {
+              id: 'document-body',
+              kind: 'custom',
+              title: type,
+              entries: [{ id: 'document-entry', title: '본문', text: { id: 'document-text', text: '' }, bullets: [] }],
+            },
+          ],
+        };
+      }
+      return c.json(store.createResume(title, data, type as string | undefined), 201);
     });
 
     app.post('/resumes/:id/duplicate', async (c) => {
@@ -65,7 +91,7 @@ export const profileModule: FeatureModule = {
       if (!src) return c.json({ error: NOT_FOUND }, 404);
       const body = await readBody(c);
       const title = cleanTitle(body?.title) ?? `${src.title} (복사본)`.slice(0, MAX_TITLE);
-      return c.json(store.createResume(title, structuredClone(src.data)), 201);
+      return c.json(store.createResume(title, structuredClone(src.data), src.documentType), 201);
     });
 
     app.delete('/resumes/:id', (c) => {

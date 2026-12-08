@@ -10,12 +10,13 @@ import { ApiError, profileApi } from './profileApi';
 const MAX_FILE = 900 * 1024;
 
 interface Props {
+  documentType: string;
   error: string | null;
   onError: (message: string | null) => void;
   onSaved: (record: ResumeRecord) => void;
 }
 
-export function ImportPanel({ error, onError, onSaved }: Props) {
+export function ImportPanel({ documentType, error, onError, onSaved }: Props) {
   const [text, setText] = useState('');
   const [preview, setPreview] = useState<Resume | null>(null);
   const [title, setTitle] = useState('');
@@ -27,7 +28,7 @@ export function ImportPanel({ error, onError, onSaved }: Props) {
 
   const showPreview = (data: Resume, fallbackTitle: string) => {
     setPreview(data);
-    setTitle(data.basics.name ? `${data.basics.name} 이력서` : fallbackTitle);
+    setTitle(data.basics.name ? `${data.basics.name} ${documentType}` : fallbackTitle);
   };
 
   const fromText = async () => {
@@ -36,7 +37,7 @@ export function ImportPanel({ error, onError, onSaved }: Props) {
     setAiMissing(null);
     try {
       const { data } = await profileApi.importText(text);
-      showPreview(data, '가져온 이력서');
+      showPreview(data, `가져온 ${documentType}`);
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) setAiMissing(e.message);
       else onError((e as Error).message);
@@ -66,7 +67,7 @@ export function ImportPanel({ error, onError, onSaved }: Props) {
       const rec = parsed as { version?: unknown; data?: unknown; title?: unknown };
       const data = rec && rec.version === undefined && rec.data ? rec.data : parsed;
       const res = await profileApi.importJson(data);
-      showPreview(res.data, file.name.replace(/\.json$/i, '') || '가져온 이력서');
+      showPreview(res.data, file.name.replace(/\.json$/i, '') || `가져온 ${documentType}`);
       if (typeof rec?.title === 'string' && rec.title.trim()) setTitle(rec.title.trim());
     } catch (e) {
       onError((e as Error).message);
@@ -81,7 +82,7 @@ export function ImportPanel({ error, onError, onSaved }: Props) {
     setBusy('save');
     onError(null);
     try {
-      onSaved(await profileApi.create(title.trim(), preview));
+      onSaved(await profileApi.create(title.trim(), preview, documentType));
     } catch (e) {
       onError((e as Error).message);
       setBusy(null);
@@ -92,9 +93,11 @@ export function ImportPanel({ error, onError, onSaved }: Props) {
     <>
       <div className="hk-page-header">
         <div className="hk-page-header__text">
-          <h1>이력서 가져오기</h1>
+          <h1>{documentType} 가져오기</h1>
           <p className="hk-page-header__desc">
-            {preview ? '가져온 내용을 확인하고 새 이력서로 저장합니다.' : '이력서 글을 붙여 넣거나, 등용문에서 내보낸 JSON 파일을 불러옵니다.'}
+            {preview
+              ? `가져온 내용을 확인하고 새 ${documentType}(으)로 저장합니다.`
+              : `${documentType} 내용을 붙여 넣거나, 등용문에서 내보낸 JSON 파일을 불러옵니다.`}
           </p>
         </div>
         <div className="hk-page-header__actions">
@@ -122,7 +125,7 @@ export function ImportPanel({ error, onError, onSaved }: Props) {
             )}
             <div className="hk-field">
               <label className="hk-label" htmlFor="imp-text">
-                이력서 내용
+                {documentType} 내용
               </label>
               <textarea
                 className="hk-textarea dym-tall"
@@ -193,11 +196,12 @@ export function ImportPanel({ error, onError, onSaved }: Props) {
         <>
           <section className="hk-panel" aria-labelledby="imp-save-title">
             <h2 className="hk-panel__title" id="imp-save-title">
-              새 이력서로 저장
+              새 {documentType}
+              {documentType === '이력서' ? '로' : ' 문서로'} 저장
             </h2>
             <div className="hk-field">
               <label className="hk-label" htmlFor="imp-title">
-                이력서 이름
+                {documentType} 이름
               </label>
               <input className="hk-input" id="imp-title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} />
             </div>
@@ -209,7 +213,8 @@ export function ImportPanel({ error, onError, onSaved }: Props) {
                 disabled={!title.trim()}
                 aria-busy={busy === 'save' || undefined}
               >
-                새 이력서로 저장
+                새 {documentType}
+                {documentType === '이력서' ? '로' : ' 문서로'} 저장
               </button>
               <button className="hk-btn hk-btn--ghost" type="button" onClick={() => setPreview(null)} disabled={busy === 'save'}>
                 다시 가져오기

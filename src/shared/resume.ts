@@ -57,7 +57,11 @@ export interface Resume {
   template?: TemplateId;
 }
 
+export const DOCUMENT_TYPES = ['이력서', '자기소개서', '경력기술서', '포트폴리오'] as const;
+export const RESUME_TYPE = DOCUMENT_TYPES[0];
+
 export interface ResumeRecord {
+  documentType: string;
   id: string;
   title: string;
   data: Resume;

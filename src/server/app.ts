@@ -117,11 +117,15 @@ export function createApp({ config, store, pdf, ai, webDir = join(packageRoot(),
   });
 
   api.put('/resumes/:id', async (c) => {
-    const body = (await c.req.json().catch(() => null)) as { title?: unknown; data?: unknown } | null;
+    const body = (await c.req.json().catch(() => null)) as { title?: unknown; data?: unknown; documentType?: unknown } | null;
     if (!body || typeof body.title !== 'string' || !body.title.trim()) return c.json({ error: 'title이 필요합니다.' }, 400);
     const problem = validateResume(body.data);
     if (problem) return c.json({ error: problem }, 400);
-    const r = store.updateResume(c.req.param('id'), body.title.trim(), body.data as Resume);
+    const type = body.documentType;
+    if (type !== undefined && (typeof type !== 'string' || !store.documentTypes().includes(type))) {
+      return c.json({ error: '문서 유형을 확인해 주세요.' }, 400);
+    }
+    const r = store.updateResume(c.req.param('id'), body.title.trim(), body.data as Resume, type as string | undefined);
     return r ? c.json(r) : c.json({ error: '이력서를 찾을 수 없습니다.' }, 404);
   });
 
@@ -152,7 +156,7 @@ export function createApp({ config, store, pdf, ai, webDir = join(packageRoot(),
     if (!r) return c.json({ error: '이력서를 찾을 수 없습니다.' }, 404);
     try {
       const file = await pdf.render(renderResumeHtml(r.data, { fontBase: PDF_FONT_BASE }));
-      const name = pdfFileName(r.data.basics.name);
+      const name = pdfFileName(r.documentType === '이력서' ? r.data.basics.name : r.title);
       return c.body(new Uint8Array(file), 200, {
         'Content-Type': 'application/pdf',
         'Content-Disposition': `attachment; filename="resume.pdf"; filename*=UTF-8''${encodeURIComponent(name)}`,

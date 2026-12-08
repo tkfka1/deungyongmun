@@ -134,3 +134,32 @@ test.describe('가져오기', () => {
     await expect(page.locator('.hk-banner--danger')).toContainText('JSON 파일이 아닙니다');
   });
 });
+
+test('문서 탭에서 유형별로 만들고 기존 문서를 다른 탭에 옮긴다', async ({ app, page }) => {
+  await app.open('#/resume/list');
+  const filters = page.getByRole('group', { name: '문서 유형' });
+  await filters.getByRole('button', { name: '자기소개서', exact: true }).click();
+  await page.getByRole('button', { name: '새 자기소개서' }).click();
+  await expect(page.getByLabel('문서 유형', { exact: true })).toHaveValue('자기소개서');
+  await page.getByLabel('문서 이름').fill('지원 동기');
+  await page.getByRole('button', { name: '변경 사항 저장' }).click();
+  await app.toast('변경 사항을 저장했습니다.');
+  await app.nav('이력서');
+  await expect(page.getByRole('link', { name: /^지원 동기 고친 시각/ })).toBeVisible();
+
+  await filters.getByRole('button', { name: '문서 탭 추가' }).click();
+  const dialog = page.getByRole('dialog', { name: '문서 탭 추가' });
+  await dialog.getByLabel('탭 이름').fill('프로젝트 제안서');
+  await dialog.getByRole('button', { name: '추가', exact: true }).click();
+  await expect(filters.getByRole('button', { name: '프로젝트 제안서' })).toHaveAttribute('aria-pressed', 'true');
+  await filters.getByRole('button', { name: '자기소개서', exact: true }).click();
+  await page.getByRole('link', { name: /^지원 동기 고친 시각/ }).click();
+  await page.getByLabel('문서 유형', { exact: true }).selectOption('프로젝트 제안서');
+  await page.getByRole('button', { name: '변경 사항 저장' }).click();
+  await app.toast('변경 사항을 저장했습니다.');
+  await page.goto('/#/resume/list');
+  await filters.getByRole('button', { name: '프로젝트 제안서' }).click();
+  await expect(page.getByRole('link', { name: /^지원 동기 고친 시각/ })).toBeVisible();
+  await filters.getByRole('button', { name: '이력서', exact: true }).click();
+  await expect(page.getByRole('link', { name: /^지원 동기 고친 시각/ })).toHaveCount(0);
+});
