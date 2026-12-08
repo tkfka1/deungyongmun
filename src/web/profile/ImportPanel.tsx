@@ -98,7 +98,7 @@ export function ImportPanel({ error, onError, onSaved }: Props) {
           </p>
         </div>
         <div className="hk-page-header__actions">
-          <a className="hk-btn" href={href('profile')}>
+          <a className="hk-btn" href={href('resume', 'list')}>
             목록으로
           </a>
         </div>

@@ -130,9 +130,9 @@ export function Onboarding({
       onDone();
       if (start === 'write' && r.resume) {
         toast('내 이력서를 만들었습니다.');
-        go('profile', r.resume.id, { replace: true });
+        go('resume', `edit/${r.resume.id}`, { replace: true });
       } else if (start === 'import') {
-        go('profile', 'import', { replace: true });
+        go('resume', 'import', { replace: true });
       } else {
         toast('예시 이력서로 시작합니다.');
         go('resume', null, { replace: true });

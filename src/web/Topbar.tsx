@@ -5,9 +5,9 @@ import { Icon, type IconName } from './ui/Icon';
 import { withHk } from './ui/hk';
 import { href, type Page } from './ui/route';
 
-export const NAV: { page: Page; label: string; icon: IconName }[] = [
+export const NAV: { page: Page; sub?: string; label: string; icon: IconName }[] = [
   { page: 'home', label: '홈', icon: 'home' },
-  { page: 'resume', label: '이력서', icon: 'file' },
+  { page: 'resume', sub: 'list', label: '이력서', icon: 'file' },
   { page: 'jobs', label: '공고', icon: 'briefcase' },
   { page: 'tracker', label: '지원 현황', icon: 'chart' },
   { page: 'profile', label: '내 경력', icon: 'user' },
@@ -61,7 +61,7 @@ export function Topbar({
           <ul className="dym-topnav">
             {NAV.map((n) => (
               <li key={n.page}>
-                <a href={href(n.page)} aria-current={page === n.page ? 'page' : undefined}>
+                <a href={href(n.page, n.sub)} aria-current={page === n.page ? 'page' : undefined}>
                   {n.label}
                   {n.page === 'resume' && pending > 0 && (
                     <span className="dym-topnav__count">
@@ -118,7 +118,7 @@ export function Topbar({
       </header>
       <nav className="dym-tabbar" aria-label="아래 메뉴">
         {NAV.map((n) => (
-          <a key={n.page} href={href(n.page)} aria-current={page === n.page ? 'page' : undefined}>
+          <a key={n.page} href={href(n.page, n.sub)} aria-current={page === n.page ? 'page' : undefined}>
             <Icon name={n.icon} />
             {n.label}
           </a>

@@ -1,6 +1,6 @@
 import { expect, test } from './fixtures';
 
-const PAGES = ['#/home', '#/resume', '#/jobs', '#/tracker', '#/profile', '#/profile/import', '#/settings', '#/welcome'];
+const PAGES = ['#/home', '#/resume', '#/resume/list', '#/jobs', '#/tracker', '#/profile', '#/resume/import', '#/settings', '#/welcome'];
 
 test.describe('모바일', () => {
   test('아래 탭 바로 화면을 오간다', async ({ app, page }) => {

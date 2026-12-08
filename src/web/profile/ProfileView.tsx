@@ -1,4 +1,4 @@
-// 내 경력: 이력서 목록(#/profile), 편집(#/profile/<id>), 가져오기(#/profile/import).
+// 이력서 목록, 편집, 가져오기.
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { validateResume, type Resume, type ResumeRecord } from '../../shared/resume.js';
 import { api, type ResumeSummary } from '../api';
@@ -72,7 +72,7 @@ export function ProfileView({ sub, onTitle }: Props) {
     setSelected(r.id);
     setDraft(d);
     setSaved(snapshot(d));
-    go('profile', r.id);
+    go('resume', `edit/${r.id}`);
   };
 
   useEffect(() => {
@@ -112,7 +112,7 @@ export function ProfileView({ sub, onTitle }: Props) {
     void confirmDiscard().then((ok) => {
       pendingNav.current = false;
       if (ok) void open(sub);
-      else if (selected) go('profile', selected, { replace: true });
+      else if (selected) go('resume', `edit/${selected}`, { replace: true });
     });
   }, [sub]);
 
@@ -237,7 +237,7 @@ export function ProfileView({ sub, onTitle }: Props) {
         setDraft(null);
         setSaved('');
       }
-      go('profile', null, { replace: view === 'edit' });
+      go('resume', 'list', { replace: view === 'edit' });
       toast('삭제했습니다.');
     });
   };
@@ -249,14 +249,14 @@ export function ProfileView({ sub, onTitle }: Props) {
     e.preventDefault();
     void guarded(() => {
       void open(id);
-      go('profile', id);
+      go('resume', `edit/${id}`);
     });
   };
 
   const onImported = async (r: ResumeRecord) => {
     await refreshList().catch(() => undefined);
     if (dirty && !(await confirmDiscard())) {
-      go('profile', null);
+      go('resume', 'list');
       toast('가져온 이력서를 저장했습니다.');
       return;
     }
@@ -303,13 +303,10 @@ export function ProfileView({ sub, onTitle }: Props) {
         <>
           <div className="hk-page-header">
             <div className="hk-page-header__text">
-              <h1>내 경력</h1>
+              <h1>이력서 목록</h1>
             </div>
             <div className="hk-page-header__actions">
-              <a className="hk-btn" href={href('profile', 'career')}>
-                경력 기록
-              </a>
-              <a className="hk-btn" href={href('profile', 'import')}>
+              <a className="hk-btn" href={href('resume', 'import')}>
                 <Icon name="upload" small />
                 가져오기
               </a>
@@ -325,7 +322,7 @@ export function ProfileView({ sub, onTitle }: Props) {
               <div className="hk-banner__body">
                 <p className="hk-banner__title">「{draft.title || '이름 없는 이력서'}」에 저장하지 않은 변경이 있습니다</p>
                 <p>
-                  <a href={href('profile', selected)}>편집 화면으로 돌아가서</a> 저장해 주세요.
+                  <a href={href('resume', `edit/${selected}`)}>편집 화면으로 돌아가서</a> 저장해 주세요.
                 </p>
               </div>
             </div>
@@ -336,7 +333,7 @@ export function ProfileView({ sub, onTitle }: Props) {
               <h2 className="hk-empty__title">아직 이력서가 없습니다</h2>
               <p className="hk-empty__desc">새로 만들거나 가져오세요.</p>
               <div className="hk-empty__actions">
-                <a className="hk-btn" href={href('profile', 'import')}>
+                <a className="hk-btn" href={href('resume', 'import')}>
                   이력서 가져오기
                 </a>
               </div>
@@ -361,11 +358,14 @@ export function ProfileView({ sub, onTitle }: Props) {
                       <span className="hk-list__icon">
                         <Icon name="file" />
                       </span>
-                      <a className="hk-list__main dym-row-link" href={href('profile', r.id)} onClick={(e) => onRowClick(e, r.id)}>
+                      <a className="hk-list__main dym-row-link" href={href('resume', `edit/${r.id}`)} onClick={(e) => onRowClick(e, r.id)}>
                         <span className="hk-list__title">{r.title}</span>
                         <span className="hk-list__meta">고친 시각 {formatTime(r.updatedAt)}</span>
                       </a>
                       {r.id === selected && dirty && <span className="hk-badge hk-badge--warning">저장 안 됨</span>}
+                      <a className="hk-btn hk-btn--sm" href={href('resume', r.id)} aria-label={`${r.title} 다듬기`}>
+                        다듬기
+                      </a>
                       {rowMenu(r, 'pf-menu')}
                     </li>
                   ))}
@@ -393,6 +393,14 @@ export function ProfileView({ sub, onTitle }: Props) {
               </p>
             </div>
             <div className="hk-page-header__actions">
+              <a className="hk-btn" href={href('resume', 'list')}>
+                이력서 목록
+              </a>
+              {selected && draft && (
+                <a className="hk-btn" href={href('resume', selected)}>
+                  다듬기
+                </a>
+              )}
               {selected && list.find((r) => r.id === selected) && rowMenu(list.find((r) => r.id === selected)!, 'pf-edit-menu')}
               <button className="hk-btn hk-btn--primary" type="button" onClick={() => void save()} disabled={!dirty} aria-busy={saving || undefined}>
                 변경 사항 저장

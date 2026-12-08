@@ -44,7 +44,7 @@ export function Home({ name, pending }: { name: string; pending: number }) {
     try {
       const r = await profileApi.create('새 이력서');
       toast('새 이력서를 만들었습니다.');
-      go('profile', r.id);
+      go('resume', `edit/${r.id}`);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -91,7 +91,7 @@ export function Home({ name, pending }: { name: string; pending: number }) {
                 <Icon name="plus" />새 이력서
               </button>
             )}
-            <a className="dym-ghost" href={hero ? href('profile', hero.id) : href('profile', 'import')}>
+            <a className="dym-ghost" href={hero ? href('resume', `edit/${hero.id}`) : href('resume', 'import')}>
               <Icon name={hero ? 'pencil' : 'upload'} />
               {hero ? '내용 편집' : '이력서 가져오기'}
             </a>
@@ -106,7 +106,7 @@ export function Home({ name, pending }: { name: string; pending: number }) {
           </div>
         )}
 
-        <Row id="row-resumes" title="내 이력서" more={<a href={href('profile')}>모두 보기</a>}>
+        <Row id="row-resumes" title="내 이력서" more={<a href={href('resume', 'list')}>모두 보기</a>}>
           {(resumes ?? []).map((r) => (
             <li key={r.id}>
               <a className="dym-card" href={href('resume', r.id)}>

@@ -50,7 +50,7 @@ export function CareerRecommendations({
       )}
       {items?.length === 0 && (
         <p className="hk-text-ui hk-text-muted">
-          공고와 연결된 기록이 없습니다. <a href={href('profile', 'career')}>경력 기록 열기</a>
+          공고와 연결된 기록이 없습니다. <a href={href('profile')}>경력 기록 열기</a>
         </p>
       )}
       {!!items?.length && (

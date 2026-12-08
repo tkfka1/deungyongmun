@@ -84,11 +84,11 @@ export function CareerNotes() {
     <main id="main" className="dym-page dym-page--narrow dym-career">
       <div className="hk-page-header">
         <div className="hk-page-header__text">
-          <h1>경력 기록</h1>
+          <h1>내 경력</h1>
           <p className="hk-page-header__desc">회사, 프로젝트, 기술, 자격증처럼 기억나는 내용을 자유롭게 적으세요.</p>
         </div>
         <div className="hk-page-header__actions">
-          <a className="hk-btn" href={href('profile')}>
+          <a className="hk-btn" href={href('resume', 'list')}>
             이력서 목록
           </a>
         </div>
@@ -280,7 +280,7 @@ export function CareerNotes() {
               onClick={() =>
                 void run('resume', async () => {
                   const resume = await request<{ id: string }>('/resume', { ids: selected });
-                  go('profile', resume.id);
+                  go('resume', `edit/${resume.id}`);
                 })
               }
             >

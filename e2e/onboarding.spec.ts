@@ -21,13 +21,13 @@ test.describe('처음 설정', () => {
     await expect(page.getByRole('switch', { name: /Claude Code/ })).toBeChecked();
     await page.getByRole('button', { name: '내 이력서 만들기' }).click();
 
-    await expect(page).toHaveURL(/#\/profile\/[\w-]+$/);
+    await expect(page).toHaveURL(/#\/resume\/edit\/[\w-]+$/);
     await expect(page.locator('h1')).toHaveText('홍길동 이력서');
     await expect(page.getByLabel('이름', { exact: true })).toHaveValue('홍길동');
     await app.toast('내 이력서를 만들었습니다');
 
     // 예시 이력서는 지워지고 내 이력서만 남는다.
-    await app.nav('내 경력');
+    await app.nav('이력서');
     await expect(page.locator('.hk-list__item')).toHaveCount(1);
     await expect(page.locator('.hk-list__item')).toContainText('홍길동 이력서');
 
@@ -37,7 +37,7 @@ test.describe('처음 설정', () => {
     await expect(page.locator('h1')).toHaveText('홍길동 이력서');
 
     // 새 이력서에도 기본 정보가 채워진다.
-    await app.nav('내 경력');
+    await app.nav('이력서');
     await page.getByRole('button', { name: '새 이력서' }).click();
     await expect(page.getByLabel('이름', { exact: true })).toHaveValue('홍길동');
   });
@@ -47,7 +47,7 @@ test.describe('처음 설정', () => {
     await page.getByRole('radio', { name: /가져오기/ }).check();
     await expect(page.getByRole('heading', { name: '기본 정보' })).toHaveCount(0);
     await page.getByRole('button', { name: '이력서 가져오러 가기' }).click();
-    await expect(page).toHaveURL(/#\/profile\/import$/);
+    await expect(page).toHaveURL(/#\/resume\/import$/);
     await expect(page.locator('h1')).toHaveText('이력서 가져오기');
   });
 

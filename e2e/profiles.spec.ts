@@ -31,7 +31,7 @@ test.describe('프로필 (누가 쓰나요?)', () => {
     await page.getByRole('button', { name: '프로필 메뉴: 동생' }).click();
     await page.getByRole('menuitem', { name: '나', exact: true }).click();
     await expect(page.getByRole('button', { name: '프로필 메뉴: 나' })).toBeVisible();
-    await app.nav('내 경력');
+    await app.nav('이력서');
     await expect(page.locator('.hk-list__item')).toHaveCount(1);
     await expect(page.locator('.hk-list__item')).toContainText('예시 이력서');
   });

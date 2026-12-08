@@ -2,7 +2,8 @@ import { expect, test } from './fixtures';
 
 test('경력 메모가 프로필별 그래프에 저장되고 이력서로 이어진다', async ({ app, page }) => {
   await app.open('#/profile');
-  await page.getByRole('link', { name: '경력 기록' }).click();
+  await expect(page.getByRole('heading', { name: '내 경력', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: /예시 이력서/ })).toHaveCount(0);
   await page.getByLabel('경력 메모').fill('정산 배치, Kotlin, 장애 대응');
   await page.getByRole('button', { name: 'AI로 정리' }).click();
   await expect(page.getByText('정산 배치 → 사용 기술 → Kotlin')).toBeVisible();

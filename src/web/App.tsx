@@ -72,6 +72,17 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
   const [info, setInfo] = useState<ServerInfo | null>(null);
   const [onboarding, setOnboarding] = useState<OnboardingState | null>(null);
   const ws = useWorkspace();
+  const resumeEditorSub =
+    route.page !== 'resume'
+      ? undefined
+      : route.sub === 'list'
+        ? null
+        : route.sub === 'import'
+          ? 'import'
+          : route.sub?.startsWith('edit/')
+            ? route.sub.slice(5)
+            : undefined;
+  const resumeWorkbench = route.page === 'resume' && resumeEditorSub === undefined;
 
   useEffect(() => {
     api
@@ -94,13 +105,13 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
   const { reloadList, selectResume, record } = ws;
   // biome-ignore lint/correctness/useExhaustiveDependencies: 열린 이력서(record)가 바뀔 때마다 다시 읽지 않도록 주소만 본다
   useEffect(() => {
-    if (route.page !== 'resume' && route.page !== 'home') return;
+    if (!resumeWorkbench && route.page !== 'home') return;
     reloadList().then((rs) => {
       const want = route.page === 'resume' && route.sub && rs.some((r) => r.id === route.sub) ? route.sub : null;
       const keep = want ?? (record && rs.some((r) => r.id === record.id) ? record.id : rs[0]?.id);
       if (keep) selectResume(keep);
     });
-  }, [route.page, route.sub]);
+  }, [route.page, route.sub, resumeWorkbench]);
 
   useEffect(() => {
     document.title = `${TITLES[route.page]} · 登龍門`;
@@ -141,7 +152,7 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
 
       {route.page === 'home' && <Home key={record?.id ?? 'none'} name={me.name} pending={ws.pending.length} />}
 
-      {route.page === 'resume' && (
+      {resumeWorkbench && (
         <main id="main" className="dym-page">
           <div className="dym-work">
             <div className="dym-work__main">
@@ -165,10 +176,8 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
       {route.page === 'tracker' && <TrackerView />}
 
       {/* 편집 중인 내용이 화면 이동으로 사라지지 않도록 항상 띄워 두고 숨긴다. */}
-      <div hidden={route.page !== 'profile' || route.sub === 'career'}>
-        <ProfileView sub={route.page === 'profile' && route.sub !== 'career' ? route.sub : undefined} onTitle={() => undefined} />
-      </div>
-      {route.page === 'profile' && route.sub === 'career' && <CareerNotes />}
+      <ProfileView sub={resumeEditorSub} onTitle={() => undefined} />
+      {route.page === 'profile' && <CareerNotes />}
 
       {route.page === 'settings' && (
         <Settings

@@ -276,6 +276,11 @@ export function ResumeView({ ws, onClearJob }: { ws: Workspace; onClearJob: () =
           )}
         </div>
         <div className="hk-page-header__actions">
+          {record && (
+            <a className="hk-btn" href={href('resume', `edit/${record.id}`)}>
+              내용 편집
+            </a>
+          )}
           {list && list.length > 1 && (
             <>
               <button className="hk-btn" type="button" popoverTarget="resume-menu" aria-haspopup="menu" aria-expanded="false">

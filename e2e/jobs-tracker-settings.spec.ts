@@ -209,6 +209,7 @@ test.describe('설정', () => {
     await app.toast(/껐습니다/);
     await expect(sw).not.toBeChecked();
     await app.nav('이력서');
+    await page.getByRole('link', { name: /예시 이력서.* 다듬기/ }).click();
     await expect(page.locator('#chat-log')).toContainText('아직 AI가 연결되지 않았습니다');
     await expect(app.chatInput).toBeDisabled();
   });

@@ -1,4 +1,4 @@
-// 내 경력 탭이 쓰는 API. 공용 api.ts의 목록/조회와 함께 쓴다.
+// 이력서 문서 편집 API. 공용 api.ts의 목록/조회와 함께 쓴다.
 import type { Resume, ResumeRecord } from '../../shared/resume.js';
 
 /** 서버 오류. status로 409(AI 미설정) 등을 구분한다. */

@@ -26,17 +26,17 @@ test.describe('이력서 레이아웃', () => {
     expect(full.data.template).toBe('sidebar');
   });
 
-  test('내 경력에서 편집해 저장해도 레이아웃이 유지된다', async ({ app, page }) => {
+  test('이력서 목록에서 편집해 저장해도 레이아웃이 유지된다', async ({ app, page }) => {
     await app.open();
     await page.getByRole('button', { name: '레이아웃' }).click();
     await page.locator('dialog.dym-templates[open]').getByRole('button', { name: /모던/ }).click();
     await app.toast('모던 레이아웃으로 바꿨습니다.');
-    await app.nav('내 경력');
+    await app.nav('이력서');
     await page.getByRole('link', { name: /예시 이력서/ }).click();
     await page.getByLabel('이력서 이름').fill('예시 이력서 (고침)');
     await page.getByRole('button', { name: '변경 사항 저장' }).click();
     await app.toast('변경 사항을 저장했습니다.');
-    await app.nav('이력서');
+    await page.getByRole('link', { name: '다듬기', exact: true }).click();
     await expect(app.paper.locator('body')).toHaveAttribute('data-template', 'modern');
   });
 

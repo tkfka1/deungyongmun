@@ -7,7 +7,7 @@ test.describe('셸', () => {
       ['공고', '공고', '#/jobs'],
       ['지원 현황', '지원 현황', '#/tracker'],
       ['내 경력', '내 경력', '#/profile'],
-      ['이력서', '예시 이력서 (가상 인물)', '#/resume'],
+      ['이력서', '이력서 목록', '#/resume/list'],
       ['홈', '예시 이력서 (가상 인물)', '#/home'],
     ] as const) {
       await app.nav(label);
@@ -44,7 +44,7 @@ test.describe('셸', () => {
     const row = page.getByRole('region', { name: '내 이력서' });
     await row.getByRole('button', { name: '새 이력서' }).click();
     await app.toast('새 이력서를 만들었습니다.');
-    await expect(page).toHaveURL(/#\/profile\/[\w-]+$/);
+    await expect(page).toHaveURL(/#\/resume\/edit\/[\w-]+$/);
   });
 });
 
