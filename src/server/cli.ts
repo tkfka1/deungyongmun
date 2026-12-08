@@ -27,7 +27,7 @@ export async function main(argv: string[]): Promise<void> {
   store.seedIfEmpty();
   const pdf = new PdfRenderer(fontDir());
   const ai = new AiManager(store.db);
-  const hub = new ProfileHub({ config, store, pdf, ai, createApp: (s) => createApp({ config, store: s, pdf, ai }) });
+  const hub = new ProfileHub({ config, store, pdf, ai, createApp: (s, publish) => createApp({ config, store: s, pdf, ai, publish }) });
   const app = hub.root();
 
   const server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, () => {

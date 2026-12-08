@@ -1,3 +1,4 @@
+import type { DeliverySummary, McpKeySummary, WebhookEventName, WebhookSummary } from '../shared/integrations.js';
 import type { Annotation, ResumeRecord } from '../shared/resume.js';
 
 export interface ServerInfo {
@@ -9,6 +10,10 @@ export interface ServerInfo {
 }
 
 export type ResumeSummary = Omit<ResumeRecord, 'data'>;
+
+type WebhookInput = { name: string; url: string; events: WebhookEventName[] };
+const webhooks = '/api/integrations/webhooks';
+const webhookPath = (id: string) => `${webhooks}/${encodeURIComponent(id)}`;
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
@@ -27,9 +32,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  mcpKey: () => request<{ createdAt: string | null }>('/api/mcp/key'),
-  issueMcpKey: () => request<{ createdAt: string; key: string }>('/api/mcp/key', { method: 'POST', body: '{}' }),
-  revokeMcpKey: () => request<void>('/api/mcp/key', { method: 'DELETE' }),
+  mcpKeys: () => request<McpKeySummary[]>('/api/mcp/keys'),
+  issueMcpKey: (name: string) => request<McpKeySummary & { key: string }>('/api/mcp/keys', { method: 'POST', body: JSON.stringify({ name }) }),
+  revokeMcpKey: (id: string) => request<void>(`/api/mcp/keys/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  webhooks: () => request<WebhookSummary[]>(webhooks),
+  createWebhook: (input: WebhookInput) => request<{ webhook: WebhookSummary; secret: string }>(webhooks, { method: 'POST', body: JSON.stringify(input) }),
+  updateWebhook: (id: string, input: Partial<WebhookInput & { enabled: boolean }>) =>
+    request<WebhookSummary>(webhookPath(id), { method: 'PATCH', body: JSON.stringify(input) }),
+  deleteWebhook: (id: string) => request<void>(webhookPath(id), { method: 'DELETE' }),
+  testWebhook: (id: string) => request<{ id: string }>(`${webhookPath(id)}/test`, { method: 'POST', body: '{}' }),
+  webhookDeliveries: (id: string) => request<DeliverySummary[]>(`${webhookPath(id)}/deliveries`),
+  retryWebhookDelivery: (id: string, deliveryId: string) =>
+    request<{ id: string }>(`${webhookPath(id)}/deliveries/${encodeURIComponent(deliveryId)}/retry`, { method: 'POST', body: '{}' }),
   info: () => request<ServerInfo>('/api/info'),
   resumes: () => request<ResumeSummary[]>('/api/resumes'),
   resume: (id: string) => request<ResumeRecord>(`/api/resumes/${encodeURIComponent(id)}`),

@@ -124,6 +124,7 @@ export const onboardingModule: FeatureModule = {
         if (!basics) return c.json({ error: '이름을 입력해 주세요.' }, 400);
         setSetting(db, PROFILE_KEY, JSON.stringify(basics));
         const r = store.createResume(`${basics.name} 이력서`, starterResume(basics));
+        ctx.publish?.('document.created', { id: r.id });
         created = { id: r.id, title: r.title };
       }
       const removedSample = start !== 'explore' && body?.removeSample === true ? removeUntouchedSample(db) : false;

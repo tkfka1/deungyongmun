@@ -6,11 +6,14 @@ import { createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { bodyLimit } from 'hono/body-limit';
 import { Hono, type Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import type { AiService } from './ai/types.js';
 import { authMiddleware, PROFILE_COOKIE } from './auth.js';
 import { copyCareerGraph } from './career/graph.js';
+import { WebhookService } from './webhooks.js';
+import type { PublishEvent } from './context.js';
 import type { Config } from './config.js';
 import { Store } from './db.js';
 import { mcpRoutes } from './mcp.js';
@@ -74,11 +77,12 @@ export interface HubDeps {
   pdf: Pick<PdfRenderer, 'render'>;
   ai: AiService;
   /** 프로필 저장소로 만든 앱. 기능 라우트와 화면을 낸다. */
-  createApp: (store: Store) => Hono;
+  createApp: (store: Store, publish: PublishEvent) => Hono;
 }
 
 export class ProfileHub {
   private db: DatabaseSync;
+  private webhooks: WebhookService;
   private secret: Buffer;
   private stores = new Map<string, Store>();
   private apps = new Map<string, Hono>();
@@ -88,6 +92,7 @@ export class ProfileHub {
   constructor(private deps: HubDeps) {
     this.db = deps.store.db;
     migrate(this.db);
+    this.webhooks = new WebhookService(this.db);
     const saved = (this.db.prepare("SELECT value FROM app_settings WHERE key = 'profile.secret'").get() as { value: string } | undefined)?.value;
     if (saved) this.secret = Buffer.from(saved, 'base64url');
     else {
@@ -158,7 +163,13 @@ export class ProfileHub {
   appFor(id: string): Hono {
     let a = this.apps.get(id);
     if (!a) {
-      a = this.deps.createApp(this.storeFor(id));
+      a = this.deps.createApp(this.storeFor(id), (event, resource) => {
+        try {
+          this.webhooks.publish(id, event, resource);
+        } catch (err) {
+          console.error('[webhook] 전송 예약 실패', event, err instanceof Error ? err.name : 'Error');
+        }
+      });
       this.apps.set(id, a);
     }
     return a;
@@ -179,6 +190,7 @@ export class ProfileHub {
   }
 
   close() {
+    this.webhooks.close();
     for (const [id, s] of this.stores) if (id !== DEFAULT_PROFILE) s.close();
   }
 
@@ -186,10 +198,15 @@ export class ProfileHub {
   root(): Hono {
     const app = new Hono();
     const { config } = this.deps;
-    const mcp = mcpRoutes(this.db, (id) => {
-      this.appFor(id);
-      return this.storeFor(id);
-    });
+    const mcp = mcpRoutes(
+      this.db,
+      (id) => {
+        this.appFor(id);
+        return this.storeFor(id);
+      },
+      this.webhooks,
+      config.host,
+    );
     app.route('/mcp', mcp.remote);
     const setProfile = (c: Context, id: string) =>
       setCookie(c, PROFILE_COOKIE, this.sign(id), { httpOnly: true, sameSite: 'Lax', path: '/', maxAge: 60 * 60 * 24 * 365 });
@@ -251,6 +268,9 @@ export class ProfileHub {
         try {
           snapshot.exec(`
             PRAGMA secure_delete = ON;
+            DROP TABLE IF EXISTS webhook_deliveries;
+            DROP TABLE IF EXISTS webhook_targets;
+            DROP TABLE IF EXISTS mcp_connections;
             DROP TABLE IF EXISTS mcp_keys;
             DROP TABLE IF EXISTS profiles;
             DROP TABLE IF EXISTS ai_providers;
@@ -328,7 +348,7 @@ export class ProfileHub {
       this.stores.get(id)?.close();
       this.stores.delete(id);
       this.apps.delete(id);
-      mcp.revoke(id);
+      this.webhooks.removeProfile(id);
       this.db.prepare('DELETE FROM profiles WHERE id = ?').run(id);
       rmSync(join(config.dataDir, 'profiles', id), { recursive: true, force: true });
       if (this.verify(getCookie(c, PROFILE_COOKIE)) === null) deleteCookie(c, PROFILE_COOKIE, { path: '/' });
@@ -337,6 +357,46 @@ export class ProfileHub {
 
     app.use('*', authMiddleware({ bindHost: config.host, account: config.account }));
     app.route('/api/profiles', api);
+
+    const integrations = new Hono();
+    integrations.route(
+      '/webhooks',
+      new Hono().all('*', (c) => {
+        const id = this.verify(getCookie(c, PROFILE_COOKIE));
+        if (!id) return c.json({ error: '프로필을 먼저 골라 주세요.', code: 'profile_required' }, 409);
+        const url = new URL(c.req.url);
+        url.pathname = url.pathname.slice('/api/integrations/webhooks'.length) || '/';
+        return this.webhooks.management(id).fetch(new Request(url, c.req.raw));
+      }),
+    );
+    app.use('/api/integrations/*', bodyLimit({ maxSize: 32 * 1024 }));
+    app.route('/api/integrations', integrations);
+    app.use('/api/mcp/keys', bodyLimit({ maxSize: 8192 }));
+    app.use('/api/mcp/keys/*', bodyLimit({ maxSize: 8192 }));
+    app.get('/api/mcp/keys', (c) => {
+      const id = this.verify(getCookie(c, PROFILE_COOKIE));
+      if (!id) return c.json({ error: '프로필을 먼저 골라 주세요.', code: 'profile_required' }, 409);
+      c.header('Cache-Control', 'no-store');
+      return c.json(mcp.list(id));
+    });
+    app.post('/api/mcp/keys', async (c) => {
+      const id = this.verify(getCookie(c, PROFILE_COOKIE));
+      if (!id) return c.json({ error: '프로필을 먼저 골라 주세요.', code: 'profile_required' }, 409);
+      c.header('Cache-Control', 'no-store');
+      if (c.req.header('Content-Type')?.split(';')[0] !== 'application/json') return c.json({ error: 'JSON 요청이 필요합니다.' }, 415);
+      const body = await c.req.json().catch(() => null);
+      const name = typeof body?.name === 'string' ? body.name.trim() : '';
+      if (!name || name.length > 60 || /\p{Cc}/u.test(name)) return c.json({ error: '연결 이름을 1~60자로 입력해 주세요.' }, 400);
+      const keys = mcp.list(id);
+      if (keys.length >= 20) return c.json({ error: '연결 키는 프로필당 20개까지 만들 수 있습니다.' }, 409);
+      if (keys.some((key) => key.name === name)) return c.json({ error: '같은 이름의 연결 키가 있습니다.' }, 409);
+      return c.json(mcp.issueNamed(id, name), 201);
+    });
+    app.delete('/api/mcp/keys/:keyId', (c) => {
+      const id = this.verify(getCookie(c, PROFILE_COOKIE));
+      if (!id) return c.json({ error: '프로필을 먼저 골라 주세요.', code: 'profile_required' }, 409);
+      return mcp.revoke(id, c.req.param('keyId')) ? c.body(null, 204) : c.json({ error: '연결 키를 찾을 수 없습니다.' }, 404);
+    });
 
     // 그 밖의 API는 고른 프로필의 앱이 받는다. 프로필을 고르지 않았으면 409로 알려 주고 화면이 고르기로 보낸다.
     const shared = new Set(['/api/info', '/api/ai/providers', '/api/ai/default']);

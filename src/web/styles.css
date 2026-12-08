@@ -211,7 +211,7 @@
 }
 .dym-settings {
   display: grid;
-  grid-template-areas: "account" "mcp" "ai" "info";
+  grid-template-areas: "account" "mcp" "webhooks" "ai" "info";
   gap: var(--hk-space-4);
   align-items: start;
 }
@@ -220,6 +220,10 @@
 }
 .dym-settings__mcp {
   grid-area: mcp;
+  min-inline-size: 0;
+}
+.dym-settings__webhooks {
+  grid-area: webhooks;
   min-inline-size: 0;
 }
 .dym-settings__ai {
@@ -233,9 +237,32 @@
 @media (min-width: 900px) {
   .dym-settings {
     grid-template-columns: minmax(15rem, 1fr) minmax(0, 2fr);
-    grid-template-rows: auto auto 1fr;
-    grid-template-areas: "account ai" "mcp ai" "info ai";
+    grid-template-rows: auto auto auto 1fr;
+    grid-template-areas: "account ai" "mcp ai" "webhooks ai" "info ai";
   }
+}
+.dym-connection-copy {
+  display: flex;
+  align-items: center;
+  gap: var(--hk-space-2);
+}
+.dym-connection-copy > input {
+  flex: 1;
+  min-inline-size: 0;
+}
+.dym-connection-copy > button {
+  flex: none;
+}
+.dym-connection-wrap {
+  overflow-wrap: anywhere;
+}
+.dym-webhook-row {
+  display: grid;
+  gap: var(--hk-space-2);
+}
+.dym-webhook-deliveries {
+  border-top: 1px solid var(--hk-color-border-default);
+  padding-block-start: var(--hk-space-2);
 }
 .dym-provider__row {
   display: grid;

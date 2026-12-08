@@ -28,7 +28,7 @@ function setup() {
   const config = { host: '127.0.0.1', account: null, dataDir };
   const pdf = { render: async () => Buffer.from('') };
   const ai = new AiManager(store.db, () => null);
-  const hub = new ProfileHub({ config, store, pdf, ai, createApp: (s) => createApp({ config, store: s, pdf, ai }) });
+  const hub = new ProfileHub({ config, store, pdf, ai, createApp: (s, publish) => createApp({ config, store: s, pdf, ai, publish }) });
   const app = hub.root();
   let cookie = '';
   const call = async (method: string, path: string, body?: unknown) => {

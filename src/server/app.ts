@@ -10,7 +10,7 @@ import { collectItems, validateResume, type Resume } from '../shared/resume.js';
 import { authMiddleware, loginRoutes } from './auth.js';
 import type { AiService } from './ai/types.js';
 import type { Config } from './config.js';
-import type { AppContext, FeatureModule } from './context.js';
+import type { AppContext, FeatureModule, PublishEvent } from './context.js';
 import type { Store } from './db.js';
 import { aiModule } from './ai/routes.js';
 import { jobsModule } from './jobs/index.js';
@@ -67,6 +67,7 @@ export interface AppDeps {
   pdf: Pick<PdfRenderer, 'render'>;
   ai: AiService;
   webDir?: string;
+  publish?: PublishEvent;
   /** 추가로 붙일 기능 모듈 (테스트용). 기본은 jobs, editor */
   features?: FeatureModule[];
 }
@@ -78,10 +79,10 @@ function pdfFileName(name: string): string {
   return `${safe}_이력서.pdf`;
 }
 
-export function createApp({ config, store, pdf, ai, webDir = join(packageRoot(), 'dist', 'web'), features = FEATURES }: AppDeps): Hono {
+export function createApp({ config, store, pdf, ai, publish, webDir = join(packageRoot(), 'dist', 'web'), features = FEATURES }: AppDeps): Hono {
   const app = new Hono();
   const fonts = fontDir();
-  const ctx: AppContext = { config, store, db: store.db, ai };
+  const ctx: AppContext = { config, store, db: store.db, ai, publish };
   for (const f of features) f.migrate(store.db);
 
   app.use('*', async (c, next) => {
@@ -126,6 +127,7 @@ export function createApp({ config, store, pdf, ai, webDir = join(packageRoot(),
       return c.json({ error: '문서 유형을 확인해 주세요.' }, 400);
     }
     const r = store.updateResume(c.req.param('id'), body.title.trim(), body.data as Resume, type as string | undefined);
+    if (r) publish?.('document.updated', { id: r.id });
     return r ? c.json(r) : c.json({ error: '이력서를 찾을 수 없습니다.' }, 404);
   });
 

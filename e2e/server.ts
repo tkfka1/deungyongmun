@@ -89,7 +89,7 @@ function reset(onboarding = false) {
   const ai = new FakeAi(store.db, (command) => (command === 'claude' ? '/usr/bin/claude' : null));
   const config = { host: '127.0.0.1', account: null, dataDir };
   const oldHub = hub;
-  hub = new ProfileHub({ config, store, pdf, ai, createApp: (s) => createApp({ config, store: s, pdf, ai }) });
+  hub = new ProfileHub({ config, store, pdf, ai, createApp: (s, publish) => createApp({ config, store: s, pdf, ai, publish }) });
   app = hub.root();
   hub.appFor('default'); // 표를 만든다 (migrate)
   if (oldHub) setTimeout(() => oldHub.close(), 5000).unref();

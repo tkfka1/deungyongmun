@@ -1,0 +1,170 @@
+import assert from 'node:assert/strict';
+import { createHmac, randomBytes } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import { setTimeout as wait } from 'node:timers/promises';
+import type { DeliverySummary, WebhookSummary } from '../shared/integrations.js';
+import { WebhookService } from './webhooks.js';
+
+type Init = ConstructorParameters<typeof WebhookService>[1];
+const webhookUrl = 'http://192.168.17.4:8765/callback';
+
+function testDatabase() {
+  const db = new DatabaseSync(':memory:');
+  db.exec("PRAGMA foreign_keys = ON; CREATE TABLE profiles (id TEXT PRIMARY KEY); INSERT INTO profiles VALUES ('default'), ('other');");
+  return db;
+}
+
+async function until<T>(read: () => Promise<T | undefined>): Promise<T> {
+  const limit = Date.now() + 3000;
+  for (;;) {
+    const result = await read();
+    if (result !== undefined) return result;
+    if (Date.now() > limit) assert.fail('Webhook result did not arrive');
+    await wait(10);
+  }
+}
+
+function post(body?: unknown): RequestInit {
+  return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) };
+}
+
+function verifySignature(key: string, content: string, headers: Record<string, string>) {
+  const expected = createHmac('sha256', Buffer.from(key.slice(6), 'base64'))
+    .update(`${headers['webhook-id']}.${headers['webhook-timestamp']}.${content}`)
+    .digest('base64');
+  assert.ok(headers['webhook-signature']?.split(' ').includes(`v1,${expected}`));
+}
+
+test('webhook configuration rejects non-network targets and keeps delivery data within the profile', async () => {
+  const db = testDatabase();
+  const deliveries: { body: string; headers: Record<string, string> }[] = [];
+  const send: Init = async ({ destination, url }, body, headers) => {
+    assert.equal(destination.address, '192.168.17.4');
+    assert.equal(url.href, webhookUrl);
+    deliveries.push({ body, headers });
+    return { status: 204, body: '' };
+  };
+  const service = new WebhookService(db, send);
+  try {
+    const app = service.management('default');
+    const other = service.management('other');
+    const base = { name: '문서 변경', events: ['document.created'] };
+    for (const url of [
+      'file:///etc/passwd',
+      'http://127.0.0.1',
+      'http://0177.0000.0000.0001',
+      'http://169.254.169.254',
+      'http://[::ffff:7f00:1]',
+      'http://[fd00:ec2::254]',
+      'http://localhost',
+      'http://1.1.1.1',
+    ]) {
+      assert.equal((await app.request('/', post({ ...base, url }))).status, 400);
+    }
+    assert.equal((await app.request('/', { method: 'POST', body: JSON.stringify({ ...base, url: webhookUrl }) })).status, 415);
+    const res = await app.request('/', post({ ...base, url: webhookUrl }));
+    assert.equal(res.status, 201);
+    const { webhook, secret } = (await res.json()) as { webhook: WebhookSummary; secret: string };
+    assert.match(secret, /^whsec_/);
+    const list = await (await app.request('/')).text();
+    assert.ok(!list.includes(secret));
+    assert.deepEqual(await (await other.request('/')).json(), []);
+    assert.equal((await other.request(`/${webhook.id}/test`, post())).status, 404);
+    service.publish('other', 'document.created', { id: 'outside' });
+    service.publish('default', 'document.updated', { id: 'not-subscribed' });
+    service.publish('default', 'document.created', { id: 'doc-1' });
+    const delivered = await until(async () => {
+      const [entry] = (await (await app.request(`/${webhook.id}/deliveries`)).json()) as DeliverySummary[];
+      return entry?.state === 'delivered' ? entry : undefined;
+    });
+    assert.equal(delivered.attempts, 1);
+    assert.equal(delivered.status, 204);
+    assert.equal(deliveries.length, 1);
+    assert.deepEqual(JSON.parse(deliveries[0]!.body), { type: 'document.created', timestamp: delivered.createdAt, data: { id: 'doc-1' } });
+    assert.equal(deliveries[0]!.headers['webhook-id'], delivered.id);
+    verifySignature(secret, deliveries[0]!.body, deliveries[0]!.headers);
+  } finally {
+    service.close();
+    db.close();
+  }
+});
+
+test('failed delivery survives restart and retries with the same event ID', async () => {
+  const db = testDatabase();
+  const ids: string[] = [];
+  let status = 503;
+  const send: Init = async (_target, _body, headers) => {
+    ids.push(headers['webhook-id']!);
+    return { status, body: '' };
+  };
+  let service = new WebhookService(db, send);
+  try {
+    const app = service.management('default');
+    const res = await app.request('/', post({ name: '복구 검증', events: ['career.updated'], url: webhookUrl }));
+    assert.equal(res.status, 201);
+    const { webhook } = (await res.json()) as { webhook: WebhookSummary };
+    const delivery = await app.request(`/${webhook.id}/test`, post());
+    assert.equal(delivery.status, 202);
+    const { id } = (await delivery.json()) as { id: string };
+    const path = `/${webhook.id}/deliveries`;
+    await until(async () => {
+      const [item] = (await (await app.request(path)).json()) as DeliverySummary[];
+      return item?.attempts === 1 ? item : undefined;
+    });
+    service.close();
+    db.prepare('UPDATE webhook_deliveries SET due_at = 0 WHERE id = ?').run(id);
+    status = 204;
+    service = new WebhookService(db, send);
+    const secondApp = service.management('default');
+    const resumed = await until(async () => {
+      const [item] = (await (await secondApp.request(path)).json()) as DeliverySummary[];
+      return item?.state === 'delivered' ? item : undefined;
+    });
+    assert.equal(resumed.attempts, 2);
+    assert.deepEqual(ids, [id, id]);
+  } finally {
+    service.close();
+    db.close();
+  }
+});
+
+test('MCP subscriptions verify ownership, use the events payload and can be revoked by key', async () => {
+  const db = testDatabase();
+  const deliveries: { body: string; headers: Record<string, string> }[] = [];
+  const key = `whsec_${randomBytes(32).toString('base64')}`;
+  const send: Init = async (_target, body, headers) => {
+    verifySignature(key, body, headers);
+    if (JSON.parse(body).type === 'verification') return { status: 200, body };
+    deliveries.push({ body, headers });
+    return { status: 204, body: '' };
+  };
+  const service = new WebhookService(db, send);
+  try {
+    await assert.rejects(() => service.subscribe('default', 'revoked-key', 'job.created', webhookUrl, key, null, () => false), /MCP 연결 키/);
+    const subscription = await service.subscribe('default', 'key-a', 'job.created', webhookUrl, key, null);
+    const owner = service.management('default', 'key-a');
+    const nonOwner = service.management('default', 'key-b');
+    assert.equal(((await (await owner.request('/')).json()) as WebhookSummary[])[0]?.id, subscription.id);
+    assert.deepEqual(await (await nonOwner.request('/')).json(), []);
+    assert.equal((await nonOwner.request(`/${subscription.id}/test`, post())).status, 404);
+    service.publish('default', 'job.created', { id: 'job-1' });
+    const delivered = await until(async () => {
+      const [entry] = (await (await owner.request(`/${subscription.id}/deliveries`)).json()) as DeliverySummary[];
+      return entry?.state === 'delivered' ? entry : undefined;
+    });
+    assert.deepEqual(JSON.parse(deliveries[0]!.body), {
+      eventId: delivered.id,
+      name: 'job.created',
+      timestamp: delivered.createdAt,
+      data: { id: 'job-1' },
+      cursor: null,
+    });
+    assert.equal(deliveries[0]!.headers['X-MCP-Subscription-Id'], subscription.id);
+    service.revokeKey('default', 'key-a');
+    assert.deepEqual(await (await owner.request('/')).json(), []);
+  } finally {
+    service.close();
+    db.close();
+  }
+});

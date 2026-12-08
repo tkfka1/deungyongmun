@@ -371,6 +371,7 @@ export function createAiRoutes(ctx: AppContext): Hono {
     const r = accept(c.req.param('id'), typeof body.text === 'string' ? body.text.slice(0, 2000) : undefined);
     if (!r.ok) return c.json({ error: r.error }, r.status);
     const p = getProposal(c.req.param('id'))!;
+    ctx.publish?.('document.updated', { id: p.resumeId });
     return c.json({ proposals: listProposals(p.resumeId), resume: store.getResume(p.resumeId) });
   });
 
@@ -387,6 +388,7 @@ export function createAiRoutes(ctx: AppContext): Hono {
     const pending = listProposals(resumeId).filter((p) => p.status === 'pending' && !p.addsClaims);
     let acceptedCount = 0;
     for (const p of pending) if (accept(p.id).ok) acceptedCount++;
+    if (acceptedCount) ctx.publish?.('document.updated', { id: resumeId });
     return c.json({ accepted: acceptedCount, proposals: listProposals(resumeId), resume: store.getResume(resumeId) });
   });
 

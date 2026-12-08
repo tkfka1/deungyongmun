@@ -140,7 +140,10 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
           jobId = job.id;
           company ||= job.company;
           title ||= job.title;
-          if (job.status === 'new') repo.update(job.id, { status: 'saved' });
+          if (job.status === 'new') {
+            repo.update(job.id, { status: 'saved' });
+            ctx.publish?.('job.updated', { id: job.id });
+          }
         }
         if (!company || !title) return c.json({ error: '회사명과 공고명이 필요합니다.' }, 400);
         const created = repo.createApplication({
@@ -153,6 +156,7 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
           note: fields.note ?? '',
           resumeId: fields.resumeId ?? null,
         });
+        ctx.publish?.('application.updated', { id: created.id });
         return c.json(created, 201);
       });
 
@@ -162,10 +166,16 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
         const fields = readAppFields(body);
         if (fields instanceof Error) return c.json({ error: fields.message }, 400);
         const updated = repo.updateApplication(c.req.param('id'), fields);
+        if (updated) ctx.publish?.('application.updated', { id: updated.id });
         return updated ? c.json(updated) : c.json({ error: '지원 기록을 찾을 수 없습니다.' }, 404);
       });
 
-      apps.delete('/:id', (c) => (repo.deleteApplication(c.req.param('id')) ? c.body(null, 204) : c.json({ error: '지원 기록을 찾을 수 없습니다.' }, 404)));
+      apps.delete('/:id', (c) => {
+        const id = c.req.param('id');
+        if (!repo.deleteApplication(id)) return c.json({ error: '지원 기록을 찾을 수 없습니다.' }, 404);
+        ctx.publish?.('application.updated', { id });
+        return c.body(null, 204);
+      });
 
       app.route('/applications', apps);
 
@@ -205,8 +215,10 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
         for (const item of result.listings) {
           const draft = { ...item, source: 'wanted', description: '' };
           const outcome = repo.insert({ ...draft, fitScore: fitOf(draft, resume)?.score ?? null });
-          if (outcome.kind === 'added') added++;
-          else skipped++;
+          if (outcome.kind === 'added') {
+            added++;
+            ctx.publish?.('job.created', { id: outcome.job.id });
+          } else skipped++;
         }
         return c.json({ added, skipped, errors: result.errors });
       });
@@ -256,6 +268,7 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
         };
         const outcome = repo.insert({ ...draft, fitScore: fitOf(draft)?.score ?? null });
         if (outcome.kind === 'duplicate') return c.json({ error: '같은 회사의 같은 공고가 이미 있습니다.', job: outcome.existing }, 409);
+        ctx.publish?.('job.created', { id: outcome.job.id });
         return c.json(outcome.job, 201);
       });
 
@@ -306,11 +319,13 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
           }
           if (existing) {
             const resume = items.length ? store.getResume(existing) : null;
+            let changed = false;
             if (resume) {
               const updated = addCareerItems(resume.data, reviewedItems);
-              if (JSON.stringify(updated) !== JSON.stringify(resume.data)) store.updateResume(existing, resume.title, updated);
+              if (JSON.stringify(updated) !== JSON.stringify(resume.data)) changed = !!store.updateResume(existing, resume.title, updated);
             }
             db.exec('COMMIT');
+            if (changed) ctx.publish?.('document.updated', { id: existing });
             return c.json({ resumeId: existing });
           }
 
@@ -330,6 +345,7 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
           const resume = store.createResume(title, records.length ? addCareerItems(data, records) : data);
           repo.linkResume(jobId, resume.id);
           db.exec('COMMIT');
+          ctx.publish?.('document.created', { id: resume.id });
           return c.json({ resumeId: resume.id }, 201);
         } catch (err) {
           db.exec('ROLLBACK');
@@ -363,10 +379,17 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
           patch.description = desc ?? '';
           patch.fitScore = fitOf({ ...job, description: patch.description })?.score ?? null;
         }
-        return c.json(repo.update(id, patch));
+        const updated = repo.update(id, patch);
+        if (updated && Object.keys(patch).length) ctx.publish?.('job.updated', { id });
+        return c.json(updated);
       });
 
-      app.delete('/:id', (c) => (repo.delete(c.req.param('id')) ? c.body(null, 204) : c.json({ error: '공고를 찾을 수 없습니다.' }, 404)));
+      app.delete('/:id', (c) => {
+        const id = c.req.param('id');
+        if (!repo.delete(id)) return c.json({ error: '공고를 찾을 수 없습니다.' }, 404);
+        ctx.publish?.('job.deleted', { id });
+        return c.body(null, 204);
+      });
 
       // route('/jobs')가 `GET /`를 `/jobs`로 합치면서 끝 슬래시를 버린다.
       // `/api/jobs/`처럼 슬래시가 붙은 요청도 같은 핸들러로 받는다.

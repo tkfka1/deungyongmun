@@ -36,7 +36,7 @@ from과 to는 items의 0부터 시작하는 인덱스다. 하나의 항목만 �
 export const careerModule: FeatureModule = {
   name: 'career',
   migrate() {},
-  routes({ ai, store, db }) {
+  routes({ ai, store, db, publish }) {
     const app = new Hono();
     const path = store.path + '.career.lbug';
     const graph = () => profileGraph(store.path);
@@ -75,13 +75,12 @@ export const careerModule: FeatureModule = {
       const text = string(body?.text, 8001);
       const draft = draftFrom(body?.draft, graph().categories);
       if (!text || text.length > 8000 || !draft) return c.json({ error: '메모와 정리한 항목을 확인해 주세요.' }, 400);
-      return c.json(
-        careerGraph(path, (conn) => {
-          saveMemo(conn, text, draft);
-          return readGraph(conn);
-        }),
-        201,
-      );
+      const updated = careerGraph(path, (conn) => {
+        saveMemo(conn, text, draft);
+        return readGraph(conn);
+      });
+      publish?.('career.updated', {});
+      return c.json(updated, 201);
     });
 
     app.post('/categories', async (c) => {
@@ -90,7 +89,7 @@ export const careerModule: FeatureModule = {
       if (!name || name.length > 60 || (body?.id !== undefined && typeof body.id !== 'string')) {
         return c.json({ error: '분류 이름을 1~60자로 입력해 주세요.' }, 400);
       }
-      return careerGraph(path, (conn) => {
+      const result = careerGraph(path, (conn) => {
         const categories = readCategories(conn);
         const id = typeof body.id === 'string' ? body.id : randomUUID();
         if (body.id !== undefined && !categories.some((category) => category.id === id)) return c.json({ error: '분류를 찾을 수 없습니다.' }, 404);
@@ -100,6 +99,8 @@ export const careerModule: FeatureModule = {
         saveCategory(conn, id, name);
         return c.json(readGraph(conn));
       });
+      if (result.ok) publish?.('career.updated', {});
+      return result;
     });
 
     app.post('/items/:id', async (c) => {
@@ -110,7 +111,7 @@ export const careerModule: FeatureModule = {
       if (!name || name.length > 120 || !categoryId || typeof body?.comment !== 'string' || comment.length > 4000) {
         return c.json({ error: '이름, 분류, 코멘트를 확인해 주세요.' }, 400);
       }
-      return careerGraph(path, (conn) => {
+      const result = careerGraph(path, (conn) => {
         const id = c.req.param('id');
         const current = readGraph(conn);
         if (!current.categories.some((category) => category.id === categoryId)) return c.json({ error: '분류를 찾을 수 없습니다.' }, 404);
@@ -125,6 +126,8 @@ export const careerModule: FeatureModule = {
         if (!saveItemEdit(conn, id, categoryId, name, comment)) return c.json({ error: '경력 기록을 찾을 수 없습니다.' }, 404);
         return c.json(readGraph(conn));
       });
+      if (result.ok) publish?.('career.updated', { id: c.req.param('id') });
+      return result;
     });
 
     app.post('/resume', async (c) => {
@@ -139,7 +142,9 @@ export const careerModule: FeatureModule = {
       if (!items.length) return c.json({ error: '먼저 경력 기록을 저장해 주세요.' }, 400);
       const base = emptyResume();
       const resume = addCareerItems({ ...base, basics: savedProfile(db) ?? base.basics, sections: [] }, items);
-      return c.json(store.createResume('경력 기록으로 만든 이력서', resume), 201);
+      const record = store.createResume('경력 기록으로 만든 이력서', resume);
+      publish?.('document.created', { id: record.id });
+      return c.json(record, 201);
     });
 
     return app;

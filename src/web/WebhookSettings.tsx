@@ -1,0 +1,415 @@
+import { useCallback, useEffect, useState } from 'react';
+import { type DeliverySummary, WEBHOOK_EVENT_LABELS, WEBHOOK_EVENTS, type WebhookEventName, type WebhookSummary } from '../shared/integrations.js';
+import { api } from './api';
+import { CopyField } from './ui/CopyField';
+import { useDialogs } from './ui/dialogs';
+import { toast } from './ui/hk';
+
+const dateTime = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short' });
+const deliveryLabels = { pending: '전송 대기 중', delivered: '전송 성공', failed: '전송 실패' };
+
+function DeliveryStatus({ delivery }: { delivery: DeliverySummary }) {
+  return (
+    <span className={`hk-text-ui ${delivery.state === 'delivered' ? 'hk-text-success' : delivery.state === 'failed' ? 'hk-text-danger' : 'hk-text-muted'}`}>
+      {deliveryLabels[delivery.state]}
+      {delivery.status !== null && ` · HTTP ${delivery.status}`}
+    </span>
+  );
+}
+
+function DeliveryList({
+  webhook,
+  onLatest,
+  refresh,
+}: {
+  webhook: WebhookSummary;
+  onLatest: (id: string, delivery: DeliverySummary | null) => void;
+  refresh: number;
+}) {
+  const [items, setItems] = useState<DeliverySummary[]>();
+  const [attempt, setAttempt] = useState(0);
+  const [retrying, setRetrying] = useState<string>();
+  const [error, setError] = useState('');
+  const id = webhook.id;
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Queued deliveries and refresh actions restart polling.
+  useEffect(() => {
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let polls = 0;
+
+    async function load() {
+      try {
+        const next = await api.webhookDeliveries(id);
+        if (disposed) return;
+        setItems(next);
+        onLatest(id, next[0] ?? null);
+        if (next.some((row) => row.state === 'pending') && polls++ < 12) timer = setTimeout(() => void load(), 1600);
+      } catch (err) {
+        if (!disposed) setError((err as Error).message);
+      }
+    }
+
+    setError('');
+    void load();
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+    };
+  }, [id, refresh, attempt, onLatest]);
+
+  async function retry(delivery: DeliverySummary) {
+    if (retrying) return;
+    setRetrying(delivery.id);
+    setError('');
+    try {
+      await api.retryWebhookDelivery(id, delivery.id);
+      setAttempt((previous) => previous + 1);
+      toast('웹훅을 다시 보내도록 요청했습니다.');
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setRetrying(undefined);
+    }
+  }
+
+  return (
+    <div className="hk-stack dym-webhook-deliveries">
+      <div>
+        <button className="hk-btn hk-btn--sm hk-btn--ghost" type="button" onClick={() => setAttempt((previous) => previous + 1)}>
+          전송 내역 새로고침
+        </button>
+      </div>
+      {!items && !error && (
+        <p className="hk-text-ui hk-text-muted" role="status">
+          전송 내역을 불러오는 중입니다.
+        </p>
+      )}
+      {items?.length === 0 && <p className="hk-text-ui hk-text-muted">아직 전송 내역이 없습니다.</p>}
+      {Boolean(items?.length) && (
+        <ul className="hk-list" aria-label="웹훅 전송 내역">
+          {items?.map((delivery) => (
+            <li className="hk-list__item" key={delivery.id}>
+              <div className="hk-list__main">
+                <span className="hk-list__title">{delivery.event === 'webhook.test' ? '연결 테스트' : WEBHOOK_EVENT_LABELS[delivery.event]}</span>
+                <DeliveryStatus delivery={delivery} />
+                <span className="hk-list__meta">
+                  <time dateTime={delivery.updatedAt}>{dateTime.format(new Date(delivery.updatedAt))}</time>
+                  {delivery.attempts > 0 && ` · 시도 ${delivery.attempts}회`}
+                </span>
+              </div>
+              {webhook.enabled && delivery.state === 'failed' && (delivery.event === 'webhook.test' || webhook.events.includes(delivery.event)) && (
+                <button className="hk-btn hk-btn--ghost hk-btn--sm" type="button" disabled={Boolean(retrying)} onClick={() => void retry(delivery)}>
+                  재전송
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {error && (
+        <p className="hk-text-ui hk-text-danger" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+type WebhookDraft = { id?: string; name: string; url: string; events: WebhookEventName[] };
+
+export function WebhookSettings() {
+  const dialogs = useDialogs();
+  const [hooks, setHooks] = useState<WebhookSummary[]>();
+  const [draft, setDraft] = useState<WebhookDraft | null>(null);
+  const [details, setDetails] = useState<string | null>(null);
+  const [secret, setSecret] = useState<{ id: string; value: string } | null>(null);
+  const [working, setWorking] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [refreshHistory, setRefreshHistory] = useState(0);
+  const [error, setError] = useState('');
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: loadAttempt starts a new request after a load failure.
+  useEffect(() => {
+    let active = true;
+    setError('');
+    void api.webhooks().then(
+      (items) => {
+        if (active) setHooks(items);
+      },
+      (err: Error) => {
+        if (active) setError(err.message);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [loadAttempt]);
+
+  const onLatest = useCallback((id: string, lastDelivery: DeliverySummary | null) => {
+    setHooks((current) => current?.map((hook) => (hook.id === id ? { ...hook, lastDelivery } : hook)));
+  }, []);
+
+  async function run(work: () => Promise<void>) {
+    if (working) return;
+    setWorking(true);
+    setError('');
+    try {
+      await work();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  function store(hook: WebhookSummary) {
+    setHooks((current) =>
+      current?.some((item) => item.id === hook.id) ? current.map((item) => (item.id === hook.id ? hook : item)) : [...(current ?? []), hook],
+    );
+  }
+
+  function save() {
+    if (!draft?.name.trim() || !draft.url.trim() || !draft.events.length) return;
+    const { id, name, url, events } = draft;
+    void run(async () => {
+      const values = { name: name.trim(), url: url.trim(), events };
+      if (id) store(await api.updateWebhook(id, values));
+      else {
+        const issued = await api.createWebhook(values);
+        store(issued.webhook);
+        setSecret({ id: issued.webhook.id, value: issued.secret });
+      }
+      setDraft(null);
+      toast(id ? '웹훅을 수정했습니다.' : '웹훅을 추가했습니다.');
+    });
+  }
+
+  function sendTest(hook: WebhookSummary) {
+    void run(async () => {
+      await api.testWebhook(hook.id);
+      setDetails(hook.id);
+      setRefreshHistory((previous) => previous + 1);
+      toast('테스트 전송을 요청했습니다.');
+    });
+  }
+
+  async function remove(hook: WebhookSummary) {
+    const confirmed = await dialogs.confirm({
+      title: '웹훅을 삭제할까요?',
+      body: `「${hook.name}」의 연결과 전송 내역을 삭제합니다.`,
+      action: '웹훅 삭제',
+      danger: true,
+    });
+    if (!confirmed) return;
+    await run(async () => {
+      await api.deleteWebhook(hook.id);
+      setHooks((current) => current?.filter((item) => item.id !== hook.id));
+      if (details === hook.id) setDetails(null);
+      if (secret?.id === hook.id) setSecret(null);
+      if (draft?.id === hook.id) setDraft(null);
+      toast('웹훅을 삭제했습니다.');
+    });
+  }
+
+  function editor() {
+    if (!draft) return null;
+    return (
+      <form
+        className="hk-stack"
+        onSubmit={(event) => {
+          event.preventDefault();
+          save();
+        }}
+      >
+        <label className="hk-field">
+          <span className="hk-label">웹훅 이름</span>
+          <input
+            className="hk-input"
+            maxLength={80}
+            required
+            disabled={working}
+            value={draft.name}
+            placeholder="예: 알림 에이전트"
+            onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+          />
+        </label>
+        <label className="hk-field">
+          <span className="hk-label">웹훅 URL</span>
+          <input
+            className="hk-input"
+            type="url"
+            maxLength={2048}
+            required
+            disabled={working}
+            value={draft.url}
+            placeholder="https://"
+            onChange={(event) => setDraft({ ...draft, url: event.target.value })}
+          />
+        </label>
+        <fieldset className="hk-fieldset" disabled={working}>
+          <legend>받을 이벤트</legend>
+          {WEBHOOK_EVENTS.map((event) => (
+            <label className="hk-check" key={event}>
+              <input
+                type="checkbox"
+                checked={draft.events.includes(event)}
+                onChange={(change) =>
+                  setDraft({ ...draft, events: change.target.checked ? [...draft.events, event] : draft.events.filter((name) => name !== event) })
+                }
+              />
+              {WEBHOOK_EVENT_LABELS[event]}
+            </label>
+          ))}
+        </fieldset>
+        <div className="hk-cluster">
+          <button
+            className="hk-btn hk-btn--sm hk-btn--primary"
+            type="submit"
+            disabled={working || !draft.events.length || !draft.name.trim() || !draft.url.trim()}
+          >
+            웹훅 저장
+          </button>
+          <button
+            className="hk-btn hk-btn--sm hk-btn--ghost"
+            type="button"
+            disabled={working}
+            onClick={() => {
+              setDraft(null);
+              setError('');
+            }}
+          >
+            취소
+          </button>
+        </div>
+      </form>
+    );
+  }
+
+  return (
+    <section className="hk-panel hk-stack dym-settings__webhooks" aria-labelledby="s-webhooks">
+      <h2 className="hk-panel__title" id="s-webhooks">
+        웹훅
+      </h2>
+      <p className="hk-text-ui hk-text-muted">이 프로필에서 선택한 변경이 생기면 연결한 서버로 서명된 이벤트를 보냅니다.</p>
+      {!hooks && !error && <span className="hk-skeleton dym-w-70" aria-hidden="true" />}
+      {!hooks && error && (
+        <div>
+          <button className="hk-btn hk-btn--sm" type="button" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>
+            다시 시도
+          </button>
+        </div>
+      )}
+      {hooks?.length === 0 && !draft && <p className="hk-text-ui hk-text-muted">등록한 웹훅이 없습니다.</p>}
+      {hooks && draft && !draft.id && editor()}
+      {Boolean(hooks?.length) && (
+        <ul className="hk-list" aria-label="웹훅 목록">
+          {hooks?.map((hook) => (
+            <li className="hk-list__item dym-webhook-row" key={hook.id}>
+              <div className="hk-cluster">
+                <span className="hk-list__title dym-connection-wrap">{hook.name}</span>
+                <span className={`hk-badge${hook.enabled ? ' hk-badge--success' : ''}`}>{hook.enabled ? '사용 중' : '일시중지'}</span>
+                {hook.id.startsWith('sub_') && <span className="hk-list__meta">MCP 구독</span>}
+              </div>
+              <p className="hk-list__meta dym-connection-wrap">{hook.url}</p>
+              <p className="hk-list__meta">{hook.events.map((event) => WEBHOOK_EVENT_LABELS[event]).join(' · ')}</p>
+              {hook.lastDelivery && <DeliveryStatus delivery={hook.lastDelivery} />}
+              {secret?.id === hook.id && (
+                <div className="hk-stack">
+                  <CopyField label="서명 키" value={secret.value} action="키 복사" copied="서명 키를 복사했습니다." />
+                  <p className="hk-text-ui hk-text-muted">수신 서버의 서명 검증에 사용할 키입니다. 이 화면에서 한 번만 표시됩니다.</p>
+                  <div>
+                    <button className="hk-btn hk-btn--sm" type="button" onClick={() => setSecret(null)}>
+                      완료
+                    </button>
+                  </div>
+                </div>
+              )}
+              {draft?.id === hook.id ? (
+                editor()
+              ) : (
+                <div className="hk-cluster">
+                  <button
+                    className="hk-btn hk-btn--sm"
+                    type="button"
+                    disabled={working || !hook.enabled}
+                    aria-label={`${hook.name} 테스트 전송`}
+                    onClick={() => sendTest(hook)}
+                  >
+                    테스트 전송
+                  </button>
+                  <button
+                    className="hk-btn hk-btn--sm hk-btn--ghost"
+                    type="button"
+                    aria-expanded={details === hook.id}
+                    aria-label={`${hook.name} 전송 내역`}
+                    onClick={() => setDetails(details === hook.id ? null : hook.id)}
+                  >
+                    전송 내역
+                  </button>
+                  {!hook.id.startsWith('sub_') && (
+                    <button
+                      className="hk-btn hk-btn--sm hk-btn--ghost"
+                      type="button"
+                      disabled={working || draft !== null}
+                      aria-label={`${hook.name} 수정`}
+                      onClick={() => {
+                        setDraft({ id: hook.id, name: hook.name, url: hook.url, events: hook.events });
+                        setError('');
+                      }}
+                    >
+                      수정
+                    </button>
+                  )}
+                  <button
+                    className="hk-btn hk-btn--sm hk-btn--ghost"
+                    type="button"
+                    disabled={working}
+                    aria-label={`${hook.name} ${hook.enabled ? '일시중지' : '다시 켜기'}`}
+                    onClick={() =>
+                      void run(async () => {
+                        store(await api.updateWebhook(hook.id, { enabled: !hook.enabled }));
+                      })
+                    }
+                  >
+                    {hook.enabled ? '일시중지' : '다시 켜기'}
+                  </button>
+                  <button
+                    className="hk-btn hk-btn--sm hk-btn--ghost"
+                    type="button"
+                    disabled={working}
+                    aria-label={`${hook.name} 삭제`}
+                    onClick={() => void remove(hook)}
+                  >
+                    삭제
+                  </button>
+                </div>
+              )}
+              {details === hook.id && <DeliveryList webhook={hook} onLatest={onLatest} refresh={refreshHistory} />}
+            </li>
+          ))}
+        </ul>
+      )}
+      {hooks && !draft && !secret && (
+        <div>
+          <button
+            className="hk-btn hk-btn--sm"
+            type="button"
+            disabled={working}
+            onClick={() => {
+              setError('');
+              setDraft({ name: '', url: '', events: [] });
+            }}
+          >
+            웹훅 추가
+          </button>
+        </div>
+      )}
+      {error && (
+        <p className="hk-text-ui hk-text-danger" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}

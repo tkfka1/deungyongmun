@@ -1,10 +1,11 @@
-import { McpSettings } from './McpSettings';
 import { useId, useRef, useState } from 'react';
 import { aiApi, type ProviderView } from './aiApi';
 import type { ServerInfo } from './api';
+import { McpSettings } from './McpSettings';
 import { PasswordSettings } from './PasswordSettings';
-import { Icon } from './ui/Icon';
 import { toast } from './ui/hk';
+import { Icon } from './ui/Icon';
+import { WebhookSettings } from './WebhookSettings';
 
 const GROUPS: { kind: ProviderView['kind']; title: string; note: string }[] = [
   { kind: 'cli', title: '구독 CLI', note: '이 컴퓨터에 설치하고 로그인한 공식 CLI를 실행합니다. 각자의 구독 사용량에 포함됩니다.' },
@@ -225,6 +226,7 @@ export function Settings({
         </section>
 
         <McpSettings />
+        <WebhookSettings />
 
         <section className="hk-stack dym-settings__ai" aria-labelledby="s-ai">
           <div className="hk-panel">

@@ -99,7 +99,9 @@ export const profileModule: FeatureModule = {
           ],
         };
       }
-      return c.json(store.createResume(title, data, documentType), 201);
+      const record = store.createResume(title, data, documentType);
+      ctx.publish?.('document.created', { id: record.id });
+      return c.json(record, 201);
     });
 
     app.post('/resumes/:id/duplicate', async (c) => {
@@ -107,12 +109,15 @@ export const profileModule: FeatureModule = {
       if (!src) return c.json({ error: NOT_FOUND }, 404);
       const body = await readBody(c);
       const title = cleanTitle(body?.title) ?? `${src.title} (복사본)`.slice(0, MAX_TITLE);
-      return c.json(store.createResume(title, structuredClone(src.data), src.documentType), 201);
+      const record = store.createResume(title, structuredClone(src.data), src.documentType);
+      ctx.publish?.('document.created', { id: record.id });
+      return c.json(record, 201);
     });
 
     app.delete('/resumes/:id', (c) => {
       // 체크·메모(annotations)는 외래 키 ON DELETE CASCADE로 같이 지워진다.
       const res = db.prepare('DELETE FROM resumes WHERE id = ?').run(c.req.param('id'));
+      if (res.changes) ctx.publish?.('document.deleted', { id: c.req.param('id') });
       return res.changes ? c.body(null, 204) : c.json({ error: NOT_FOUND }, 404);
     });
 

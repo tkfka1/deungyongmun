@@ -76,6 +76,16 @@ npm start -- --host 0.0.0.0
 
 내부망에서 접속할 때는 아이디와 비밀번호로 로그인합니다. 기본 아이디는 `admin`입니다. 초기 비밀번호는 첫 실행 시 데이터 폴더의 `auth-password`에 저장되며 시작 로그에는 파일 경로만 표시됩니다. 로그인 후 설정 → 로그인 계정에서 비밀번호를 바꿀 수 있습니다. 변경하면 다른 브라우저에서 다시 로그인해야 합니다. 이력서에는 개인정보가 들어 있으니 인터넷에 공개할 때는 HTTPS 리버스 프록시(Caddy, nginx 등) 뒤에 두세요.
 
+## MCP와 웹훅
+
+**설정 → MCP 연결**에서 클라이언트별 이름을 정해 키를 발급합니다. MCP 클라이언트에 화면의 `/mcp` 주소를 Streamable HTTP로 등록하고 `Authorization: Bearer <키>`를 설정하세요. 도구는 지정된 프로필의 문서, 경력, 공고, 지원 현황을 조회합니다. 키는 발급 직후에 한 번 표시되며 키를 폐기하면 해당 키의 이벤트 구독도 종료됩니다.
+
+웹 화면의 **설정 → 웹훅**에서 수신 주소와 이벤트를 지정하고 테스트 전송 및 최근 전송 이력을 확인할 수 있습니다. 이벤트에는 기록의 식별자만 들어 있으며, `career.updated`처럼 전체 목록을 다시 읽어야 할 때는 빈 데이터 객체가 올 수 있습니다. 이벤트 재시도에는 같은 `webhook-id`가 사용되므로 수신기에서 중복을 확인할 수 있습니다. 외부 수신 주소에는 HTTPS가 필요합니다. 내부망에서는 HTTP도 사용할 수 있습니다.
+
+MCP에서 `events/list`로 이벤트를 확인한 뒤 `events/subscribe`에 이벤트 `name`과 `delivery: { mode: "webhook", url, secret }`을 보냅니다. 수신기는 서명을 검증하고 `{ "type": "verification", "challenge": "…" }` 확인 요청에 2xx JSON `{ "challenge": "…" }`으로 응답해야 합니다. 응답의 `refreshBefore` 전에 같은 구독을 갱신하거나 `events/unsubscribe`로 종료할 수 있습니다.
+
+수신기는 `whsec_` 뒤의 base64를 디코딩해 서명 키로 사용합니다. 수정하지 않은 요청 본문을 사용해 `webhook-id.webhook-timestamp.rawBody`의 HMAC-SHA256을 계산한 후 `webhook-signature`의 `v1,<base64>` 값과 비교하세요. `webhook-timestamp`는 Unix 초 단위입니다. 웹 화면에서 만든 웹훅은 `{type, timestamp, data}`, MCP 구독은 `{eventId, name, timestamp, data, cursor}` 형식을 사용합니다.
+
 ## 데이터
 
 모든 데이터는 `--data-dir` 폴더의 SQLite 파일(`deungyongmun.db`)에 저장됩니다. 프로그램을 다시 설치하거나 업데이트해도 데이터는 남습니다. 서비스를 중지하고 프로필별 DB가 있는 `profiles/`를 포함해 데이터 폴더 전체를 복사한 뒤 서비스를 다시 시작하세요. 내 경력 → 경력 기록에 저장한 메모와 관계는 각 프로필의 `deungyongmun.db.career.lbug`에 보관합니다.
