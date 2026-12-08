@@ -22,7 +22,12 @@ export interface DeliverySummary {
   updatedAt: string;
 }
 
+export type WebhookProvider = 'standard' | 'grok' | 'paseo';
+export type WebhookSigningMode = 'standard' | 'bearer' | 'grok-hmac';
+
 export interface WebhookSummary {
+  provider: WebhookProvider;
+  signingMode: WebhookSigningMode;
   id: string;
   name: string;
   url: string;

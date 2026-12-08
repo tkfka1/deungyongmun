@@ -1,4 +1,4 @@
-import type { DeliverySummary, McpKeySummary, WebhookEventName, WebhookSummary } from '../shared/integrations.js';
+import type { DeliverySummary, McpKeySummary, WebhookEventName, WebhookProvider, WebhookSummary } from '../shared/integrations.js';
 import type { Annotation, ResumeRecord } from '../shared/resume.js';
 
 export interface ServerInfo {
@@ -11,7 +11,7 @@ export interface ServerInfo {
 
 export type ResumeSummary = Omit<ResumeRecord, 'data'>;
 
-type WebhookInput = { name: string; url: string; events: WebhookEventName[] };
+type WebhookInput = { name: string; url: string; events: WebhookEventName[]; provider?: WebhookProvider; secret?: string };
 const webhooks = '/api/integrations/webhooks';
 const webhookPath = (id: string) => `${webhooks}/${encodeURIComponent(id)}`;
 
@@ -36,7 +36,7 @@ export const api = {
   issueMcpKey: (name: string) => request<McpKeySummary & { key: string }>('/api/mcp/keys', { method: 'POST', body: JSON.stringify({ name }) }),
   revokeMcpKey: (id: string) => request<void>(`/api/mcp/keys/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   webhooks: () => request<WebhookSummary[]>(webhooks),
-  createWebhook: (input: WebhookInput) => request<{ webhook: WebhookSummary; secret: string }>(webhooks, { method: 'POST', body: JSON.stringify(input) }),
+  createWebhook: (input: WebhookInput) => request<{ webhook: WebhookSummary; secret?: string }>(webhooks, { method: 'POST', body: JSON.stringify(input) }),
   updateWebhook: (id: string, input: Partial<WebhookInput & { enabled: boolean }>) =>
     request<WebhookSummary>(webhookPath(id), { method: 'PATCH', body: JSON.stringify(input) }),
   deleteWebhook: (id: string) => request<void>(webhookPath(id), { method: 'DELETE' }),

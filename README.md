@@ -82,6 +82,14 @@ npm start -- --host 0.0.0.0
 
 웹 화면의 **설정 → 웹훅**에서 수신 주소와 이벤트를 지정하고 테스트 전송 및 최근 전송 이력을 확인할 수 있습니다. 이벤트에는 기록의 식별자만 들어 있으며, `career.updated`처럼 전체 목록을 다시 읽어야 할 때는 빈 데이터 객체가 올 수 있습니다. 이벤트 재시도에는 같은 `webhook-id`가 사용되므로 수신기에서 중복을 확인할 수 있습니다. 외부 수신 주소에는 HTTPS가 필요합니다. 내부망에서는 HTTP도 사용할 수 있습니다.
 
+콩그루닷과 같은 직접 연결을 쓰려면 **설정 → 알림 연결 → 웹훅 추가**에서 에이전트를 선택합니다.
+
+- **Grok Bot**에는 웹훅으로 시작하는 루틴의 **POST to** 주소와 루틴이 발급한 키를 입력합니다.
+- **Paseo Hub**에는 웹훅 트리거 주소와 트리거의 **Bearer 키**를 입력합니다.
+- **직접 연결**은 표준 서명 웹훅을 사용합니다. 등용문이 발급한 서명 키를 수신기에 등록합니다.
+
+저장 후 **테스트 전송**으로 에이전트가 실행을 수락했는지 확인합니다. Grok Bot과 Paseo Hub로 직접 전송할 때는 수신기가 발급한 키를 Bearer로 사용하고, 재시도에도 같은 `Idempotency-Key`를 보냅니다. 본문의 `type`은 테스트일 때 `test`, 변경을 알릴 때 `document.created` 같은 이벤트 이름입니다. `id`는 변경된 기록의 식별자이며 기록이 없는 이벤트에서는 전송 식별자입니다. MCP 클라이언트에서는 `set_notification_webhook`, `test_notification_webhook`, `get_notification_webhook`으로 해당 키의 연결을 설정하고 확인할 수 있습니다.
+
 MCP에서 `events/list`로 이벤트를 확인한 뒤 `events/subscribe`에 이벤트 `name`과 `delivery: { mode: "webhook", url, secret }`을 보냅니다. 수신기는 서명을 검증하고 `{ "type": "verification", "challenge": "…" }` 확인 요청에 2xx JSON `{ "challenge": "…" }`으로 응답해야 합니다. 응답의 `refreshBefore` 전에 같은 구독을 갱신하거나 `events/unsubscribe`로 종료할 수 있습니다.
 
 수신기는 `whsec_` 뒤의 base64를 디코딩해 서명 키로 사용합니다. 수정하지 않은 요청 본문을 사용해 `webhook-id.webhook-timestamp.rawBody`의 HMAC-SHA256을 계산한 후 `webhook-signature`의 `v1,<base64>` 값과 비교하세요. `webhook-timestamp`는 Unix 초 단위입니다. 웹 화면에서 만든 웹훅은 `{type, timestamp, data}`, MCP 구독은 `{eventId, name, timestamp, data, cursor}` 형식을 사용합니다.

@@ -253,6 +253,18 @@
 .dym-connection-copy > button {
   flex: none;
 }
+.dym-connection-guide {
+  border-block-start: 1px solid var(--hk-color-border-default);
+  padding-block-start: var(--hk-space-3);
+}
+.dym-connection-copy--multiline {
+  align-items: flex-start;
+  flex-direction: column;
+}
+.dym-connection-copy--multiline > textarea {
+  inline-size: 100%;
+  overflow-wrap: anywhere;
+}
 .dym-connection-wrap {
   overflow-wrap: anywhere;
 }

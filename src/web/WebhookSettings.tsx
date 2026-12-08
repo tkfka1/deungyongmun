@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { type DeliverySummary, WEBHOOK_EVENT_LABELS, WEBHOOK_EVENTS, type WebhookEventName, type WebhookSummary } from '../shared/integrations.js';
+import {
+  type DeliverySummary,
+  WEBHOOK_EVENT_LABELS,
+  WEBHOOK_EVENTS,
+  type WebhookEventName,
+  type WebhookProvider,
+  type WebhookSummary,
+} from '../shared/integrations.js';
 import { api } from './api';
 import { CopyField } from './ui/CopyField';
 import { useDialogs } from './ui/dialogs';
@@ -116,7 +123,13 @@ function DeliveryList({
   );
 }
 
-type WebhookDraft = { id?: string; name: string; url: string; events: WebhookEventName[] };
+const providers = {
+  standard: { label: '직접 연결', help: '알림을 받을 서버의 URL을 입력하세요. 저장하면 수신 서버에서 사용할 서명 키가 발급됩니다.' },
+  grok: { label: 'Grok Bot', help: 'Grok 루틴의 POST to에서 받은 URL과 키를 입력하세요.' },
+  paseo: { label: 'Paseo Hub', help: 'Paseo Hub에서 발급한 트리거 URL과 Bearer 키를 입력하세요.' },
+};
+
+type WebhookDraft = { id?: string; name: string; url: string; events: WebhookEventName[]; provider: WebhookProvider; key: string };
 
 export function WebhookSettings() {
   const dialogs = useDialogs();
@@ -171,14 +184,16 @@ export function WebhookSettings() {
 
   function save() {
     if (!draft?.name.trim() || !draft.url.trim() || !draft.events.length) return;
-    const { id, name, url, events } = draft;
+    const { id, name, url, events, provider, key } = draft;
+    if (!id && provider !== 'standard' && !key.trim()) return;
     void run(async () => {
       const values = { name: name.trim(), url: url.trim(), events };
-      if (id) store(await api.updateWebhook(id, values));
+      const auth = provider !== 'standard' && key.trim() ? { secret: key.trim() } : {};
+      if (id) store(await api.updateWebhook(id, { ...values, ...auth }));
       else {
-        const issued = await api.createWebhook(values);
+        const issued = await api.createWebhook({ ...values, ...auth, provider });
         store(issued.webhook);
-        setSecret({ id: issued.webhook.id, value: issued.secret });
+        if (issued.secret && provider === 'standard') setSecret({ id: issued.webhook.id, value: issued.secret });
       }
       setDraft(null);
       toast(id ? '웹훅을 수정했습니다.' : '웹훅을 추가했습니다.');
@@ -222,6 +237,22 @@ export function WebhookSettings() {
           save();
         }}
       >
+        {!draft.id && (
+          <label className="hk-field">
+            <span className="hk-label">에이전트</span>
+            <select
+              className="hk-input"
+              value={draft.provider}
+              disabled={working}
+              onChange={(event) => setDraft({ ...draft, provider: event.target.value as WebhookProvider, key: '' })}
+            >
+              <option value="standard">{providers.standard.label}</option>
+              <option value="grok">{providers.grok.label}</option>
+              <option value="paseo">{providers.paseo.label}</option>
+            </select>
+          </label>
+        )}
+        {!draft.id && <p className="hk-text-ui hk-text-muted">{providers[draft.provider].help}</p>}
         <label className="hk-field">
           <span className="hk-label">웹훅 이름</span>
           <input
@@ -247,6 +278,22 @@ export function WebhookSettings() {
             onChange={(event) => setDraft({ ...draft, url: event.target.value })}
           />
         </label>
+        {draft.provider !== 'standard' && (
+          <label className="hk-field">
+            <span className="hk-label">웹훅 키</span>
+            <input
+              className="hk-input"
+              type="password"
+              autoComplete="new-password"
+              maxLength={512}
+              required={!draft.id}
+              disabled={working}
+              value={draft.key}
+              onChange={(event) => setDraft({ ...draft, key: event.target.value })}
+            />
+            {draft.id && <span className="hk-help">키를 바꿀 때만 입력하세요.</span>}
+          </label>
+        )}
         <fieldset className="hk-fieldset" disabled={working}>
           <legend>받을 이벤트</legend>
           {WEBHOOK_EVENTS.map((event) => (
@@ -266,7 +313,9 @@ export function WebhookSettings() {
           <button
             className="hk-btn hk-btn--sm hk-btn--primary"
             type="submit"
-            disabled={working || !draft.events.length || !draft.name.trim() || !draft.url.trim()}
+            disabled={
+              working || !draft.events.length || !draft.name.trim() || !draft.url.trim() || (!draft.id && draft.provider !== 'standard' && !draft.key.trim())
+            }
           >
             웹훅 저장
           </button>
@@ -289,9 +338,9 @@ export function WebhookSettings() {
   return (
     <section className="hk-panel hk-stack dym-settings__webhooks" aria-labelledby="s-webhooks">
       <h2 className="hk-panel__title" id="s-webhooks">
-        웹훅
+        알림 연결
       </h2>
-      <p className="hk-text-ui hk-text-muted">이 프로필에서 선택한 변경이 생기면 연결한 서버로 서명된 이벤트를 보냅니다.</p>
+      <p className="hk-text-ui hk-text-muted">이 프로필에서 선택한 변경이 생기면 등록한 에이전트로 알림을 보냅니다.</p>
       {!hooks && !error && <span className="hk-skeleton dym-w-70" aria-hidden="true" />}
       {!hooks && error && (
         <div>
@@ -309,7 +358,7 @@ export function WebhookSettings() {
               <div className="hk-cluster">
                 <span className="hk-list__title dym-connection-wrap">{hook.name}</span>
                 <span className={`hk-badge${hook.enabled ? ' hk-badge--success' : ''}`}>{hook.enabled ? '사용 중' : '일시중지'}</span>
-                {hook.id.startsWith('sub_') && <span className="hk-list__meta">MCP 구독</span>}
+                <span className="hk-list__meta">{hook.id.startsWith('sub_') ? 'MCP 구독' : providers[hook.provider ?? 'standard'].label}</span>
               </div>
               <p className="hk-list__meta dym-connection-wrap">{hook.url}</p>
               <p className="hk-list__meta">{hook.events.map((event) => WEBHOOK_EVENT_LABELS[event]).join(' · ')}</p>
@@ -354,7 +403,7 @@ export function WebhookSettings() {
                       disabled={working || draft !== null}
                       aria-label={`${hook.name} 수정`}
                       onClick={() => {
-                        setDraft({ id: hook.id, name: hook.name, url: hook.url, events: hook.events });
+                        setDraft({ id: hook.id, name: hook.name, url: hook.url, events: hook.events, provider: hook.provider ?? 'standard', key: '' });
                         setError('');
                       }}
                     >
@@ -398,7 +447,7 @@ export function WebhookSettings() {
             disabled={working}
             onClick={() => {
               setError('');
-              setDraft({ name: '', url: '', events: [] });
+              setDraft({ name: '', url: '', events: [], provider: 'standard', key: '' });
             }}
           >
             웹훅 추가

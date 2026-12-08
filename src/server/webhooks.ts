@@ -6,7 +6,14 @@ import { BlockList, isIP } from 'node:net';
 import type { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { type DeliverySummary, WEBHOOK_EVENTS, type WebhookEventName, type WebhookSummary } from '../shared/integrations.js';
+import {
+  type DeliverySummary,
+  WEBHOOK_EVENTS,
+  type WebhookEventName,
+  type WebhookProvider,
+  type WebhookSigningMode,
+  type WebhookSummary,
+} from '../shared/integrations.js';
 
 const MAX_TARGETS = 20;
 const MAX_PENDING = 250;
@@ -35,6 +42,8 @@ interface TargetRow {
   url: string;
   events: string;
   secret: string;
+  provider: WebhookProvider;
+  signing_mode: WebhookSigningMode;
   previous_secret: string | null;
   overlap_until: number | null;
   enabled: number;
@@ -205,6 +214,29 @@ function signedHeaders(target: Pick<TargetRow, 'id' | 'secret' | 'previous_secre
   };
 }
 
+function deliveryRequest(target: TargetRow, delivery: DeliveryRow): { body: string; headers: Record<string, string> } {
+  const id = delivery.id;
+  if (target.provider !== 'standard') {
+    const body = JSON.stringify({
+      id: delivery.resource_id ?? id,
+      type: delivery.event === 'webhook.test' ? 'test' : delivery.event,
+    });
+    if (target.signing_mode === 'grok-hmac') {
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      const signature = createHmac('sha256', target.secret).update(`${timestamp}.`).update(body).digest('hex');
+      return { body, headers: { 'X-Grokbot-Signature': `t=${timestamp},v1=${signature}`, 'Idempotency-Key': id } };
+    }
+    return { body, headers: { Authorization: `Bearer ${target.secret}`, 'Idempotency-Key': id } };
+  }
+  const data = delivery.resource_id ? { id: delivery.resource_id } : {};
+  const body = JSON.stringify(
+    target.expires_at === null
+      ? { type: delivery.event, timestamp: delivery.created_at, data }
+      : { eventId: id, name: delivery.event, timestamp: delivery.created_at, data, cursor: null },
+  );
+  return { body, headers: signedHeaders(target, id, body) };
+}
+
 function deliveryView(row: DeliveryRow): DeliverySummary {
   return {
     id: row.id,
@@ -221,6 +253,26 @@ function parseName(input: unknown): string {
   const name = typeof input === 'string' ? input.trim() : '';
   if (!name || name.length > 80 || /\p{Cc}/u.test(name)) throw new WebhookError(400, '웹훅 이름을 1~80자로 입력해 주세요.');
   return name;
+}
+
+function parseProvider(input: unknown): WebhookProvider {
+  if (input === undefined || input === 'standard') return 'standard';
+  if (input === 'grok' || input === 'paseo') return input;
+  throw new WebhookError(400, '웹훅 제공자를 확인해 주세요.');
+}
+
+function parseSigningMode(provider: WebhookProvider, input: unknown): WebhookSigningMode {
+  if (provider === 'standard' && (input === undefined || input === 'standard')) return 'standard';
+  if (provider !== 'standard' && (input === undefined || input === 'bearer')) return 'bearer';
+  if (provider === 'grok' && input === 'grok-hmac') return 'grok-hmac';
+  throw new WebhookError(400, '웹훅 제공자에 맞는 인증 방식을 선택해 주세요.');
+}
+
+function parseProviderSecret(input: unknown): string {
+  const value = typeof input === 'string' ? input.trim() : '';
+  // Header credentials may contain printable ASCII only, as in the trigger setup form.
+  if (!/^[!-~]{1,512}$/.test(value)) throw new WebhookError(400, '수신 서비스에서 발급한 웹훅 키를 입력해 주세요.');
+  return value;
 }
 
 function parseEvents(input: unknown): WebhookEventName[] {
@@ -267,6 +319,8 @@ export class WebhookService {
         url TEXT NOT NULL,
         events TEXT NOT NULL,
         secret TEXT NOT NULL,
+        provider TEXT NOT NULL DEFAULT 'standard',
+        signing_mode TEXT NOT NULL DEFAULT 'standard',
         previous_secret TEXT,
         overlap_until INTEGER,
         enabled INTEGER NOT NULL DEFAULT 1,
@@ -290,6 +344,13 @@ export class WebhookService {
       CREATE INDEX IF NOT EXISTS webhook_deliveries_due ON webhook_deliveries(state, due_at);
       CREATE INDEX IF NOT EXISTS webhook_deliveries_target ON webhook_deliveries(target_id, created_at DESC);
     `);
+    const columns = db.prepare("SELECT name FROM pragma_table_info('webhook_targets')").all() as { name: string }[];
+    if (!columns.some(({ name }) => name === 'provider')) {
+      db.exec("ALTER TABLE webhook_targets ADD COLUMN provider TEXT NOT NULL DEFAULT 'standard'");
+    }
+    if (!columns.some(({ name }) => name === 'signing_mode')) {
+      db.exec("ALTER TABLE webhook_targets ADD COLUMN signing_mode TEXT NOT NULL DEFAULT 'standard'");
+    }
     this.schedule();
   }
 
@@ -356,6 +417,8 @@ export class WebhookService {
       id: row.id,
       name: row.name,
       url: row.url,
+      provider: row.provider,
+      signingMode: row.signing_mode,
       events: JSON.parse(row.events) as WebhookEventName[],
       enabled: Boolean(row.enabled),
       createdAt: row.created_at,
@@ -436,7 +499,7 @@ export class WebhookService {
     if (removed.changes && this.active?.target.id === id) this.active.controller.abort();
   }
 
-  management(profileId: string, ownerKeyId?: string): Hono {
+  management(profileId: string, ownerKeyId?: string, isAuthorized?: () => boolean): Hono {
     const app = new Hono();
     app.use('*', bodyLimit({ maxSize: 8192 }));
     app.use('*', async (c, next) => {
@@ -454,12 +517,17 @@ export class WebhookService {
       console.error('[webhooks]', err.name);
       return c.json({ error: '웹훅 설정을 처리하지 못했습니다.' }, 500);
     });
+    const checkAuthorized = () => {
+      if (isAuthorized && !isAuthorized()) throw new WebhookError(404, '유효한 MCP 연결 키를 찾을 수 없습니다.');
+    };
     const rowFor = (id: string) => {
+      checkAuthorized();
       const row = this.target(profileId, id, ownerKeyId);
       if (!row) throw new WebhookError(404, '웹훅을 찾을 수 없습니다.');
       return row;
     };
     app.get('/', (c) => {
+      checkAuthorized();
       const rows = this.db
         .prepare(`
         SELECT * FROM webhook_targets WHERE profile_id = ? AND (? IS NULL OR owner_key_id = ?)
@@ -474,17 +542,20 @@ export class WebhookService {
       const name = parseName(body?.name);
       const events = parseEvents(body?.events);
       const url = callbackUrl(body?.url);
+      const provider = parseProvider(body?.provider);
+      const signingMode = parseSigningMode(provider, body?.signingMode);
+      const secret = provider === 'standard' ? `whsec_${randomBytes(32).toString('base64')}` : parseProviderSecret(body?.secret);
       await resolveDestination(url, AbortSignal.timeout(defaultTimeout));
+      checkAuthorized();
       this.ensureRoom(profileId);
       const id = randomUUID();
-      const secret = `whsec_${randomBytes(32).toString('base64')}`;
       this.db
         .prepare(`
-        INSERT INTO webhook_targets (id, profile_id, owner_key_id, name, url, events, secret, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO webhook_targets (id, profile_id, owner_key_id, name, url, events, secret, provider, signing_mode, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
-        .run(id, profileId, ownerKeyId ?? null, name, url.href, JSON.stringify(events), secret, new Date().toISOString());
-      return c.json({ webhook: this.summary(rowFor(id)), secret }, 201);
+        .run(id, profileId, ownerKeyId ?? null, name, url.href, JSON.stringify(events), secret, provider, signingMode, new Date().toISOString());
+      return c.json({ webhook: this.summary(rowFor(id)), ...(provider === 'standard' && { secret }) }, 201);
     });
 
     app.patch('/:id', async (c) => {
@@ -492,20 +563,26 @@ export class WebhookService {
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new WebhookError(400, '웹훅 설정을 입력해 주세요.');
       const { id } = c.req.param();
       let row = rowFor(id);
-      if (row.expires_at !== null && (body.url !== undefined || body.events !== undefined)) {
-        throw new WebhookError(409, 'MCP 구독의 주소와 이벤트는 클라이언트에서 다시 구독해 변경해 주세요.');
+      if (body.provider !== undefined && parseProvider(body.provider) !== row.provider) {
+        throw new WebhookError(400, '다른 제공자를 이용하려면 새 웹훅을 추가해 주세요.');
+      }
+      if (row.expires_at !== null && (body.url !== undefined || body.events !== undefined || body.secret !== undefined || body.signingMode !== undefined)) {
+        throw new WebhookError(409, 'MCP 구독의 주소, 이벤트, 서명 키는 클라이언트에서 다시 구독해 변경해 주세요.');
       }
       const url = body.url === undefined ? null : callbackUrl(body.url);
       if (url && url.href !== row.url) await resolveDestination(url, AbortSignal.timeout(defaultTimeout));
       row = rowFor(id);
       const name = body.name === undefined ? row.name : parseName(body.name);
       const events = body.events === undefined ? row.events : JSON.stringify(parseEvents(body.events));
+      const signingMode = body.signingMode === undefined ? row.signing_mode : parseSigningMode(row.provider, body.signingMode);
+      if (body.secret !== undefined && row.provider === 'standard') throw new WebhookError(400, '표준 웹훅 키는 새 웹훅을 추가해 발급해 주세요.');
+      const secret = body.secret === undefined ? row.secret : parseProviderSecret(body.secret);
       if (body.enabled !== undefined && typeof body.enabled !== 'boolean') throw new WebhookError(400, '웹훅 활성화 값을 확인해 주세요.');
       this.db.exec('BEGIN IMMEDIATE');
       try {
         this.db
-          .prepare('UPDATE webhook_targets SET url = ?, name = ?, events = ?, enabled = ? WHERE id = ?')
-          .run(url?.href ?? row.url, name, events, body.enabled === undefined ? row.enabled : Number(body.enabled), id);
+          .prepare('UPDATE webhook_targets SET url = ?, name = ?, events = ?, enabled = ?, secret = ?, signing_mode = ? WHERE id = ?')
+          .run(url?.href ?? row.url, name, events, body.enabled === undefined ? row.enabled : Number(body.enabled), secret, signingMode, id);
         if (url && url.href !== row.url) this.db.prepare("DELETE FROM webhook_deliveries WHERE target_id = ? AND state = 'pending'").run(id);
         if (body.events !== undefined)
           this.db
@@ -524,6 +601,8 @@ export class WebhookService {
         if (
           body.enabled === false ||
           (url && url.href !== row.url) ||
+          secret !== row.secret ||
+          signingMode !== row.signing_mode ||
           (activeEvent !== 'webhook.test' && !(JSON.parse(events) as WebhookEventName[]).includes(activeEvent))
         )
           this.active.controller.abort();
@@ -609,12 +688,6 @@ export class WebhookService {
       const target = this.db.prepare('SELECT * FROM webhook_targets WHERE id = ?').get(next.target_id) as unknown as TargetRow;
       const controller = new AbortController();
       this.active = { target, controller, delivery: next };
-      const payload = next.resource_id ? { id: next.resource_id } : {};
-      const body = JSON.stringify(
-        target.expires_at === null
-          ? { type: next.event, timestamp: next.created_at, data: payload }
-          : { eventId: next.id, name: next.event, timestamp: next.created_at, data: payload, cursor: null },
-      );
       let status: number | null = null;
       let retry = true;
       try {
@@ -624,7 +697,7 @@ export class WebhookService {
         const live = this.target(target.profile_id, target.id);
         if (!live?.enabled || live.url !== target.url || (live.expires_at !== null && live.expires_at <= Date.now())) return;
         if (!this.db.prepare("SELECT 1 FROM webhook_deliveries WHERE id = ? AND state = 'pending'").get(next.id)) return;
-        const headers = signedHeaders(live, next.id, body);
+        const { body, headers } = deliveryRequest(live, next);
         status = (await this.send({ url, destination }, body, headers, signal)).status;
         retry = status === 408 || status === 425 || status === 429 || status >= 500;
       } catch (err) {

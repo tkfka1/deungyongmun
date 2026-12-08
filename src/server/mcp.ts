@@ -12,6 +12,7 @@ import { webhookSubscriptionId, WebhookError, type WebhookService } from './webh
 import { profileGraph } from './career/graph.js';
 import type { Store } from './db.js';
 import { JobsRepo } from './jobs/repo.js';
+import { registerNotificationTools } from './mcp-notifications.js';
 
 const digest = (key: string) => createHash('sha256').update(key).digest('hex');
 
@@ -152,6 +153,10 @@ export function mcpRoutes(db: DatabaseSync, storeFor: (id: string) => Store, web
       },
     );
 
+    registerNotificationTools(
+      server,
+      webhooks.management(profile.profile_id, profile.id, () => !!findKey()),
+    );
     const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
     try {
       await server.connect(transport);

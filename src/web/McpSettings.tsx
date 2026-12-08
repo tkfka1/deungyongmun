@@ -13,7 +13,9 @@ export function McpSettings() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [loadAttempt, setLoadAttempt] = useState(0);
+  const [client, setClient] = useState<'codex' | 'custom'>('codex');
   const url = new URL('/mcp', window.location.origin).href;
+  const codexCommand = `codex mcp add deungyongmun --url ${url} --bearer-token-env-var DYM_MCP_TOKEN`;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: loadAttempt starts a new request after a load failure.
   useEffect(() => {
@@ -79,7 +81,29 @@ export function McpSettings() {
       </h2>
       <p className="hk-text-ui hk-text-muted">내부망 클라이언트에서 이 프로필의 경력 기록, 이력서, 공고를 조회합니다.</p>
       <CopyField label="서버 주소" value={url} action="주소 복사" copied="서버 주소를 복사했습니다." />
-      <p className="hk-text-ui hk-text-muted">클라이언트에서 Streamable HTTP를 선택하고 연결 키를 Bearer 인증으로 등록하세요.</p>
+      <div className="hk-stack dym-connection-guide">
+        <h3 className="hk-label">연결 방법</h3>
+        <div className="hk-chips" role="group" aria-label="연결할 클라이언트">
+          <button className="hk-chip" type="button" aria-pressed={client === 'codex'} onClick={() => setClient('codex')}>
+            Codex
+          </button>
+          <button className="hk-chip" type="button" aria-pressed={client === 'custom'} onClick={() => setClient('custom')}>
+            직접 만든 봇
+          </button>
+        </div>
+        {client === 'codex' ? (
+          <>
+            <p className="hk-text-ui hk-text-muted">
+              아래에서 클라이언트 키를 발급하고 Codex를 실행할 터미널의 <code>DYM_MCP_TOKEN</code> 환경 변수에 설정하세요.
+            </p>
+            <CopyField label="Codex 등록 명령" value={codexCommand} action="명령 복사" copied="Codex 등록 명령을 복사했습니다." multiline />
+          </>
+        ) : (
+          <p className="hk-text-ui hk-text-muted">
+            봇의 원격 MCP 설정에 서버 주소를 넣고 Streamable HTTP를 선택하세요. 연결 키는 <code>Authorization: Bearer &lt;연결 키&gt;</code> 헤더에 넣습니다.
+          </p>
+        )}
+      </div>
       {keys?.length ? (
         <ul className="hk-list" aria-label="연결 키 목록">
           {keys.map((item) => (

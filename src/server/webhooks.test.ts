@@ -168,3 +168,117 @@ test('MCP subscriptions verify ownership, use the events payload and can be revo
     db.close();
   }
 });
+
+test('Paseo Hub and Grok Bot use trigger credentials and a minimal native payload', async () => {
+  const db = testDatabase();
+  const deliveries: { body: string; headers: Record<string, string> }[] = [];
+  const send: Init = async (_target, body, headers) => {
+    deliveries.push({ body, headers });
+    return { status: 204, body: '' };
+  };
+  const service = new WebhookService(db, send);
+  try {
+    let authorized = true;
+    const app = service.management('default', 'client', () => authorized);
+    const other = service.management('default', 'other');
+    const base = { name: '실제 알림', events: ['job.created'], url: webhookUrl };
+    assert.equal((await app.request('/', post({ ...base, provider: 'paseo' }))).status, 400);
+    assert.equal((await app.request('/', post({ ...base, provider: 'paseo', secret: 'test', signingMode: 'grok-hmac' }))).status, 400);
+    assert.equal((await app.request('/', post({ ...base, provider: 'grok', secret: 'invalid\r\nheader' }))).status, 400);
+    const added = await app.request('/', post({ ...base, provider: 'paseo', secret: 'paseo-credential' }));
+    assert.equal(added.status, 201);
+    const result = (await added.json()) as { webhook: WebhookSummary; secret?: string };
+    assert.equal(result.secret, undefined);
+    assert.equal(result.webhook.provider, 'paseo');
+    assert.equal(result.webhook.signingMode, 'bearer');
+    const metrics = `/${result.webhook.id}/deliveries`;
+    const triggerFromOtherKey = await other.request(`/${result.webhook.id}/test`, post());
+    assert.equal(triggerFromOtherKey.status, 404);
+    const trigger = await app.request(`/${result.webhook.id}/test`, post());
+    assert.equal(trigger.status, 202);
+    const { id } = (await trigger.json()) as { id: string };
+    await until(async () => {
+      const [entry] = (await (await app.request(metrics)).json()) as DeliverySummary[];
+      return entry?.state === 'delivered' ? entry : undefined;
+    });
+    assert.deepEqual(deliveries.shift(), {
+      body: JSON.stringify({ id, type: 'test' }),
+      headers: { Authorization: 'Bearer paseo-credential', 'Idempotency-Key': id },
+    });
+
+    const grok = await app.request('/', post({ ...base, provider: 'grok', secret: 'grok-credential' }));
+    assert.equal(grok.status, 201);
+    const { webhook: grokTarget } = (await grok.json()) as { webhook: WebhookSummary };
+    assert.equal(grokTarget.signingMode, 'bearer');
+    const patch = await app.request(`/${grokTarget.id}`, {
+      ...post({ secret: 'updated-grok-key', signingMode: 'grok-hmac' }),
+      method: 'PATCH',
+    });
+    assert.equal(patch.status, 200);
+    assert.equal(((await patch.json()) as WebhookSummary).signingMode, 'grok-hmac');
+    service.publish('default', 'job.created', { id: 'job-1' });
+    const delivered = await until(async () => {
+      const [entry] = (await (await app.request(`/${grokTarget.id}/deliveries`)).json()) as DeliverySummary[];
+      return entry?.state === 'delivered' ? entry : undefined;
+    });
+    const grokDelivery = deliveries.find(({ headers }) => headers['X-Grokbot-Signature']);
+    assert.equal(grokDelivery?.body, JSON.stringify({ id: 'job-1', type: 'job.created' }));
+    assert.equal(grokDelivery?.headers['Idempotency-Key'], delivered.id);
+    const signature = /^t=(\d+),v1=([a-f0-9]{64})$/.exec(grokDelivery?.headers['X-Grokbot-Signature'] ?? '');
+    assert.ok(signature);
+    assert.equal(signature[2], createHmac('sha256', 'updated-grok-key').update(`${signature[1]}.${grokDelivery?.body}`).digest('hex'));
+    const listed = await (await app.request('/')).text();
+    assert.ok(!listed.includes('paseo-credential') && !listed.includes('updated-grok-key'));
+    authorized = false;
+    assert.equal((await app.request('/', post({ ...base, provider: 'paseo', secret: 'unreachable' }))).status, 404);
+  } finally {
+    service.close();
+    db.close();
+  }
+});
+
+test('the original target schema retains existing standard webhook authentication on upgrade', async () => {
+  const db = testDatabase();
+  db.exec(`
+    CREATE TABLE webhook_targets (
+      id TEXT PRIMARY KEY,
+      profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      owner_key_id TEXT,
+      name TEXT NOT NULL,
+      url TEXT NOT NULL,
+      events TEXT NOT NULL,
+      secret TEXT NOT NULL,
+      previous_secret TEXT,
+      overlap_until INTEGER,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      expires_at INTEGER,
+      verified_at INTEGER
+    );
+  `);
+  const key = `whsec_${randomBytes(32).toString('base64')}`;
+  db.prepare("INSERT INTO webhook_targets (id, profile_id, name, url, events, secret, created_at) VALUES ('original', 'default', 'Original', ?, ?, ?, ?)").run(
+    webhookUrl,
+    '["job.created"]',
+    key,
+    new Date().toISOString(),
+  );
+  const received: { body: string; headers: Record<string, string> }[] = [];
+  const service = new WebhookService(db, async (_target, body, headers) => {
+    received.push({ body, headers });
+    return { status: 204, body: '' };
+  });
+  try {
+    const app = service.management('default');
+    const [webhook] = (await (await app.request('/')).json()) as WebhookSummary[];
+    assert.equal(webhook?.provider, 'standard');
+    assert.equal(webhook.signingMode, 'standard');
+    service.publish('default', 'job.created', { id: 'job-1' });
+    const sent = await until(async () => received[0]);
+    verifySignature(key, sent.body, sent.headers);
+    assert.equal(JSON.parse(sent.body).type, 'job.created');
+  } finally {
+    service.close();
+    db.close();
+  }
+});
