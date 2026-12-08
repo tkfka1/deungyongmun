@@ -325,7 +325,9 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
           const profile = base ? null : savedProfile(db);
           const data = base ?? (profile ? starterResume(profile) : emptyResume());
           const title = `${job.company.slice(0, 80)} · ${job.title.slice(0, 110)} 이력서`;
-          const resume = store.createResume(title, items.length ? addCareerItems(data, reviewedItems) : data);
+          const graph = body?.careerIds === undefined ? profileGraph(store.path) : null;
+          const records = graph ? recommendCareer(job, graph).flatMap(({ id }) => graph.items.filter((item) => item.id === id)) : reviewedItems;
+          const resume = store.createResume(title, records.length ? addCareerItems(data, records) : data);
           repo.linkResume(jobId, resume.id);
           db.exec('COMMIT');
           return c.json({ resumeId: resume.id }, 201);

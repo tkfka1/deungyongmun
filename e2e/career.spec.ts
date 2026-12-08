@@ -15,12 +15,12 @@ test('경력 메모가 프로필별 그래프에 저장되고 이력서로 이�
   expect(graph.items).toHaveLength(2);
   expect(graph.links).toHaveLength(1);
 
-  await page.getByRole('checkbox', { name: '정산 배치 · 프로젝트' }).check();
-  await page.getByRole('button', { name: '선택한 기록으로 이력서 만들기' }).click();
+  await page.getByRole('button', { name: '이력서 초안 만들기' }).click();
   await expect(page.getByRole('heading', { name: '경력 기록으로 만든 이력서' })).toBeVisible();
   const id = new URL(page.url()).hash.split('/').at(-1);
   const resume = await (await page.request.get(`/api/resumes/${id}`)).json();
-  expect(resume.data.sections[0].entries[0].bullets[0].text).toBe('장애 대응');
+  expect(JSON.stringify(resume.data.sections)).toContain('Kotlin');
+  expect(resume.data.sections.find((section: { kind: string }) => section.kind === 'projects').entries[0].bullets[0].text).toBe('장애 대응');
 
   const another = await page.request.post('/api/profiles', { data: { name: '다른 프로필' } });
   expect(another.status()).toBe(201);
@@ -46,13 +46,18 @@ test('공고 키워드와 연결된 경력을 추천하고 같은 작업본에 �
   const project = graph.items.find((item: { name: string }) => item.name === '정산 배치');
   const jobResponse = await page.request.post('/api/jobs', { data: { company: '예시 기업', title: '서버 개발자', description: 'Kotlin 개발 경험' } });
   const job = await jobResponse.json();
-  const opened = await page.request.post(`/api/jobs/${job.id}/resume`, { data: {} });
-  const { resumeId } = await opened.json();
-
   await app.open(`#/jobs/${job.id}`);
   await expect(page.getByText('공고 키워드 · Kotlin')).toBeVisible();
   await expect(page.getByText('Kotlin과 연결됨 · 사용 기술')).toBeVisible();
   await expect(page.getByRole('checkbox', { name: /운전면허/ })).toHaveCount(0);
+  await page.getByRole('button', { name: '이 공고용 이력서 만들기' }).click();
+  await expect(page).toHaveURL(/#\/resume\/[^/]+$/);
+  const resumeId = new URL(page.url()).hash.split('/').at(-1);
+  const automatic = await (await page.request.get(`/api/resumes/${resumeId}`)).json();
+  expect(JSON.stringify(automatic.data.sections)).toContain('새벽 장애 대응');
+  expect(JSON.stringify(automatic.data.sections)).not.toContain('운전면허');
+
+  await app.open(`#/jobs/${job.id}`);
   await page.getByRole('checkbox', { name: '정산 배치 · 프로젝트' }).check();
   await page.getByRole('button', { name: '이력서에 넣을 문장 검토' }).click();
   await expect(page.getByRole('textbox', { name: '정산 배치' })).toHaveValue('새벽 장애 대응');
@@ -61,9 +66,9 @@ test('공고 키워드와 연결된 경력을 추천하고 같은 작업본에 �
   const same = await page.request.post(`/api/jobs/${job.id}/resume`, { data: { careerIds: [project.id] } });
   expect(await same.json()).toEqual({ resumeId });
   const resume = await (await page.request.get(`/api/resumes/${resumeId}`)).json();
-  expect(resume.data.sections).toHaveLength(1);
-  expect(resume.data.sections[0].entries).toHaveLength(1);
-  expect(resume.data.sections[0].entries[0].bullets.map((bullet: { text: string }) => bullet.text)).toEqual(['새벽 장애 대응']);
+  const projects = resume.data.sections.find((section: { kind: string }) => section.kind === 'projects');
+  expect(projects.entries).toHaveLength(1);
+  expect(projects.entries[0].bullets.map((bullet: { text: string }) => bullet.text)).toEqual(['새벽 장애 대응']);
 
   await page.request.post('/api/profiles', { data: { name: '다른 프로필' } });
   const otherJob = await (
@@ -86,7 +91,7 @@ test('분류를 만들고 이름을 바꾸며 기록마다 코멘트를 저장�
   await dialog.getByLabel('편집할 분류').selectOption('projects');
   await dialog.getByLabel('분류 이름').fill('프로젝트 경험');
   await dialog.getByRole('button', { name: '저장', exact: true }).click();
-  await expect(page.getByRole('checkbox', { name: '정산 배치 · 프로젝트 경험' })).toBeVisible();
+  await expect(page.getByText('프로젝트 경험', { exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: '분류 관리' }).click();
   dialog = page.getByRole('dialog', { name: '분류 관리' });
@@ -99,11 +104,10 @@ test('분류를 만들고 이름을 바꾸며 기록마다 코멘트를 저장�
   await dialog.getByLabel('코멘트', { exact: true }).fill('장애 시간은 다시 확인');
   await dialog.getByRole('button', { name: '저장', exact: true }).click();
   await page.reload();
-  const item = page.getByRole('checkbox', { name: '정산 배치 · 운영 경험' });
+  const item = page.getByText('운영 경험', { exact: true });
   await expect(item).toBeVisible();
   await expect(page.getByText('코멘트 · 장애 시간은 다시 확인')).toBeVisible();
-  await item.check();
-  await page.getByRole('button', { name: '선택한 기록으로 이력서 만들기' }).click();
+  await page.getByRole('button', { name: '이력서 초안 만들기' }).click();
   await expect(page.getByRole('heading', { name: '경력 기록으로 만든 이력서' })).toBeVisible();
   const resumeId = new URL(page.url()).hash.split('/').at(-1);
   const resume = await (await page.request.get(`/api/resumes/${resumeId}`)).json();

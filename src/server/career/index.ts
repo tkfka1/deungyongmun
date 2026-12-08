@@ -130,10 +130,13 @@ export const careerModule: FeatureModule = {
     app.post('/resume', async (c) => {
       const body = await c.req.json().catch(() => null);
       const ids: unknown = body?.ids;
-      if (!Array.isArray(ids) || !ids.length || ids.length > 100) return c.json({ error: '이력서에 넣을 항목을 1~100개 선택해 주세요.' }, 400);
-      const selected = new Set(ids);
-      const items = graph().items.filter((i) => selected.has(i.id));
-      if (items.length !== selected.size) return c.json({ error: '기록 목록을 새로고침한 뒤 다시 선택해 주세요.' }, 409);
+      if (ids !== undefined && (!Array.isArray(ids) || !ids.length || ids.length > 100 || ids.some((id) => typeof id !== 'string'))) {
+        return c.json({ error: '이력서에 넣을 경력 기록을 확인해 주세요.' }, 400);
+      }
+      const selected = Array.isArray(ids) ? new Set(ids) : null;
+      const items = graph().items.filter((item) => !selected || selected.has(item.id));
+      if (selected && items.length !== selected.size) return c.json({ error: '경력 기록이 바뀌었습니다. 다시 시도해 주세요.' }, 409);
+      if (!items.length) return c.json({ error: '먼저 경력 기록을 저장해 주세요.' }, 400);
       const base = emptyResume();
       const resume = addCareerItems({ ...base, basics: savedProfile(db) ?? base.basics, sections: [] }, items);
       return c.json(store.createResume('경력 기록으로 만든 이력서', resume), 201);

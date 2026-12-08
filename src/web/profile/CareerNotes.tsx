@@ -27,7 +27,6 @@ export function CareerNotes() {
   const [text, setText] = useState('');
   const [draft, setDraft] = useState<CareerDraft | null>(null);
   const [graph, setGraph] = useState<CareerGraph | null>(null);
-  const [selected, setSelected] = useState<string[]>([]);
   const [busy, setBusy] = useState<'organize' | 'save' | 'resume' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
@@ -240,18 +239,11 @@ export function CareerNotes() {
         {graph && !graph.items.length && <p>저장한 경력 기록이 없습니다.</p>}
         {graph && graph.items.length > 0 && (
           <>
-            <p className="hk-text-ui hk-text-muted">제목을 누르면 기록을 수정할 수 있습니다. 체크한 항목은 이력서에 넣을 수 있습니다.</p>
+            <p className="hk-text-ui hk-text-muted">이력서 초안을 만들 때 저장한 경력 기록을 자동으로 가져옵니다.</p>
             <ul className="dym-career-items">
               {graph.items.map((item) => (
                 <li key={item.id}>
                   <div className="hk-cluster">
-                    <input
-                      type="checkbox"
-                      aria-label={`${item.name} · ${item.categoryName}`}
-                      checked={selected.includes(item.id)}
-                      disabled={busy !== null || (selected.length >= 100 && !selected.includes(item.id))}
-                      onChange={(e) => setSelected(e.target.checked ? [...selected, item.id] : selected.filter((id) => id !== item.id))}
-                    />
                     <button
                       className="hk-btn hk-btn--ghost hk-btn--sm"
                       type="button"
@@ -276,15 +268,15 @@ export function CareerNotes() {
             <button
               className="hk-btn hk-btn--primary"
               type="button"
-              disabled={busy !== null || !selected.length}
+              disabled={busy !== null}
               onClick={() =>
                 void run('resume', async () => {
-                  const resume = await request<{ id: string }>('/resume', { ids: selected });
+                  const resume = await request<{ id: string }>('/resume', {});
                   go('resume', `edit/${resume.id}`);
                 })
               }
             >
-              선택한 기록으로 이력서 만들기
+              {busy === 'resume' ? '초안 만드는 중…' : '이력서 초안 만들기'}
             </button>
           </>
         )}
