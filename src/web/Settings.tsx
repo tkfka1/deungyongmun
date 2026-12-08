@@ -1,3 +1,4 @@
+import { McpSettings } from './McpSettings';
 import { useId, useRef, useState } from 'react';
 import { aiApi, type ProviderView } from './aiApi';
 import type { ServerInfo } from './api';
@@ -222,6 +223,8 @@ export function Settings({
             </button>
           </div>
         </section>
+
+        <McpSettings />
 
         <section className="hk-stack dym-settings__ai" aria-labelledby="s-ai">
           <div className="hk-panel">

@@ -211,12 +211,16 @@
 }
 .dym-settings {
   display: grid;
-  grid-template-areas: "account" "ai" "info";
+  grid-template-areas: "account" "mcp" "ai" "info";
   gap: var(--hk-space-4);
   align-items: start;
 }
 .dym-settings__account {
   grid-area: account;
+}
+.dym-settings__mcp {
+  grid-area: mcp;
+  min-inline-size: 0;
 }
 .dym-settings__ai {
   grid-area: ai;
@@ -229,8 +233,8 @@
 @media (min-width: 900px) {
   .dym-settings {
     grid-template-columns: minmax(15rem, 1fr) minmax(0, 2fr);
-    grid-template-rows: auto 1fr;
-    grid-template-areas: "account ai" "info ai";
+    grid-template-rows: auto auto 1fr;
+    grid-template-areas: "account ai" "mcp ai" "info ai";
   }
 }
 .dym-provider__row {

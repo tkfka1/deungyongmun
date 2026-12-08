@@ -12,6 +12,7 @@ import type { AiService } from './ai/types.js';
 import { authMiddleware, PROFILE_COOKIE } from './auth.js';
 import type { Config } from './config.js';
 import { Store } from './db.js';
+import { mcpRoutes } from './mcp.js';
 import type { PdfRenderer } from './pdf.js';
 
 export const DEFAULT_PROFILE = 'default';
@@ -184,6 +185,11 @@ export class ProfileHub {
   root(): Hono {
     const app = new Hono();
     const { config } = this.deps;
+    const mcp = mcpRoutes(this.db, (id) => {
+      this.appFor(id);
+      return this.storeFor(id);
+    });
+    app.route('/mcp', mcp.remote);
     const setProfile = (c: Context, id: string) =>
       setCookie(c, PROFILE_COOKIE, this.sign(id), { httpOnly: true, sameSite: 'Lax', path: '/', maxAge: 60 * 60 * 24 * 365 });
 
@@ -273,6 +279,7 @@ export class ProfileHub {
       this.stores.get(id)?.close();
       this.stores.delete(id);
       this.apps.delete(id);
+      mcp.revoke(id);
       this.db.prepare('DELETE FROM profiles WHERE id = ?').run(id);
       rmSync(join(config.dataDir, 'profiles', id), { recursive: true, force: true });
       if (this.verify(getCookie(c, PROFILE_COOKIE)) === null) deleteCookie(c, PROFILE_COOKIE, { path: '/' });
@@ -291,6 +298,19 @@ export class ProfileHub {
       if (!id) {
         if (shared.has(path) || path.startsWith('/api/ai/providers/')) return this.appFor(DEFAULT_PROFILE).fetch(c.req.raw);
         return c.json({ error: '프로필을 먼저 골라 주세요.', code: 'profile_required' }, 409);
+      }
+      if (path === '/api/mcp/key') {
+        c.header('Cache-Control', 'no-store');
+        if (c.req.method === 'GET') return c.json(mcp.status(id));
+        if (c.req.method === 'POST') {
+          if (c.req.header('Content-Type')?.split(';')[0] !== 'application/json') return c.json({ error: 'JSON 요청이 필요합니다.' }, 415);
+          return c.json(mcp.issue(id), 201);
+        }
+        if (c.req.method === 'DELETE') {
+          mcp.revoke(id);
+          return c.body(null, 204);
+        }
+        return c.body(null, 405, { Allow: 'GET, POST, DELETE' });
       }
       return this.appFor(id).fetch(c.req.raw);
     });

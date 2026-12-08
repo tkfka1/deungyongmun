@@ -13,7 +13,7 @@ import { changeAccountPassword, isLoopbackHost, validPassword, type Account } fr
 export const SESSION_COOKIE = 'dym_session';
 export const PROFILE_COOKIE = 'dym_profile';
 
-const SESSION_SECONDS = 60 * 60 * 24 * 7;
+const SESSION_SECONDS = 60 * 60 * 24 * 30;
 const scryptAsync = promisify(scrypt);
 
 function signature(key: Buffer, payload: string): string {

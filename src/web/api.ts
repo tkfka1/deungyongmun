@@ -27,6 +27,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  mcpKey: () => request<{ createdAt: string | null }>('/api/mcp/key'),
+  issueMcpKey: () => request<{ createdAt: string; key: string }>('/api/mcp/key', { method: 'POST', body: '{}' }),
+  revokeMcpKey: () => request<void>('/api/mcp/key', { method: 'DELETE' }),
   info: () => request<ServerInfo>('/api/info'),
   resumes: () => request<ResumeSummary[]>('/api/resumes'),
   resume: (id: string) => request<ResumeRecord>(`/api/resumes/${encodeURIComponent(id)}`),

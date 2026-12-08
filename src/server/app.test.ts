@@ -237,6 +237,7 @@ describe('http: username and password required', () => {
     assert.equal(res.status, 302);
     const cookies = res.headers.getSetCookie();
     assert.ok(cookies.some((value) => value.startsWith('dym_session=')));
+    assert.ok(cookies.some((value) => value.startsWith('dym_session=') && value.includes('Max-Age=2592000')));
     assert.ok(cookies.some((value) => value.startsWith('dym_profile=;') && value.includes('Max-Age=0') && value.includes('Path=/')));
   });
 
