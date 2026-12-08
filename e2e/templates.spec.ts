@@ -32,7 +32,7 @@ test.describe('이력서 레이아웃', () => {
     await page.locator('dialog.dym-templates[open]').getByRole('button', { name: /모던/ }).click();
     await app.toast('모던 레이아웃으로 바꿨습니다.');
     await app.nav('이력서');
-    await page.getByRole('link', { name: /예시 이력서/ }).click();
+    await page.getByRole('link', { name: /^예시 이력서.*고친 시각/ }).click();
     await page.getByLabel('이력서 이름').fill('예시 이력서 (고침)');
     await page.getByRole('button', { name: '변경 사항 저장' }).click();
     await app.toast('변경 사항을 저장했습니다.');

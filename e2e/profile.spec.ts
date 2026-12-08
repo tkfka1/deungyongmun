@@ -22,7 +22,7 @@ test.describe('이력서 목록 및 편집', () => {
 
   test('섹션·항목·문장을 추가하고 순서를 바꾼다', async ({ app, page }) => {
     await app.open('#/resume/list');
-    await page.getByRole('link', { name: /예시 이력서/ }).click();
+    await page.getByRole('link', { name: /^예시 이력서.*고친 시각/ }).click();
     await page.getByRole('button', { name: '섹션 추가' }).click();
     const section = page.locator('section.hk-panel').filter({ has: page.getByRole('heading', { name: '새 섹션' }) });
     await section.getByRole('button', { name: '항목 추가' }).click();
@@ -41,7 +41,7 @@ test.describe('이력서 목록 및 편집', () => {
 
   test('내용이 있는 섹션을 지울 때 확인을 받는다', async ({ app, page }) => {
     await app.open('#/resume/list');
-    await page.getByRole('link', { name: /예시 이력서/ }).click();
+    await page.getByRole('link', { name: /^예시 이력서.*고친 시각/ }).click();
     await page.getByRole('button', { name: '「프로젝트」 섹션 삭제' }).click();
     await expect(app.dialog.getByRole('heading', { name: /「프로젝트」 섹션을\(를\) 삭제할까요/ })).toBeVisible();
     await app.dialog.getByRole('button', { name: '취소' }).click();
@@ -54,7 +54,7 @@ test.describe('이력서 목록 및 편집', () => {
   test('저장하지 않은 변경은 다른 화면에 다녀와도 남고, 다른 이력서를 열 때 묻는다', async ({ app, page, request }) => {
     await request.post('/api/editor/resumes', { data: { title: '두 번째' } });
     await app.open('#/resume/list');
-    await page.getByRole('link', { name: /예시 이력서/ }).click();
+    await page.getByRole('link', { name: /^예시 이력서.*고친 시각/ }).click();
     await page.getByLabel('이력서 이름').fill('고치는 중');
 
     await app.nav('공고');
@@ -62,12 +62,12 @@ test.describe('이력서 목록 및 편집', () => {
     await expect(page.locator('.hk-banner--warning')).toContainText('「고치는 중」에 저장하지 않은 변경이 있습니다');
     await expect(page.locator('.hk-list__item').filter({ hasText: '예시 이력서' })).toContainText('저장 안 됨');
 
-    await page.getByRole('link', { name: '두 번째' }).click();
+    await page.getByRole('link', { name: /^두 번째 고친 시각/ }).click();
     await expect(app.dialog.getByRole('heading', { name: '저장하지 않은 변경을 버릴까요?' })).toBeVisible();
     await app.dialog.getByRole('button', { name: '취소' }).click();
     await expect(page.locator('h1')).toHaveText('이력서 목록');
 
-    await page.getByRole('link', { name: '두 번째' }).click();
+    await page.getByRole('link', { name: /^두 번째 고친 시각/ }).click();
     await app.dialog.getByRole('button', { name: '변경 버리기' }).click();
     await expect(page.locator('h1')).toHaveText('두 번째');
   });
