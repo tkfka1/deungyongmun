@@ -40,6 +40,36 @@ test.describe('이력서 레이아웃', () => {
     await expect(app.paper.locator('body')).toHaveAttribute('data-template', 'modern');
   });
 
+  test('긴 링크도 인쇄 영역 안에서 줄바꿈한다', async ({ app, page }) => {
+    const link = `https://example.test/${'qw'.repeat(75)}`;
+    const created = await page.request.post('/api/editor/resumes', {
+      data: {
+        title: '긴 링크 검증',
+        data: {
+          version: 1,
+          basics: { name: '긴 링크 검증', links: [link] },
+          sections: [
+            {
+              id: 'projects',
+              kind: 'projects',
+              title: '프로젝트',
+              entries: [{ id: 'entry', title: '프로젝트 링크', bullets: [{ id: 'bullet', text: link }] }],
+            },
+          ],
+        },
+      },
+    });
+    await expect(created).toBeOK();
+    const { id } = await created.json();
+    await app.open(`#/resume/${id}`);
+    await expect(app.item('bullet')).toHaveText(link);
+    const overflow = await app.paper.locator('.page').evaluate(async (paper) => {
+      await paper.ownerDocument.fonts.ready;
+      return paper.scrollWidth - paper.clientWidth;
+    });
+    expect(overflow).toBeLessThanOrEqual(1);
+  });
+
   test('접근성', async ({ app, page }) => {
     await app.open();
     await page.getByRole('button', { name: '레이아웃' }).click();

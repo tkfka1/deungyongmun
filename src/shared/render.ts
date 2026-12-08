@@ -21,7 +21,7 @@ const BASE = `
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 body { font-family: 'Noto Sans KR', sans-serif; color: #111827; background: #fff;
-  font-size: 10pt; line-height: 1.6; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  font-size: 10pt; line-height: 1.6; overflow-wrap: anywhere; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .page { width: 210mm; min-height: 297mm; padding: 16mm 17mm; }
 h1 { margin: 0; font-size: 20pt; font-weight: 700; letter-spacing: -0.02em; }
 .headline { margin-top: 2pt; font-size: 10.5pt; color: #374151; }
