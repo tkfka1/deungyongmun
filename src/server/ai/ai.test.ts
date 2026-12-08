@@ -162,6 +162,23 @@ describe('ai routes', () => {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
 
+  test('chat drafts into the blank body using the renamed document type', async () => {
+    assert.equal(store.addDocumentType('자기소개서'), true);
+    const resp = await req('/api/editor/resumes', { title: '새 자기소개서', documentType: '자기소개서' });
+    assert.equal(resp.status, 201);
+    const draft = await resp.json();
+    assert.equal(store.renameDocumentType('자기소개서', '지원 동기'), 'saved');
+    reply = JSON.stringify({
+      message: '초안을 제안합니다.',
+      proposals: [{ itemId: 'document-text', after: '저는 정산 시스템을 운영하면서 개발팀의 배포를 지원했습니다.', reason: '지원 동기 초안' }],
+      questions: [],
+    });
+    const chat = await req(`/api/ai/resumes/${draft.id}/chat`, { message: '정산 시스템을 운영하면서 개발팀의 배포를 지원했습니다. 초안을 써줘.' });
+    assert.equal(chat.status, 200);
+    assert.match(lastPrompt, /<document_type>\n지원 동기\n<\/document_type>/);
+    assert.equal((await chat.json()).proposals[0].after, '저는 정산 시스템을 운영하면서 개발팀의 배포를 지원했습니다.');
+  });
+
   test('chat with checked items creates proposals; accept updates resume', async () => {
     store.upsertAnnotation(id, 'b-paynote-1', '규모가 보이게');
     store.upsertAnnotation(id, 'b-paynote-4', '');

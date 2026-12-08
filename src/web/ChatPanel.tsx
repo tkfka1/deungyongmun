@@ -141,11 +141,14 @@ export function ChatPanel({ ws }: { ws: Workspace }) {
   };
 
   const answer = (question: string, choice: string) => submit(`질문: ${question}\n답: ${choice}`);
+  const documentType = ws.record?.documentType ?? '이력서';
   const quick = ws.checked.length
     ? ['체크한 곳을 공고에 맞게 다듬어줘', '체크한 곳을 더 간결하게 고쳐줘']
     : ws.job
-      ? ['이 공고에 맞게 고칠 곳을 찾아줘', '공고 요구사항 중 이력서에 없는 걸 알려줘']
-      : ['약한 문장을 찾아 다듬어줘', '성과가 드러나지 않는 문장을 알려줘'];
+      ? ['이 공고에 맞게 고칠 곳을 찾아줘', `공고 요구사항 중 ${documentType} 문서에 없는 걸 알려줘`]
+      : documentType === '이력서'
+        ? ['약한 문장을 찾아 다듬어줘', '성과가 드러나지 않는 문장을 알려줘']
+        : [`내 경력을 바탕으로 ${documentType} 초안을 써줘`, `${documentType}에서 보강할 내용을 알려줘`];
   const lastAssistant = [...ws.messages].reverse().find((m) => m.role === 'assistant');
 
   return (
@@ -252,7 +255,7 @@ export function ChatPanel({ ws }: { ws: Workspace }) {
 
       <div className="dym-ai__foot">
         <div className="hk-cluster dym-context" role="group" aria-label="AI에게 보낼 내용">
-          <span className="hk-badge">이력서 전체</span>
+          <span className="hk-badge">{documentType} 전체</span>
           {ws.job && (
             <span className="hk-badge hk-badge--accent" title={ws.job.title}>
               공고: {short(ws.job.company, 12)}

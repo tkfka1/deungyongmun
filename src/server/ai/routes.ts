@@ -10,6 +10,7 @@ import type { AppContext, FeatureModule } from '../context.js';
 import { findPreset } from './catalog.js';
 import type { AiManager } from './manager.js';
 import { migrateAi } from './manager.js';
+import { profileGraph } from '../career/graph.js';
 import { buildPrompt, checkProposals, parseReply, replaceItem, SYSTEM_PROMPT, type Question } from './proposals.js';
 import { AiNotConfiguredError } from './types.js';
 
@@ -262,14 +263,27 @@ export function createAiRoutes(ctx: AppContext): Hono {
     });
     running.add(resumeId);
     try {
-      const prompt = buildPrompt({ resume: record.data, job, checked, history, message });
+      let sourceMaterial = '';
+      if (record.documentType !== store.defaultDocumentType() || record.documentType !== '이력서') {
+        const source = store
+          .listResumes()
+          .find((item) => item.id !== resumeId && item.documentType === store.defaultDocumentType() && !item.title.includes('가상 인물'));
+        const sourceResume = source ? store.getResume(source.id) : null;
+        const career = profileGraph(store.path);
+        const facts = career.items.map((item) => [item.categoryName, item.name, item.detail]);
+        const document = sourceResume?.data.sections.flatMap((section) =>
+          section.entries.map((entry) => [entry.title, entry.subtitle, entry.period, entry.text?.text, ...entry.bullets.map((bullet) => bullet.text)]),
+        );
+        sourceMaterial = JSON.stringify({ career: facts, resume: document }).slice(0, 12000);
+      }
+      const prompt = buildPrompt({ resume: record.data, documentType: record.documentType, sourceMaterial, job, checked, history, message });
       const result = await ctx.ai.complete({ system: SYSTEM_PROMPT, prompt, providerId, model });
       const reply = parseReply(result.text);
       const userTurns = [...history.filter((h) => h.role === 'user').map((h) => h.content), message];
       const { accepted, dropped } = checkProposals(
         record.data,
         reply.proposals,
-        userTurns,
+        sourceMaterial ? [...userTurns, sourceMaterial] : userTurns,
         checked.map((x) => x.itemId),
       );
       let content = reply.message || (accepted.length ? `수정안 ${accepted.length}건을 표시했습니다.` : '수정할 내용을 찾지 못했습니다.');

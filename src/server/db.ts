@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { DOCUMENT_TYPES, RESUME_TYPE, type Annotation, type Resume, type ResumeRecord } from '../shared/resume.js';
+import { RESUME_TYPE, type Annotation, type Resume, type ResumeRecord } from '../shared/resume.js';
 import { sampleResume } from '../shared/sample.js';
 
 interface ResumeRow {
@@ -63,20 +63,54 @@ export class Store {
         UNIQUE (resume_id, item_id)
       );
     `);
+    this.db.exec('CREATE TABLE IF NOT EXISTS default_document_type (id INTEGER PRIMARY KEY CHECK(id = 1), name TEXT NOT NULL)');
+    this.db.prepare('INSERT OR IGNORE INTO default_document_type (id, name) VALUES (1, ?)').run(RESUME_TYPE);
     if (!this.db.prepare("SELECT 1 FROM pragma_table_info('resumes') WHERE name = 'document_type'").get()) {
       this.db.exec("ALTER TABLE resumes ADD COLUMN document_type TEXT NOT NULL DEFAULT '이력서'");
     }
+    this.db.exec(`
+      INSERT OR IGNORE INTO document_types (name)
+      SELECT DISTINCT document_type FROM resumes
+      WHERE document_type <> (SELECT name FROM default_document_type WHERE id = 1)
+      ORDER BY document_type
+    `);
+  }
+
+  defaultDocumentType(): string {
+    return (this.db.prepare('SELECT name FROM default_document_type WHERE id = 1').get() as { name: string }).name;
   }
 
   documentTypes(): string[] {
     const custom = this.db.prepare('SELECT name FROM document_types ORDER BY rowid').all() as { name: string }[];
-    return [...DOCUMENT_TYPES, ...custom.map(({ name }) => name)];
+    return [this.defaultDocumentType(), ...custom.map(({ name }) => name)];
   }
 
   addDocumentType(name: string): boolean {
     if (this.documentTypes().includes(name)) return false;
     this.db.prepare('INSERT INTO document_types (name) VALUES (?)').run(name);
     return true;
+  }
+
+  renameDocumentType(from: string, name: string): 'missing' | 'duplicate' | 'saved' {
+    const types = this.documentTypes();
+    if (!types.includes(from)) return 'missing';
+    if (from === name) return 'saved';
+    if (types.includes(name)) return 'duplicate';
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      if (from === this.defaultDocumentType()) {
+        this.db.prepare('UPDATE default_document_type SET name = ? WHERE id = 1').run(name);
+      } else {
+        this.db.prepare('INSERT INTO document_types (name) VALUES (?)').run(name);
+        this.db.prepare('DELETE FROM document_types WHERE name = ?').run(from);
+      }
+      this.db.prepare('UPDATE resumes SET document_type = ? WHERE document_type = ?').run(name, from);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+    return 'saved';
   }
 
   static open(dataDir: string): Store {
@@ -102,7 +136,7 @@ export class Store {
     return row ? toRecord(row) : null;
   }
 
-  createResume(title: string, data: Resume, documentType: string = RESUME_TYPE): ResumeRecord {
+  createResume(title: string, data: Resume, documentType: string = this.defaultDocumentType()): ResumeRecord {
     const id = randomUUID();
     const now = new Date().toISOString();
     this.db

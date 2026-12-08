@@ -1,6 +1,6 @@
 // 이력서 목록, 편집, 가져오기.
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
-import { DOCUMENT_TYPES, RESUME_TYPE, validateResume, type Resume, type ResumeRecord } from '../../shared/resume.js';
+import { RESUME_TYPE, validateResume, type Resume, type ResumeRecord } from '../../shared/resume.js';
 import { api, type ResumeSummary } from '../api';
 import { useDialogs } from '../ui/dialogs';
 import { Icon } from '../ui/Icon';
@@ -37,8 +37,9 @@ interface Props {
 export function ProfileView({ sub, onTitle }: Props) {
   const dialogs = useDialogs();
   const [list, setList] = useState<ResumeSummary[]>([]);
-  const [types, setTypes] = useState<string[]>([...DOCUMENT_TYPES]);
+  const [types, setTypes] = useState<string[]>([RESUME_TYPE]);
   const [activeType, setActiveType] = useState<string>(RESUME_TYPE);
+  const [renamingType, setRenamingType] = useState<string | null>(null);
   const [newType, setNewType] = useState<string | null>(null);
   const [typeError, setTypeError] = useState<string | null>(null);
   const [creatingType, setCreatingType] = useState(false);
@@ -57,6 +58,7 @@ export function ProfileView({ sub, onTitle }: Props) {
   const refreshList = useCallback(async () => {
     const [rs, documentTypes] = await Promise.all([api.resumes(), profileApi.documentTypes()]);
     setTypes(documentTypes);
+    setActiveType((current) => (documentTypes.includes(current) ? current : (documentTypes[0] ?? RESUME_TYPE)));
     setList(rs);
     return rs;
   }, []);
@@ -343,17 +345,29 @@ export function ProfileView({ sub, onTitle }: Props) {
               type="button"
               onClick={() => {
                 setTypeError(null);
+                setRenamingType(null);
                 setNewType('');
               }}
             >
               <Icon name="plus" small />
               문서 탭 추가
             </button>
+            <button
+              className="hk-btn hk-btn--sm hk-btn--ghost"
+              type="button"
+              onClick={() => {
+                setTypeError(null);
+                setRenamingType(activeType);
+                setNewType(activeType);
+              }}
+            >
+              탭 이름 변경
+            </button>
           </div>
           <FormDialog
             open={newType !== null}
-            title="문서 탭 추가"
-            submitLabel="추가"
+            title={renamingType ? '탭 이름 변경' : '문서 탭 추가'}
+            submitLabel={renamingType ? '저장' : '추가'}
             busy={creatingType}
             error={typeError}
             onClose={() => setNewType(null)}
@@ -368,7 +382,18 @@ export function ProfileView({ sub, onTitle }: Props) {
               setCreatingType(true);
               setTypeError(null);
               try {
-                setTypes(await profileApi.addDocumentType(name));
+                if (renamingType) {
+                  setTypes(await profileApi.renameDocumentType(renamingType, name));
+                  setList((records) => records.map((record) => (record.documentType === renamingType ? { ...record, documentType: name } : record)));
+                  setDraft((current) => (current?.documentType === renamingType ? { ...current, documentType: name } : current));
+                  setSaved((previous) => {
+                    if (!previous) return previous;
+                    const stored = JSON.parse(previous) as Draft;
+                    return stored.documentType === renamingType ? snapshot({ ...stored, documentType: name }) : previous;
+                  });
+                } else {
+                  setTypes(await profileApi.addDocumentType(name));
+                }
                 setActiveType(name);
                 setNewType(null);
               } catch (err) {

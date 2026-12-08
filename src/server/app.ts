@@ -156,7 +156,7 @@ export function createApp({ config, store, pdf, ai, webDir = join(packageRoot(),
     if (!r) return c.json({ error: '이력서를 찾을 수 없습니다.' }, 404);
     try {
       const file = await pdf.render(renderResumeHtml(r.data, { fontBase: PDF_FONT_BASE }));
-      const name = pdfFileName(r.documentType === '이력서' ? r.data.basics.name : r.title);
+      const name = pdfFileName(r.documentType === store.defaultDocumentType() ? r.data.basics.name : r.title);
       return c.body(new Uint8Array(file), 200, {
         'Content-Type': 'application/pdf',
         'Content-Disposition': `attachment; filename="resume.pdf"; filename*=UTF-8''${encodeURIComponent(name)}`,

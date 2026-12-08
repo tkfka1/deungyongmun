@@ -38,6 +38,11 @@ function downloadName(title: string): string {
   return `${safe}.json`;
 }
 
+function cleanDocumentType(value: unknown): string | null {
+  const name = typeof value === 'string' ? value.trim() : '';
+  return name && name.length <= 20 && !/\p{Cc}/u.test(name) ? name : null;
+}
+
 export const profileModule: FeatureModule = {
   name: 'editor',
   migrate(_db: DatabaseSync) {},
@@ -48,10 +53,20 @@ export const profileModule: FeatureModule = {
     app.get('/document-types', (c) => c.json(store.documentTypes()));
     app.post('/document-types', async (c) => {
       const body = await readBody(c);
-      const name = typeof body?.name === 'string' ? body.name.trim() : '';
-      if (!name || name.length > 20 || /[\r\n]/.test(name)) return c.json({ error: '문서 탭 이름을 1~20자로 입력해 주세요.' }, 400);
+      const name = cleanDocumentType(body?.name);
+      if (!name) return c.json({ error: '문서 탭 이름을 1~20자로 입력해 주세요.' }, 400);
       if (!store.addDocumentType(name)) return c.json({ error: '같은 이름의 문서 탭이 있습니다.' }, 409);
       return c.json(store.documentTypes(), 201);
+    });
+
+    app.patch('/document-types/:name', async (c) => {
+      const body = await readBody(c);
+      const name = cleanDocumentType(body?.name);
+      if (!name) return c.json({ error: '문서 탭 이름을 1~20자로 입력해 주세요.' }, 400);
+      const result = store.renameDocumentType(c.req.param('name'), name);
+      if (result === 'missing') return c.json({ error: '문서 탭을 찾을 수 없습니다.' }, 404);
+      if (result === 'duplicate') return c.json({ error: '같은 이름의 문서 탭이 있습니다.' }, 409);
+      return c.json(store.documentTypes());
     });
 
     app.post('/resumes', async (c) => {
@@ -70,20 +85,21 @@ export const profileModule: FeatureModule = {
       if (type !== undefined && (typeof type !== 'string' || !store.documentTypes().includes(type))) {
         return c.json({ error: '문서 유형을 확인해 주세요.' }, 400);
       }
-      if (type && type !== '이력서' && body?.data === undefined) {
+      const documentType = typeof type === 'string' ? type : store.defaultDocumentType();
+      if (documentType !== '이력서' && body?.data === undefined) {
         data = {
           ...data,
           sections: [
             {
               id: 'document-body',
               kind: 'custom',
-              title: type,
+              title: documentType,
               entries: [{ id: 'document-entry', title: '본문', text: { id: 'document-text', text: '' }, bullets: [] }],
             },
           ],
         };
       }
-      return c.json(store.createResume(title, data, type as string | undefined), 201);
+      return c.json(store.createResume(title, data, documentType), 201);
     });
 
     app.post('/resumes/:id/duplicate', async (c) => {

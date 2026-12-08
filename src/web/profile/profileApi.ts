@@ -31,6 +31,8 @@ const enc = encodeURIComponent;
 
 export const profileApi = {
   documentTypes: () => request<string[]>('/api/editor/document-types'),
+  renameDocumentType: (from: string, name: string) =>
+    request<string[]>(`/api/editor/document-types/${enc(from)}`, { method: 'PATCH', body: JSON.stringify({ name }) }),
   addDocumentType: (name: string) => request<string[]>('/api/editor/document-types', { method: 'POST', body: JSON.stringify({ name }) }),
   create: (title: string, data?: Resume, documentType?: string) =>
     request<ResumeRecord>('/api/editor/resumes', { method: 'POST', body: JSON.stringify({ title, data, documentType }) }),
