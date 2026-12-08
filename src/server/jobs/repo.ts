@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { JobPosting } from '../../shared/job.js';
+import type { ResumeRecord } from '../../shared/resume.js';
 
 export const APPLICATION_STATUSES = ['지원 예정', '서류 제출', '과제', '1차 면접', '2차 면접', '최종 합격', '불합격', '보류'] as const;
 export type ApplicationStatus = (typeof APPLICATION_STATUSES)[number];
@@ -45,6 +46,12 @@ export function migrateJobs(db: DatabaseSync): void {
       job_id TEXT PRIMARY KEY NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
       resume_id TEXT UNIQUE NOT NULL REFERENCES resumes(id) ON DELETE CASCADE
     );
+    CREATE TABLE IF NOT EXISTS job_documents (
+      job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+      resume_id TEXT NOT NULL REFERENCES resumes(id) ON DELETE CASCADE,
+      PRIMARY KEY (job_id, resume_id)
+    );
+    CREATE INDEX IF NOT EXISTS job_documents_resume ON job_documents (resume_id);
     CREATE TABLE IF NOT EXISTS applications (
       id TEXT PRIMARY KEY,
       job_id TEXT REFERENCES jobs(id) ON DELETE SET NULL,
@@ -161,6 +168,63 @@ export class JobsRepo {
 
   linkResume(jobId: string, resumeId: string): void {
     this.db.prepare('INSERT INTO job_resumes (job_id, resume_id) VALUES (?, ?)').run(jobId, resumeId);
+  }
+
+  /** 공고가 하나뿐일 때 첨부 문서도 해당 공고를 기본으로 연다. */
+  jobTargetForDocument(resumeId: string): string | null {
+    const primary = this.jobForResume(resumeId);
+    if (primary) return primary;
+    const attached = this.db.prepare('SELECT job_id FROM job_documents WHERE resume_id = ? LIMIT 2').all(resumeId) as { job_id: string }[];
+    return attached.length === 1 ? attached[0]!.job_id : null;
+  }
+
+  documentsForJob(jobId: string): Omit<ResumeRecord, 'data'>[] {
+    return this.db
+      .prepare(`
+        SELECT r.id, r.title, r.document_type AS documentType, r.updated_at AS updatedAt
+        FROM resumes r
+        WHERE r.id IN (SELECT resume_id FROM job_documents WHERE job_id = ? UNION SELECT resume_id FROM job_resumes WHERE job_id = ?)
+        ORDER BY r.id = (SELECT resume_id FROM job_resumes WHERE job_id = ?) DESC, r.updated_at DESC, r.id
+      `)
+      .all(jobId, jobId, jobId) as unknown as Omit<ResumeRecord, 'data'>[];
+  }
+
+  attachDocument(jobId: string, resumeId: string): boolean {
+    return this.db.prepare('INSERT OR IGNORE INTO job_documents (job_id, resume_id) VALUES (?, ?)').run(jobId, resumeId).changes !== 0;
+  }
+
+  setPrimaryDocument(jobId: string, resumeId: string): 'linked' | 'unchanged' | 'conflict' {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const owner = this.jobForResume(resumeId);
+      if (owner) {
+        this.db.exec('COMMIT');
+        return owner === jobId ? 'unchanged' : 'conflict';
+      }
+      const previous = this.resumeForJob(jobId);
+      if (previous) this.attachDocument(jobId, previous);
+      this.db
+        .prepare('INSERT INTO job_resumes (job_id, resume_id) VALUES (?, ?) ON CONFLICT (job_id) DO UPDATE SET resume_id = excluded.resume_id')
+        .run(jobId, resumeId);
+      this.db.exec('COMMIT');
+      return 'linked';
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  detachDocument(jobId: string, resumeId: string): boolean {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const primary = this.db.prepare('DELETE FROM job_resumes WHERE job_id = ? AND resume_id = ?').run(jobId, resumeId);
+      const attachment = this.db.prepare('DELETE FROM job_documents WHERE job_id = ? AND resume_id = ?').run(jobId, resumeId);
+      this.db.exec('COMMIT');
+      return primary.changes !== 0 || attachment.changes !== 0;
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
   }
 
   list(filter: { status?: JobPosting['status'] | 'all' | null; q?: string | null; sort?: 'fit' | 'recent' }): JobPosting[] {

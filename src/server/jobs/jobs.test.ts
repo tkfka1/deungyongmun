@@ -330,4 +330,77 @@ describe('http: /api/jobs', () => {
     assert.equal((await req(`/applications/${standalone.id}`, { method: 'DELETE' })).status, 204);
     assert.equal((await req(`/applications/${standalone.id}`, { method: 'DELETE' })).status, 404);
   });
+
+  test('links existing application documents without overwriting the generated primary or deleting detached files', async () => {
+    const [first, second] = await Promise.all(
+      ['토스', '토스뱅크'].map(async (company) => {
+        const response = await req('/', { method: 'POST', body: { company, title: 'DevOps Engineer', description: 'Kubernetes' } });
+        assert.equal(response.status, 201);
+        return response.json() as Promise<{ id: string }>;
+      }),
+    );
+    assert.ok(first && second);
+    const generated = await (await req(`/${first.id}/resume`, { method: 'POST', body: {} })).json();
+    const old = await (await req(`/${first.id}/documents`)).json();
+    assert.equal(old.tailoredResumeId, generated.resumeId);
+    assert.deepEqual(
+      old.documents.map((document: { id: string }) => document.id),
+      [generated.resumeId],
+    );
+
+    const opening = store.createResume('토스 지원 이력서', sampleResume, '토스 지원 이력서');
+    const letter = store.createResume('토스 자기소개서', sampleResume, '자기소개서');
+    const put = (jobId: string, documentId: string, primary = false) => req(`/${jobId}/documents/${documentId}`, { method: 'PUT', body: { primary } });
+    assert.equal((await put(first.id, 'another-profile-document')).status, 404);
+    assert.equal((await put(first.id, letter.id)).status, 200);
+    assert.equal((await (await req(`/resume-target/${letter.id}`)).json()).id, first.id);
+    assert.equal((await put(second.id, letter.id)).status, 200);
+    assert.equal(await (await req(`/resume-target/${letter.id}`)).json(), null);
+
+    const linked = await (await put(first.id, opening.id, true)).json();
+    assert.equal(linked.tailoredResumeId, opening.id);
+    assert.deepEqual(linked.documents[0], {
+      id: opening.id,
+      documentType: opening.documentType,
+      title: opening.title,
+      updatedAt: opening.updatedAt,
+      hasSubmissionPdf: false,
+    });
+    assert.equal(linked.documents.length, 3);
+    assert.ok(linked.documents.some(({ id }: { id: string }) => id === generated.resumeId));
+    assert.equal((await put(second.id, opening.id, true)).status, 409);
+    assert.equal((await put(second.id, opening.id)).status, 200);
+    assert.equal((await (await req(`/resume-target/${opening.id}`)).json()).id, first.id, 'primary takes precedence over attachments');
+    const reopened = await req(`/${first.id}/resume`, { method: 'POST', body: {} });
+    assert.equal(reopened.status, 200);
+    assert.equal((await reopened.json()).resumeId, opening.id);
+    assert.deepEqual((await (await req(`/${first.id}`)).json()).documents, linked.documents);
+
+    const detached = await req(`/${first.id}/documents/${opening.id}`, { method: 'DELETE' });
+    assert.equal(detached.status, 200);
+    assert.equal((await detached.json()).tailoredResumeId, null);
+    assert.equal(store.getResume(opening.id)?.title, opening.title);
+    assert.equal((await (await req(`/resume-target/${opening.id}`)).json()).id, second.id);
+  });
+
+  test('starts a new tailored resume from a general resume instead of another posting’s documents', async () => {
+    const createJob = async (company: string) => {
+      const response = await req('/', { method: 'POST', body: { company, title: '플랫폼 엔지니어', description: 'Kubernetes' } });
+      assert.equal(response.status, 201);
+      return (await response.json()).id as string;
+    };
+    const priorJob = await createJob('이전 지원 회사');
+    const newJob = await createJob('신규 지원 회사');
+    const general = { ...sampleResume, basics: { ...sampleResume.basics, headline: '기본 프로필' } };
+    const [, previous, primary] = ['기본 프로필', '이전 지원 내용', '현재 지원 내용'].map((headline, index) => {
+      const resume = store.createResume(headline, { ...general, basics: { ...general.basics, headline } });
+      store.db.prepare('UPDATE resumes SET updated_at = ? WHERE id = ?').run(`9999-01-0${index + 1}T00:00:00Z`, resume.id);
+      return resume.id;
+    });
+    assert.equal((await req(`/${priorJob}/documents/${previous}`, { method: 'PUT', body: { primary: true } })).status, 200);
+    assert.equal((await req(`/${priorJob}/documents/${primary}`, { method: 'PUT', body: { primary: true } })).status, 200);
+    const generated = await req(`/${newJob}/resume`, { method: 'POST', body: { careerIds: [] } });
+    assert.equal(generated.status, 201);
+    assert.deepEqual(store.getResume((await generated.json()).resumeId)?.data, general);
+  });
 });

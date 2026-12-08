@@ -1,6 +1,7 @@
 // 공고·지원 현황 화면이 쓰는 API. 401이면 로그인으로 보낸다.
 import type { CareerRecommendation, CareerResumeSelection } from '../../shared/career.js';
 import type { JobPosting } from '../../shared/job.js';
+import type { ResumeSummary } from '../api';
 
 export const APPLICATION_STATUSES = ['지원 예정', '서류 제출', '과제', '1차 면접', '2차 면접', '최종 합격', '불합격', '보류'] as const;
 export type ApplicationStatus = (typeof APPLICATION_STATUSES)[number];
@@ -30,9 +31,13 @@ export interface FitView {
   resumeId: string;
 }
 
-export interface JobDetail extends JobPosting {
-  fit: FitView | null;
+export interface JobDocumentsState {
+  documents: Array<ResumeSummary & { hasSubmissionPdf: boolean }>;
   tailoredResumeId: string | null;
+  fit: FitView | null;
+}
+
+export interface JobDetail extends JobPosting, JobDocumentsState {
   application: Application | null;
 }
 
@@ -102,6 +107,13 @@ export const jobsApi = {
     return request<JobPosting[]>(qs ? `/api/jobs?${qs}` : '/api/jobs');
   },
   get: (id: string) => request<JobDetail>(`/api/jobs/${enc(id)}`),
+  linkDocument: (jobId: string, documentId: string, primary: boolean) =>
+    request<JobDocumentsState>(`/api/jobs/${enc(jobId)}/documents/${enc(documentId)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ primary }),
+    }),
+  unlinkDocument: (jobId: string, documentId: string) =>
+    request<JobDocumentsState>(`/api/jobs/${enc(jobId)}/documents/${enc(documentId)}`, { method: 'DELETE' }),
   collect(keyword: string, maxPages: number, years?: number) {
     const body: { keyword: string; maxPages: number; years?: number } = { keyword, maxPages };
     if (years !== undefined) body.years = years;

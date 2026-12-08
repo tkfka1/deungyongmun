@@ -169,6 +169,47 @@ describe('http: loopback', () => {
     assert.match(res.headers.get('content-disposition')!, /filename\*=UTF-8''%EA%B9%80/);
   });
 
+  test('submission PDF is downloaded unchanged and remains separate from the editable document', async () => {
+    const { app: pdfApp, store, id: docId } = setup('127.0.0.1', null);
+    try {
+      const req = (path: string, method = 'GET', payload?: unknown) =>
+        pdfApp.request(`http://127.0.0.1:4747${path}`, {
+          method,
+          headers: { host: '127.0.0.1:4747', 'content-type': 'application/json' },
+          ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
+        });
+      const pdf = Buffer.from('%PDF-1.7\n%âãÏÓ\n1 0 obj\nendobj\n%%EOF\n', 'latin1');
+      const path = `/api/resumes/${docId}/submission-pdf`;
+      const payload = { filename: "토스 (지원자's) 이력서.pdf", base64: pdf.toString('base64') };
+      assert.equal(store.hasSubmissionPdf(docId), false);
+      assert.equal((await req(path)).status, 404);
+      assert.equal((await req(path, 'PUT', { ...payload, filename: '../../resume.pdf' })).status, 400);
+      assert.equal((await req(path, 'PUT', { ...payload, base64: Buffer.from('<html>').toString('base64') })).status, 400);
+      assert.equal((await req(path, 'PUT', { ...payload, base64: ` ${payload.base64}` })).status, 400);
+      assert.equal((await req('/api/resumes/missing/submission-pdf', 'PUT', payload)).status, 404);
+      assert.equal((await req(path, 'PUT', payload)).status, 204);
+      assert.equal(store.hasSubmissionPdf(docId), true);
+      const submission = await req(path);
+      assert.equal(submission.status, 200);
+      assert.equal(submission.headers.get('content-type'), 'application/pdf');
+      assert.equal(submission.headers.get('x-content-type-options'), 'nosniff');
+      assert.equal(submission.headers.get('cache-control'), 'private, no-store');
+      assert.match(submission.headers.get('content-disposition')!, /^attachment;.*%28.*%27/);
+      assert.deepEqual(Buffer.from(await submission.arrayBuffer()), pdf);
+      const original = await (await req(`/api/resumes/${docId}`)).json();
+      assert.equal((await req(`/api/resumes/${docId}`, 'PUT', { title: '수정한 이력서', data: original.data })).status, 200);
+      assert.equal(await (await req(`/api/resumes/${docId}/pdf`)).text(), '%PDF-fake');
+      assert.deepEqual(Buffer.from(await (await req(path)).arrayBuffer()), pdf);
+      assert.equal((await req(path, 'DELETE')).status, 204);
+      assert.equal((await req(path)).status, 404);
+      assert.equal((await req(path, 'PUT', payload)).status, 204);
+      assert.equal((await req(`/api/editor/resumes/${docId}`, 'DELETE')).status, 204);
+      assert.equal(store.hasSubmissionPdf(docId), false);
+    } finally {
+      store.close();
+    }
+  });
+
   test('invalid resume update is rejected', async () => {
     const res = await req(`/api/resumes/${id}`, {
       method: 'PUT',

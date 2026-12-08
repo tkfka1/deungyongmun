@@ -53,6 +53,11 @@ export class Store {
         updated_at TEXT NOT NULL,
         document_type TEXT NOT NULL DEFAULT '이력서'
       );
+      CREATE TABLE IF NOT EXISTS submission_pdfs (
+        resume_id TEXT PRIMARY KEY REFERENCES resumes(id) ON DELETE CASCADE,
+        filename TEXT NOT NULL,
+        content BLOB NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS document_types (name TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS annotations (
         id TEXT PRIMARY KEY,
@@ -151,6 +156,32 @@ export class Store {
       .prepare('UPDATE resumes SET title = ?, data = ?, updated_at = ?, document_type = COALESCE(?, document_type) WHERE id = ? RETURNING *')
       .get(title, JSON.stringify(data), now, documentType ?? null, id) as ResumeRow | undefined;
     return row ? toRecord(row) : null;
+  }
+
+  hasSubmissionPdf(id: string): boolean {
+    return !!this.db.prepare('SELECT 1 FROM submission_pdfs WHERE resume_id = ?').get(id);
+  }
+
+  getSubmissionPdf(id: string): { filename: string; content: Uint8Array<ArrayBuffer> } | undefined {
+    return this.db.prepare('SELECT filename, content FROM submission_pdfs WHERE resume_id = ?').get(id) as
+      | { filename: string; content: Uint8Array<ArrayBuffer> }
+      | undefined;
+  }
+
+  saveSubmissionPdf(id: string, filename: string, content: Uint8Array): boolean {
+    return (
+      this.db
+        .prepare(`
+        INSERT INTO submission_pdfs (resume_id, filename, content)
+        SELECT id, ?, ? FROM resumes WHERE id = ?
+        ON CONFLICT(resume_id) DO UPDATE SET filename = excluded.filename, content = excluded.content
+      `)
+        .run(filename, content, id).changes > 0
+    );
+  }
+
+  deleteSubmissionPdf(id: string): boolean {
+    return this.db.prepare('DELETE FROM submission_pdfs WHERE resume_id = ?').run(id).changes > 0;
   }
 
   listAnnotations(resumeId: string): Annotation[] {

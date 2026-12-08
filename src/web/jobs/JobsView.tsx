@@ -11,6 +11,7 @@ import { go, href } from '../ui/route';
 import { errorMessage, jobsApi, type JobDetail, type JobListFilter } from './api';
 import { CareerRecommendations } from './CareerRecommendations';
 import { encodeJobCapture } from './jobCapture';
+import { JobDocuments } from './JobDocuments';
 
 export interface JobsViewProps {
   /** 주소(#/jobs/<id>)로 고른 공고 */
@@ -497,12 +498,6 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
                   <Icon name="more" />
                 </button>
                 <div className="hk-menu" id={`job-menu-${showing.id}`} popover="auto" role="menu" aria-label={`${showing.company} 공고 작업`}>
-                  {showing.url && (
-                    <button className="hk-menu__item" type="button" role="menuitem" onClick={() => window.open(showing.url!, '_blank', 'noopener,noreferrer')}>
-                      <Icon name="external" small />
-                      원문 보기
-                    </button>
-                  )}
                   <button className="hk-menu__item" type="button" role="menuitem" onClick={() => setStatus(showing.status === 'hidden' ? 'new' : 'hidden')}>
                     {showing.status === 'hidden' ? '숨김 해제' : '목록에서 숨기기'}
                   </button>
@@ -514,6 +509,14 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
               </div>
             </div>
             <div className="dym-modal__body">
+              <JobDocuments
+                key={showing.id}
+                jobId={showing.id}
+                documents={showing.documents}
+                tailoredResumeId={showing.tailoredResumeId}
+                onOpen={onResume}
+                onChange={(next) => setDetail((current) => (current?.id === showing.id ? { ...current, ...next } : current))}
+              />
               <div className="hk-stack">
                 <p className="dym-hero__meta">
                   <Match score={showing.fit?.score ?? showing.fitScore} />
@@ -531,6 +534,11 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
                   <button type="button" className="hk-btn" disabled={!descDirty} aria-busy={busy === 'desc' || undefined} onClick={saveDescription}>
                     본문 저장
                   </button>
+                  {showing.url && (
+                    <a className="hk-btn" href={showing.url} target="_blank" rel="noreferrer">
+                      <Icon name="external" small /> 공고 원문 보기
+                    </a>
+                  )}
                 </div>
               </div>
               <div className="hk-stack">

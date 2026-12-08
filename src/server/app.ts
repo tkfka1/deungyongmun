@@ -79,6 +79,24 @@ function pdfFileName(name: string): string {
   return `${safe}_이력서.pdf`;
 }
 
+function parseSubmissionPdf(value: unknown): { filename: string; content: Buffer } | null {
+  if (!value || typeof value !== 'object') return null;
+  const { filename, base64 } = value as { filename?: unknown; base64?: unknown };
+  if (typeof filename !== 'string' || typeof base64 !== 'string') return null;
+  const name = filename.trim();
+  if (name.length > 180 || !/\.pdf$/i.test(name) || /[\\/:*?"<>|\p{Cc}]/u.test(name)) return null;
+  if (Buffer.from(name, 'utf8').toString('utf8') !== name) return null;
+  const content = Buffer.from(base64, 'base64');
+  if (content.toString('base64') !== base64 || !/^%PDF-[0-9]\.[0-9][\r\n]/.test(content.subarray(0, 10).toString('latin1'))) return null;
+  if (!/%%EOF[\t\n\r ]*$/.test(content.subarray(-1024).toString('latin1'))) return null;
+  return { filename: name, content };
+}
+
+function pdfAttachment(filename: string): string {
+  const encoded = encodeURIComponent(filename).replace(/[!'()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="resume.pdf"; filename*=UTF-8''${encoded}`;
+}
+
 export function createApp({ config, store, pdf, ai, publish, webDir = join(packageRoot(), 'dist', 'web'), features = FEATURES }: AppDeps): Hono {
   const app = new Hono();
   const fonts = fontDir();
@@ -161,13 +179,35 @@ export function createApp({ config, store, pdf, ai, publish, webDir = join(packa
       const name = pdfFileName(r.documentType === store.defaultDocumentType() ? r.data.basics.name : r.title);
       return c.body(new Uint8Array(file), 200, {
         'Content-Type': 'application/pdf',
-        'Content-Disposition': `attachment; filename="resume.pdf"; filename*=UTF-8''${encodeURIComponent(name)}`,
+        'Content-Disposition': pdfAttachment(name),
       });
     } catch (err) {
       if (err instanceof PdfUnavailableError) return c.json({ error: err.message }, 503);
       console.error('[pdf]', err);
       return c.json({ error: 'PDF를 만들지 못했습니다.' }, 500);
     }
+  });
+
+  api.get('/resumes/:id/submission-pdf', (c) => {
+    const file = store.getSubmissionPdf(c.req.param('id'));
+    if (!file) return c.json({ error: '저장한 제출용 PDF가 없습니다.' }, 404);
+    return c.body(file.content, 200, {
+      'Cache-Control': 'private, no-store',
+      'Content-Disposition': pdfAttachment(file.filename),
+      'Content-Type': 'application/pdf',
+    });
+  });
+
+  api.put('/resumes/:id/submission-pdf', async (c) => {
+    const file = parseSubmissionPdf(await c.req.json().catch(() => null));
+    if (!file) return c.json({ error: '올바른 PDF 파일과 파일 이름을 보내 주세요.' }, 400);
+    if (!store.saveSubmissionPdf(c.req.param('id'), file.filename, file.content)) return c.json({ error: '문서를 찾을 수 없습니다.' }, 404);
+    return c.body(null, 204);
+  });
+
+  api.delete('/resumes/:id/submission-pdf', (c) => {
+    if (!store.deleteSubmissionPdf(c.req.param('id'))) return c.json({ error: '저장한 제출용 PDF가 없습니다.' }, 404);
+    return c.body(null, 204);
   });
 
   for (const f of features) api.route(`/${f.name}`, f.routes(ctx));

@@ -376,3 +376,25 @@
 .dym-grok-guide[open] .dym-connection-steps {
   margin-block-start: var(--hk-space-2);
 }
+
+.dym-job-documents__header {
+  justify-content: space-between;
+}
+
+.dym-job-documents__header h3 {
+  margin: 0;
+}
+
+.dym-job-documents .dym-job-documents__row {
+  flex-wrap: wrap;
+  gap: var(--hk-space-2) var(--hk-space-3);
+}
+
+.dym-job-documents__row .hk-list__main {
+  min-inline-size: min(15rem, 100%);
+  overflow-wrap: anywhere;
+}
+
+.dym-job-documents__row .hk-badge {
+  margin-inline-start: var(--hk-space-2);
+}

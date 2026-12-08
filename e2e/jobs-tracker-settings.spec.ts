@@ -128,6 +128,30 @@ test.describe('공고', () => {
     await app.toast('본문을 저장하고 적합도를 다시 계산했습니다.');
   });
 
+  test('공고에 기존 이력서를 연결하고 편집한 뒤 연결을 해제할 수 있다', async ({ app, page }) => {
+    const [resume] = await (await page.request.get('/api/resumes')).json();
+    await app.open('#/jobs');
+    await addJob(app);
+    const jobUrl = page.url();
+    const documents = page.getByRole('region', { name: '지원 서류' });
+    const link = documents.getByRole('link', { name: resume.title, exact: true });
+    await documents.getByRole('button', { name: '문서 연결', exact: true }).click();
+    await documents.getByLabel('연결할 문서').selectOption(resume.id);
+    await documents.getByRole('checkbox', { name: '이 공고의 대표 이력서로 사용' }).check();
+    await documents.getByRole('button', { name: '문서 연결', exact: true }).click();
+    await expect(documents.getByText('대표 이력서', { exact: true })).toBeVisible();
+    await expect(documents.getByRole('link', { name: `${resume.title} 편집본 PDF` })).toHaveAttribute('href', `/api/resumes/${resume.id}/pdf`);
+    await link.click();
+    await expect(page).toHaveURL(new RegExp(`#/resume/${resume.id}$`));
+    await expect(page.getByRole('button', { name: '공고 선택 해제' })).toBeVisible();
+
+    await page.goto(jobUrl);
+    await documents.getByRole('button', { name: `${resume.title} 연결 해제` }).click();
+    await app.dialog.getByRole('button', { name: '연결 해제', exact: true }).click();
+    await expect(documents.getByText('아직 연결된 지원 서류가 없습니다.')).toBeVisible();
+    expect((await page.request.get(`/api/resumes/${resume.id}`)).status()).toBe(200);
+  });
+
   test('삭제는 확인을 받는다', async ({ app, page }) => {
     await app.open('#/jobs');
     await addJob(app);

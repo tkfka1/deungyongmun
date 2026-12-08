@@ -81,6 +81,15 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
       };
       const fitOf = (job: Pick<JobPosting, 'title' | 'experience' | 'description'>, resume = latestResume()): FitResult | null =>
         resume ? scoreFit(job, resume.data, now()) : null;
+      const jobDocuments = (job: JobPosting) => {
+        const tailoredResumeId = repo.resumeForJob(job.id);
+        const resume = tailoredResumeId ? ctx.store.getResume(tailoredResumeId) : latestResume();
+        return {
+          tailoredResumeId,
+          documents: repo.documentsForJob(job.id).map((record) => ({ ...record, hasSubmissionPdf: ctx.store.hasSubmissionPdf(record.id) })),
+          fit: resume ? { ...scoreFit(job, resume.data, now()), resumeId: resume.id } : null,
+        };
+      };
 
       const app = new Hono();
 
@@ -273,8 +282,42 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
       });
 
       app.get('/resume-target/:resumeId', (c) => {
-        const jobId = repo.jobForResume(c.req.param('resumeId'));
+        const jobId = repo.jobTargetForDocument(c.req.param('resumeId'));
         return c.json(jobId ? repo.get(jobId) : null);
+      });
+
+      app.get('/:id/documents', (c) => {
+        const job = repo.get(c.req.param('id'));
+        return job ? c.json(jobDocuments(job)) : c.json({ error: '공고를 찾을 수 없습니다.' }, 404);
+      });
+
+      app.put('/:id/documents/:documentId', async (c) => {
+        const { id: jobId, documentId } = c.req.param();
+        const body = await readBody(c);
+        if (!body || (body.primary !== undefined && typeof body.primary !== 'boolean')) {
+          return c.json({ error: '연결할 문서를 확인해 주세요.' }, 400);
+        }
+        const job = repo.get(jobId);
+        if (!job) return c.json({ error: '공고를 찾을 수 없습니다.' }, 404);
+        if (!ctx.store.getResume(documentId)) return c.json({ error: '문서를 찾을 수 없습니다.' }, 404);
+        let changed: boolean;
+        if (body.primary === true) {
+          const outcome = repo.setPrimaryDocument(jobId, documentId);
+          if (outcome === 'conflict') return c.json({ error: '이 문서는 이미 다른 공고의 대표 이력서로 연결되어 있습니다.' }, 409);
+          changed = outcome === 'linked';
+        } else {
+          changed = repo.resumeForJob(jobId) !== documentId && repo.attachDocument(jobId, documentId);
+        }
+        if (changed) ctx.publish?.('job.updated', { id: jobId });
+        return c.json(jobDocuments(job));
+      });
+
+      app.delete('/:id/documents/:documentId', (c) => {
+        const { id: jobId, documentId } = c.req.param();
+        const job = repo.get(jobId);
+        if (!job) return c.json({ error: '공고를 찾을 수 없습니다.' }, 404);
+        if (repo.detachDocument(jobId, documentId)) ctx.publish?.('job.updated', { id: jobId });
+        return c.json(jobDocuments(job));
       });
 
       app.get('/:id/career-recommendations', (c) => {
@@ -333,6 +376,7 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
             .prepare(
               `SELECT id FROM resumes WHERE document_type = ? AND data <> ?
              AND NOT EXISTS (SELECT 1 FROM job_resumes WHERE resume_id = resumes.id)
+             AND NOT EXISTS (SELECT 1 FROM job_documents WHERE resume_id = resumes.id)
              ORDER BY updated_at DESC, id LIMIT 1`,
             )
             .get(store.defaultDocumentType(), JSON.stringify(sampleResume)) as { id: string } | undefined;
@@ -356,10 +400,7 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
       app.get('/:id', (c) => {
         const job = repo.get(c.req.param('id'));
         if (!job) return c.json({ error: '공고를 찾을 수 없습니다.' }, 404);
-        const tailoredResumeId = repo.resumeForJob(job.id);
-        const resume = tailoredResumeId ? ctx.store.getResume(tailoredResumeId) : latestResume();
-        const fit = fitOf(job, resume);
-        return c.json({ ...job, tailoredResumeId, fit: fit ? { ...fit, resumeId: resume!.id } : null, application: repo.findApplicationByJob(job.id) });
+        return c.json({ ...job, ...jobDocuments(job), application: repo.findApplicationByJob(job.id) });
       });
 
       app.patch('/:id', async (c) => {
