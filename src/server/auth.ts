@@ -60,6 +60,7 @@ const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 export interface AuthOptions {
   bindHost: string;
   account: Account | null;
+  oauthLogin?: boolean;
 }
 
 function isAuthenticated(c: Context, account: Account): boolean {
@@ -69,7 +70,7 @@ function isAuthenticated(c: Context, account: Account): boolean {
   return Number(expires) > Date.now() / 1000 && safeEqual(sig, signature(account.sessionKey, `${expires}.${nonce}`));
 }
 
-export function authMiddleware({ bindHost, account }: AuthOptions): MiddlewareHandler {
+export function authMiddleware({ bindHost, account, oauthLogin }: AuthOptions): MiddlewareHandler {
   const loopbackOnly = isLoopbackHost(bindHost);
   return async (c, next) => {
     const hostHeader = c.req.header('host') ?? '';
@@ -100,11 +101,21 @@ export function authMiddleware({ bindHost, account }: AuthOptions): MiddlewareHa
     if (isAuthenticated(c, account)) return next();
 
     if (path.startsWith('/api/')) return c.json({ error: '로그인이 필요합니다.' }, 401);
+    if (oauthLogin && path === '/oauth/authorize' && c.req.method === 'GET') {
+      const next = oauthReturn(path + new URL(c.req.url).search);
+      if (next) return c.redirect('/login?' + new URLSearchParams({ next }));
+    }
     return c.redirect('/login');
   };
 }
 
-const LOGIN_PAGE = (message: string) => `<!doctype html>
+function oauthReturn(value: unknown): string {
+  if (typeof value !== 'string' || value.length > 2600 || /\p{Cc}/u.test(value) || !value.startsWith('/oauth/authorize?')) return '';
+  const url = new URL(value, 'https://local.invalid');
+  return url.pathname === '/oauth/authorize' && !url.hash ? url.pathname + url.search : '';
+}
+
+const LOGIN_PAGE = (message: string, next: string) => `<!doctype html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>등용문 로그인</title>
 <style>
@@ -115,6 +126,7 @@ input{color:inherit;background:#171412;border:1px solid #796d66;margin-bottom:6p
 :focus-visible{outline:2px solid #ffab92;outline-offset:3px}.error{margin:0;color:#ffbbac;font-size:14px}
 </style></head>
 <body><main><h1>등용문 로그인</h1><form method="post" action="/login">
+${next ? `<input type="hidden" name="next" value="${escapeHtml(next)}">` : ''}
 <label for="login-username">아이디</label>
 <input id="login-username" name="username" autocomplete="username" maxlength="64" required>
 <label for="login-password">비밀번호</label>
@@ -142,9 +154,9 @@ export function loginRoutes(account: Account | null) {
     return true;
   }
 
-  function page(c: Context, message = '', status: 200 | 401 | 429 = 200) {
+  function page(c: Context, message = '', status: 200 | 401 | 429 = 200, next = oauthReturn(c.req.query('next'))) {
     c.header('Cache-Control', 'no-store');
-    return c.html(LOGIN_PAGE(message), status);
+    return c.html(LOGIN_PAGE(message, next), status);
   }
 
   return {
@@ -155,14 +167,15 @@ export function loginRoutes(account: Account | null) {
       const body = await c.req.parseBody();
       const username = typeof body.username === 'string' ? body.username : '';
       const password = typeof body.password === 'string' ? body.password : '';
-      if (!takeAttempt(c)) return page(c, retryMessage, 429);
+      const next = oauthReturn(body.next);
+      if (!takeAttempt(c)) return page(c, retryMessage, 429, next);
       if (username.length <= 64 && (await passwordMatches(account, password)) && safeEqual(username, account.username)) {
         attempts = 0;
         setSession(c, account);
         deleteCookie(c, PROFILE_COOKIE, { path: '/' });
-        return c.redirect('/');
+        return c.redirect(next || '/');
       }
-      return page(c, '아이디 또는 비밀번호가 올바르지 않습니다.', 401);
+      return page(c, '아이디 또는 비밀번호가 올바르지 않습니다.', 401, next);
     },
     changePassword: async (c: Context) => {
       if (!account?.passwordFile) return c.json({ error: '이 계정의 비밀번호를 변경할 수 없습니다.' }, 404);

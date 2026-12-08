@@ -282,3 +282,106 @@ test('the original target schema retains existing standard webhook authenticatio
     db.close();
   }
 });
+
+test('automatic Grok setup verifies the sender secret and stages replacements without interrupting the current hook', async () => {
+  const db = testDatabase();
+  const records: { url: string; body: string; headers: Record<string, string> }[] = [];
+  const firstUrl = webhookUrl;
+  const replacementUrl = 'http://192.168.17.5:8765/callback';
+  let replacementStatus = 401;
+  const service = new WebhookService(db, async ({ url }, body, headers) => {
+    records.push({ url: url.href, body, headers });
+    return { status: url.href === replacementUrl ? replacementStatus : 204, body: '' };
+  });
+  const verify = (key: string, record: (typeof records)[number]) => {
+    const signed = /^t=(\d+),v1=([a-f0-9]{64})$/.exec(record.headers['X-Grokbot-Signature'] ?? '');
+    assert.ok(signed);
+    assert.equal(signed[2], createHmac('sha256', key).update(`${signed[1]}.${record.body}`).digest('hex'));
+    assert.ok(record.headers['Idempotency-Key']);
+    assert.equal(record.headers.Authorization, undefined);
+  };
+  try {
+    const profile = service.management('default');
+    const scope = 'client';
+    const first = await service.prepareGrok('default', scope, { url: firstUrl, events: ['job.created'] });
+    assert.ok(first.setupId && first.senderSecret);
+    assert.equal(first.testedAt, null);
+    assert.deepEqual(await (await profile.request('/')).json(), []);
+    assert.deepEqual(await service.prepareGrok('default', scope, { url: firstUrl, events: ['job.created'] }), first);
+    await assert.rejects(() => service.testGrok('default', 'other-key', first.setupId), /Grok 연결/);
+    await assert.rejects(() => service.testGrok('other', scope, first.setupId), /Grok 연결/);
+    const verified = await service.testGrok('default', scope, first.setupId);
+    assert.equal(verified.status, 204);
+    assert.ok(verified.webhookId && verified.testedAt);
+    const webhookId = verified.webhookId;
+    const test = records.at(-1)!;
+    assert.equal(test.url, firstUrl);
+    assert.deepEqual(JSON.parse(test.body), { id: test.headers['Idempotency-Key'], type: 'test' });
+    verify(first.senderSecret, test);
+    const active = await service.prepareGrok('default', scope, { url: firstUrl });
+    assert.deepEqual(active, {
+      provider: 'grok',
+      url: firstUrl,
+      events: ['job.created'],
+      setupId: null,
+      senderSecret: null,
+      testedAt: verified.testedAt,
+    });
+
+    const staged = await service.prepareGrok('default', scope, { url: replacementUrl, events: ['document.created'] });
+    assert.ok(staged.setupId && staged.senderSecret);
+    assert.notEqual(staged.senderSecret, first.senderSecret);
+    assert.deepEqual(await service.testGrok('default', scope, staged.setupId), { status: 401, testedAt: null, webhookId: null });
+    const settings = (await (await profile.request('/')).json()) as WebhookSummary[];
+    assert.equal(settings[0]?.url, firstUrl);
+    assert.ok(!JSON.stringify(settings).includes(staged.senderSecret));
+    assert.equal((await profile.request(`/${webhookId}`, { ...post({ url: replacementUrl }), method: 'PATCH' })).status, 409);
+
+    service.publish('default', 'job.created', { id: 'old-destination' });
+    const oldDelivery = await until(async () => records.find((record) => JSON.parse(record.body).id === 'old-destination'));
+    assert.equal(oldDelivery.url, firstUrl);
+    verify(first.senderSecret, oldDelivery);
+    replacementStatus = 204;
+    const replaced = await service.testGrok('default', scope, staged.setupId);
+    assert.equal(replaced.webhookId, webhookId);
+    const replacementTest = records.at(-1)!;
+    assert.equal(replacementTest.url, replacementUrl);
+    verify(staged.senderSecret, replacementTest);
+    service.publish('default', 'document.created', { id: 'new-destination' });
+    const newDelivery = await until(async () => records.find((record) => JSON.parse(record.body).id === 'new-destination'));
+    assert.equal(newDelivery.url, replacementUrl);
+    verify(staged.senderSecret, newDelivery);
+  } finally {
+    service.close();
+    db.close();
+  }
+});
+
+test('automatic Grok setup rejects stale, expired and revoked preparations', async () => {
+  const db = testDatabase();
+  let authorized = true;
+  const service = new WebhookService(db, async () => {
+    authorized = false;
+    return { status: 204, body: '' };
+  });
+  try {
+    const outOfDate = await service.prepareGrok('default', 'client', { url: webhookUrl });
+    const current = await service.prepareGrok('default', 'client', { url: webhookUrl, events: ['job.created'] });
+    assert.ok(outOfDate.setupId && current.setupId);
+    assert.notEqual(outOfDate.setupId, current.setupId);
+    await assert.rejects(() => service.testGrok('default', 'client', outOfDate.setupId), /Grok 연결/);
+    db.prepare('UPDATE webhook_grok_setups SET expires_at = 0 WHERE id = ?').run(current.setupId);
+    await assert.rejects(() => service.testGrok('default', 'client', current.setupId), /Grok 연결/);
+
+    const revoked = await service.prepareGrok('default', 'client', { url: webhookUrl }, () => authorized);
+    assert.ok(revoked.setupId);
+    await assert.rejects(() => service.testGrok('default', 'client', revoked.setupId, () => authorized), /MCP 연결 키/);
+    const profile = service.management('default');
+    assert.deepEqual(await (await profile.request('/')).json(), []);
+    service.revokeKey('default', 'client');
+    await assert.rejects(() => service.testGrok('default', 'client', revoked.setupId), /Grok 연결/);
+  } finally {
+    service.close();
+    db.close();
+  }
+});

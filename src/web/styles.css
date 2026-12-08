@@ -364,3 +364,15 @@
 .dym-career-saved__header h2 {
   margin: 0;
 }
+
+.dym-connection-steps {
+  margin: 0;
+  padding-inline-start: var(--hk-space-5);
+  overflow-wrap: anywhere;
+}
+.dym-grok-guide summary {
+  cursor: pointer;
+}
+.dym-grok-guide[open] .dym-connection-steps {
+  margin-block-start: var(--hk-space-2);
+}

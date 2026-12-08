@@ -21,6 +21,7 @@ export interface Config {
   dataDir: string;
   account: Account | null;
   passwordFile: string | null;
+  mcpOrigin?: string;
 }
 
 export interface Account {
@@ -105,6 +106,7 @@ export const HELP = `등용문 (deungyongmun): 로컬 AI 이력서 작업실
   --data-dir <경로>  데이터 저장 위치 (기본 ~/.deungyongmun, 환경변수 DYM_DATA_DIR)
   DYM_USERNAME      로그인 아이디 (기본 admin)
   DYM_PASSWORD_FILE  비밀번호 파일 (기본 데이터 폴더의 auth-password, 최초 실행 시 생성)
+  DYM_MCP_ORIGIN     MCP OAuth에 사용할 HTTPS 원본 주소 (설정한 경우에만 OAuth 활성화)
   -h, --help         도움말
   -v, --version      버전
 `;
@@ -172,6 +174,25 @@ function readPassword(dataDir: string, configuredFile: string | undefined): { pa
   return { password, passwordFile };
 }
 
+function mcpOrigin(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  try {
+    const url = new URL(value);
+    if (
+      (url.protocol === 'https:' || (url.protocol === 'http:' && isLoopbackHost(url.hostname))) &&
+      url.pathname === '/' &&
+      !url.search &&
+      !url.hash &&
+      !url.username &&
+      !url.password
+    )
+      return url.origin;
+  } catch {
+    // The configured origin must be a complete URL, without an app path.
+  }
+  throw new Error('DYM_MCP_ORIGIN에 HTTPS 원본 주소를 입력하세요. 로컬 테스트에서는 루프백 HTTP를 사용할 수 있습니다.');
+}
+
 export function resolveConfig(opts: CliOptions, env: NodeJS.ProcessEnv = process.env): Config {
   const host = opts.host ?? env.HOST ?? DEFAULT_HOST;
   const envPort = env.PORT ? Number(env.PORT) : undefined;
@@ -181,8 +202,10 @@ export function resolveConfig(opts: CliOptions, env: NodeJS.ProcessEnv = process
   const port = opts.port ?? envPort ?? DEFAULT_PORT;
   const dataDir = resolve(opts.dataDir ?? env.DYM_DATA_DIR ?? defaultDataDir());
   ensureDataDir(dataDir);
+  const origin = mcpOrigin(env.DYM_MCP_ORIGIN);
 
   if (isLoopbackHost(host) && !env.DYM_USERNAME && !env.DYM_PASSWORD_FILE) {
+    if (origin) throw new Error('MCP OAuth를 쓰려면 DYM_USERNAME 또는 DYM_PASSWORD_FILE로 로그인을 활성화하세요.');
     return { host, port, dataDir, account: null, passwordFile: null };
   }
   const username = env.DYM_USERNAME ?? 'admin';
@@ -191,5 +214,5 @@ export function resolveConfig(opts: CliOptions, env: NodeJS.ProcessEnv = process
   const account = makeAccount(username, password, passwordFile);
   account.sessionSecretFile = join(dataDir, 'auth-session-key');
   account.sessionKey = sessionKey(readSessionSecret(account.sessionSecretFile), username, password);
-  return { host, port, dataDir, account, passwordFile };
+  return { host, port, dataDir, account, passwordFile, ...(origin && { mcpOrigin: origin }) };
 }

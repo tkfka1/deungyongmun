@@ -341,6 +341,20 @@ export function WebhookSettings() {
         알림 연결
       </h2>
       <p className="hk-text-ui hk-text-muted">이 프로필에서 선택한 변경이 생기면 등록한 에이전트로 알림을 보냅니다.</p>
+      <details className="hk-text-ui dym-grok-guide">
+        <summary>Grok Bot 자동 연결</summary>
+        <ol className="hk-text-muted dym-connection-steps">
+          <li>
+            등용문에 연결된 Grok Bot에서 루틴의 웹훅 주소를 <code>prepare_grok_webhook</code>에 전달합니다.
+          </li>
+          <li>
+            반환된 <code>senderSecret</code>을 루틴의 <code>set_sender_secret</code>으로 등록합니다.
+          </li>
+          <li>
+            <code>setupId</code>로 <code>test_grok_webhook</code>을 호출해 수신을 확인합니다.
+          </li>
+        </ol>
+      </details>
       {!hooks && !error && <span className="hk-skeleton dym-w-70" aria-hidden="true" />}
       {!hooks && error && (
         <div>

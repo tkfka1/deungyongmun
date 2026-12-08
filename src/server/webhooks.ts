@@ -22,6 +22,7 @@ const RETRY_DELAYS = [15_000, 60_000, 5 * 60_000, 30 * 60_000];
 const MAX_TTL = 7 * 24 * 60 * 60_000;
 const VERIFIED_AGE = 6 * 60 * 60_000;
 const SECRET_OVERLAP = 5 * 60_000;
+const GROK_SETUP_TTL = 15 * 60_000;
 const defaultTimeout = 8_000;
 const eventNames = new Set<string>(WEBHOOK_EVENTS);
 
@@ -63,6 +64,13 @@ interface DeliveryRow {
   created_at: string;
   updated_at: string;
   due_at: number;
+}
+
+interface GrokSetupRow {
+  id: string;
+  url: string;
+  events: string;
+  secret: string;
 }
 
 type Destination = { address: string; family: number };
@@ -214,6 +222,12 @@ function signedHeaders(target: Pick<TargetRow, 'id' | 'secret' | 'previous_secre
   };
 }
 
+function grokHeaders(secret: string, id: string, body: string): Record<string, string> {
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const signature = createHmac('sha256', secret).update(`${timestamp}.`).update(body).digest('hex');
+  return { 'X-Grokbot-Signature': `t=${timestamp},v1=${signature}`, 'Idempotency-Key': id };
+}
+
 function deliveryRequest(target: TargetRow, delivery: DeliveryRow): { body: string; headers: Record<string, string> } {
   const id = delivery.id;
   if (target.provider !== 'standard') {
@@ -221,11 +235,7 @@ function deliveryRequest(target: TargetRow, delivery: DeliveryRow): { body: stri
       id: delivery.resource_id ?? id,
       type: delivery.event === 'webhook.test' ? 'test' : delivery.event,
     });
-    if (target.signing_mode === 'grok-hmac') {
-      const timestamp = String(Math.floor(Date.now() / 1000));
-      const signature = createHmac('sha256', target.secret).update(`${timestamp}.`).update(body).digest('hex');
-      return { body, headers: { 'X-Grokbot-Signature': `t=${timestamp},v1=${signature}`, 'Idempotency-Key': id } };
-    }
+    if (target.signing_mode === 'grok-hmac') return { body, headers: grokHeaders(target.secret, id, body) };
     return { body, headers: { Authorization: `Bearer ${target.secret}`, 'Idempotency-Key': id } };
   }
   const data = delivery.resource_id ? { id: delivery.resource_id } : {};
@@ -296,6 +306,16 @@ export function webhookSubscriptionId(profileId: string, keyId: string, event: W
   );
 }
 
+function grokTargetId(profileId: string, keyId: string): string {
+  return `grok_${createHash('sha256')
+    .update(JSON.stringify([profileId, keyId]))
+    .digest('hex')}`;
+}
+
+function checkKey(isAuthorized?: () => boolean): void {
+  if (isAuthorized && !isAuthorized()) throw new WebhookError(404, '유효한 MCP 연결 키를 찾을 수 없습니다.');
+}
+
 export class WebhookService {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly abort = new AbortController();
@@ -343,6 +363,17 @@ export class WebhookService {
       );
       CREATE INDEX IF NOT EXISTS webhook_deliveries_due ON webhook_deliveries(state, due_at);
       CREATE INDEX IF NOT EXISTS webhook_deliveries_target ON webhook_deliveries(target_id, created_at DESC);
+      CREATE TABLE IF NOT EXISTS webhook_grok_setups (
+        id TEXT NOT NULL UNIQUE,
+        profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        owner_key_id TEXT NOT NULL,
+        url TEXT NOT NULL,
+        events TEXT NOT NULL,
+        secret TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        PRIMARY KEY (profile_id, owner_key_id)
+      );
+      CREATE INDEX IF NOT EXISTS webhook_grok_setups_expiry ON webhook_grok_setups(expires_at);
     `);
     const columns = db.prepare("SELECT name FROM pragma_table_info('webhook_targets')").all() as { name: string }[];
     if (!columns.some(({ name }) => name === 'provider')) {
@@ -351,6 +382,7 @@ export class WebhookService {
     if (!columns.some(({ name }) => name === 'signing_mode')) {
       db.exec("ALTER TABLE webhook_targets ADD COLUMN signing_mode TEXT NOT NULL DEFAULT 'standard'");
     }
+    this.clearExpiredGrokSetups();
     this.schedule();
   }
 
@@ -360,11 +392,13 @@ export class WebhookService {
   }
 
   removeProfile(profileId: string): void {
+    this.db.prepare('DELETE FROM webhook_grok_setups WHERE profile_id = ?').run(profileId);
     this.db.prepare('DELETE FROM webhook_targets WHERE profile_id = ?').run(profileId);
     if (this.active?.target.profile_id === profileId) this.active.controller.abort();
   }
 
   revokeKey(profileId: string, ownerKeyId: string): void {
+    this.clearGrokSetup(profileId, ownerKeyId);
     this.db.prepare('DELETE FROM webhook_targets WHERE profile_id = ? AND owner_key_id = ?').run(profileId, ownerKeyId);
     if (this.active?.target.profile_id === profileId && this.active.target.owner_key_id === ownerKeyId) this.active.controller.abort();
   }
@@ -424,6 +458,123 @@ export class WebhookService {
       createdAt: row.created_at,
       lastDelivery: last ? deliveryView(last) : null,
     };
+  }
+
+  private clearExpiredGrokSetups(): void {
+    this.db.prepare('DELETE FROM webhook_grok_setups WHERE expires_at <= ?').run(Date.now());
+  }
+
+  private clearGrokSetup(profileId: string, keyId: string): void {
+    this.db.prepare('DELETE FROM webhook_grok_setups WHERE profile_id = ? AND owner_key_id = ?').run(profileId, keyId);
+  }
+
+  private grokSetup(profileId: string, keyId: string): GrokSetupRow | undefined {
+    return this.db
+      .prepare('SELECT id, url, events, secret FROM webhook_grok_setups WHERE profile_id = ? AND owner_key_id = ? AND expires_at > ?')
+      .get(profileId, keyId, Date.now()) as GrokSetupRow | undefined;
+  }
+
+  async prepareGrok(
+    profileId: string,
+    keyId: string,
+    { url, events, rotateSecret }: { url: string; events?: WebhookEventName[]; rotateSecret?: boolean },
+    isAuthorized?: () => boolean,
+  ) {
+    checkKey(isAuthorized);
+    const destination = callbackUrl(url);
+    await resolveDestination(destination, AbortSignal.any([this.abort.signal, AbortSignal.timeout(defaultTimeout)]));
+    this.abort.signal.throwIfAborted();
+    checkKey(isAuthorized);
+    this.clearExpiredGrokSetups();
+    const target = this.target(profileId, grokTargetId(profileId, keyId), keyId);
+    const pending = this.grokSetup(profileId, keyId);
+    const selectedEvents = parseEvents(events ?? (target ? JSON.parse(target.events) : ['document.created']));
+    const eventList = JSON.stringify(selectedEvents);
+    const sameDestination = target?.url === destination.href && target.signing_mode === 'grok-hmac';
+    const details = { provider: 'grok' as const, url: destination.href, events: selectedEvents };
+    if (!rotateSecret && sameDestination && target.enabled && target.events === eventList && target.verified_at) {
+      return { ...details, setupId: null, senderSecret: null, testedAt: new Date(target.verified_at).toISOString() };
+    }
+    if (!target) this.ensureRoom(profileId);
+    if (pending?.url === destination.href && pending.events === eventList && (!rotateSecret || pending.secret !== target?.secret)) {
+      return { ...details, setupId: pending.id, senderSecret: pending.secret, testedAt: null };
+    }
+    const setupId = randomUUID();
+    const senderSecret = sameDestination && !rotateSecret ? target.secret : randomBytes(32).toString('hex');
+    this.db
+      .prepare(`
+        INSERT INTO webhook_grok_setups (id, profile_id, owner_key_id, url, events, secret, expires_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(profile_id, owner_key_id) DO UPDATE SET
+          id = excluded.id, url = excluded.url, events = excluded.events, secret = excluded.secret, expires_at = excluded.expires_at
+      `)
+      .run(setupId, profileId, keyId, destination.href, eventList, senderSecret, Date.now() + GROK_SETUP_TTL);
+    return { ...details, setupId, senderSecret, testedAt: null };
+  }
+
+  async testGrok(profileId: string, keyId: string, setupId: string, isAuthorized?: () => boolean) {
+    const currentSetup = () => {
+      this.abort.signal.throwIfAborted();
+      checkKey(isAuthorized);
+      const setup = this.grokSetup(profileId, keyId);
+      if (!setup || setup.id !== setupId) throw new WebhookError(404, '확인할 Grok 연결을 찾을 수 없습니다. 연결을 준비해 주세요.');
+      return setup;
+    };
+    const setup = currentSetup();
+    const url = callbackUrl(setup.url);
+    const deliveryId = `verify_${setupId}`;
+    const body = JSON.stringify({ id: deliveryId, type: 'test' });
+    const signal = AbortSignal.any([this.abort.signal, AbortSignal.timeout(defaultTimeout)]);
+    const destination = await resolveDestination(url, signal);
+    currentSetup();
+    let status: number | null = null;
+    try {
+      status = (await this.send({ url, destination }, body, grokHeaders(setup.secret, deliveryId, body), signal)).status;
+    } catch {
+      // Keep the staged entry available for another test when the destination is temporarily unreachable.
+    }
+    currentSetup();
+    if (status === null || status < 200 || status >= 300) return { status, testedAt: null, webhookId: null };
+
+    const id = grokTargetId(profileId, keyId);
+    const target = this.target(profileId, id, keyId);
+    const now = Date.now();
+    const testedAt = new Date(now).toISOString();
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      if (!target) this.ensureRoom(profileId);
+      this.db
+        .prepare(`
+          INSERT INTO webhook_targets (id, profile_id, owner_key_id, name, url, events, secret, provider, signing_mode, created_at, verified_at)
+          VALUES (?, ?, ?, 'Grok Bot', ?, ?, ?, 'grok', 'grok-hmac', ?, ?)
+          ON CONFLICT(id) DO UPDATE SET url = excluded.url, events = excluded.events, secret = excluded.secret,
+            enabled = 1, signing_mode = 'grok-hmac', verified_at = excluded.verified_at
+        `)
+        .run(id, profileId, keyId, setup.url, setup.events, setup.secret, testedAt, now);
+      if (target?.url !== setup.url) this.db.prepare("DELETE FROM webhook_deliveries WHERE target_id = ? AND state = 'pending'").run(id);
+      else {
+        this.db
+          .prepare(`
+            DELETE FROM webhook_deliveries WHERE target_id = ? AND state = 'pending' AND event <> 'webhook.test'
+            AND event NOT IN (SELECT value FROM json_each(?))
+          `)
+          .run(id, setup.events);
+      }
+      this.db
+        .prepare(`
+          INSERT INTO webhook_deliveries (id, target_id, event, state, attempts, status, created_at, updated_at, due_at)
+          VALUES (?, ?, 'webhook.test', 'delivered', 1, ?, ?, ?, ?)
+        `)
+        .run(deliveryId, id, status, testedAt, testedAt, now);
+      this.clearGrokSetup(profileId, keyId);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+    if (this.active?.target.id === id) this.active.controller.abort();
+    this.schedule();
+    return { status, testedAt, webhookId: id };
   }
 
   async subscribe(
@@ -496,6 +647,7 @@ export class WebhookService {
 
   unsubscribe(profileId: string, keyId: string, id: string): void {
     const removed = this.db.prepare('DELETE FROM webhook_targets WHERE profile_id = ? AND owner_key_id = ? AND id = ?').run(profileId, keyId, id);
+    if (removed.changes && id === grokTargetId(profileId, keyId)) this.clearGrokSetup(profileId, keyId);
     if (removed.changes && this.active?.target.id === id) this.active.controller.abort();
   }
 
@@ -563,12 +715,15 @@ export class WebhookService {
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new WebhookError(400, '웹훅 설정을 입력해 주세요.');
       const { id } = c.req.param();
       let row = rowFor(id);
+      const settingsChanged = body.url !== undefined || body.events !== undefined || body.secret !== undefined || body.signingMode !== undefined;
+      const automaticGrok = row.owner_key_id && id === grokTargetId(profileId, row.owner_key_id);
       if (body.provider !== undefined && parseProvider(body.provider) !== row.provider) {
         throw new WebhookError(400, '다른 제공자를 이용하려면 새 웹훅을 추가해 주세요.');
       }
-      if (row.expires_at !== null && (body.url !== undefined || body.events !== undefined || body.secret !== undefined || body.signingMode !== undefined)) {
+      if (row.expires_at !== null && settingsChanged) {
         throw new WebhookError(409, 'MCP 구독의 주소, 이벤트, 서명 키는 클라이언트에서 다시 구독해 변경해 주세요.');
       }
+      if (automaticGrok && settingsChanged) throw new WebhookError(409, '자동 연결의 주소, 이벤트와 키는 MCP에서 Grok 연결을 다시 준비해 변경해 주세요.');
       const url = body.url === undefined ? null : callbackUrl(body.url);
       if (url && url.href !== row.url) await resolveDestination(url, AbortSignal.timeout(defaultTimeout));
       row = rowFor(id);
@@ -591,6 +746,9 @@ export class WebhookService {
           AND event NOT IN (SELECT value FROM json_each(?))
         `)
             .run(id, events);
+        if (automaticGrok && row.owner_key_id && body.enabled !== undefined) {
+          this.clearGrokSetup(profileId, row.owner_key_id);
+        }
         this.db.exec('COMMIT');
       } catch (err) {
         this.db.exec('ROLLBACK');
@@ -614,6 +772,7 @@ export class WebhookService {
     app.delete('/:id', (c) => {
       const row = rowFor(c.req.param('id'));
       this.db.prepare('DELETE FROM webhook_targets WHERE id = ?').run(row.id);
+      if (row.owner_key_id && row.id === grokTargetId(profileId, row.owner_key_id)) this.clearGrokSetup(profileId, row.owner_key_id);
       if (this.active?.target.id === row.id) this.active.controller.abort();
       return c.body(null, 204);
     });

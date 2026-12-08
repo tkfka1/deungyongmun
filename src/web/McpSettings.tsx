@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { McpKeySummary } from '../shared/integrations.js';
 import { api } from './api';
+import { McpOAuthSettings } from './McpOAuthSettings';
 import { CopyField } from './ui/CopyField';
 import { useDialogs } from './ui/dialogs';
 import { toast } from './ui/hk';
@@ -13,7 +14,7 @@ export function McpSettings() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [loadAttempt, setLoadAttempt] = useState(0);
-  const [client, setClient] = useState<'codex' | 'custom'>('codex');
+  const [client, setClient] = useState<'codex' | 'custom' | 'oauth'>('codex');
   const url = new URL('/mcp', window.location.origin).href;
   const codexCommand = `codex mcp add deungyongmun --url ${url} --bearer-token-env-var DYM_MCP_TOKEN`;
 
@@ -80,7 +81,7 @@ export function McpSettings() {
         MCP 연결
       </h2>
       <p className="hk-text-ui hk-text-muted">내부망 클라이언트에서 이 프로필의 경력 기록, 이력서, 공고를 조회합니다.</p>
-      <CopyField label="서버 주소" value={url} action="주소 복사" copied="서버 주소를 복사했습니다." />
+      {client !== 'oauth' && <CopyField label="서버 주소" value={url} action="주소 복사" copied="서버 주소를 복사했습니다." />}
       <div className="hk-stack dym-connection-guide">
         <h3 className="hk-label">연결 방법</h3>
         <div className="hk-chips" role="group" aria-label="연결할 클라이언트">
@@ -90,6 +91,9 @@ export function McpSettings() {
           <button className="hk-chip" type="button" aria-pressed={client === 'custom'} onClick={() => setClient('custom')}>
             직접 만든 봇
           </button>
+          <button className="hk-chip" type="button" aria-pressed={client === 'oauth'} onClick={() => setClient('oauth')}>
+            OAuth
+          </button>
         </div>
         {client === 'codex' ? (
           <>
@@ -98,118 +102,124 @@ export function McpSettings() {
             </p>
             <CopyField label="Codex 등록 명령" value={codexCommand} action="명령 복사" copied="Codex 등록 명령을 복사했습니다." multiline />
           </>
+        ) : client === 'oauth' ? (
+          <McpOAuthSettings />
         ) : (
           <p className="hk-text-ui hk-text-muted">
             봇의 원격 MCP 설정에 서버 주소를 넣고 Streamable HTTP를 선택하세요. 연결 키는 <code>Authorization: Bearer &lt;연결 키&gt;</code> 헤더에 넣습니다.
           </p>
         )}
       </div>
-      {keys?.length ? (
-        <ul className="hk-list" aria-label="연결 키 목록">
-          {keys.map((item) => (
-            <li className="hk-list__item" key={item.id}>
-              <div className="hk-list__main">
-                <span className="hk-list__title dym-connection-wrap">{item.name}</span>
-                <span className="hk-list__meta">
-                  발급일 <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleDateString('ko-KR')}</time>
-                </span>
-              </div>
-              <button
-                className="hk-btn hk-btn--sm hk-btn--ghost"
-                type="button"
-                aria-label={`${item.name} 연결 키 폐기`}
-                disabled={busy}
-                onClick={() => void revoke(item)}
-              >
-                폐기
+      {client !== 'oauth' && (
+        <>
+          {keys?.length ? (
+            <ul className="hk-list" aria-label="연결 키 목록">
+              {keys.map((item) => (
+                <li className="hk-list__item" key={item.id}>
+                  <div className="hk-list__main">
+                    <span className="hk-list__title dym-connection-wrap">{item.name}</span>
+                    <span className="hk-list__meta">
+                      발급일 <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleDateString('ko-KR')}</time>
+                    </span>
+                  </div>
+                  <button
+                    className="hk-btn hk-btn--sm hk-btn--ghost"
+                    type="button"
+                    aria-label={`${item.name} 연결 키 폐기`}
+                    disabled={busy}
+                    onClick={() => void revoke(item)}
+                  >
+                    폐기
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            keys && <p className="hk-text-ui hk-text-muted">등록된 클라이언트가 없습니다.</p>
+          )}
+          {!keys && !error && <span className="hk-skeleton dym-w-70" aria-hidden="true" />}
+          {!keys && error && (
+            <div>
+              <button className="hk-btn hk-btn--sm" type="button" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>
+                다시 시도
               </button>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        keys && <p className="hk-text-ui hk-text-muted">등록된 클라이언트가 없습니다.</p>
-      )}
-      {!keys && !error && <span className="hk-skeleton dym-w-70" aria-hidden="true" />}
-      {!keys && error && (
-        <div>
-          <button className="hk-btn hk-btn--sm" type="button" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>
-            다시 시도
-          </button>
-        </div>
-      )}
-      {issued && (
-        <div className="hk-stack">
-          <CopyField key={issued.id} label="연결 키" value={issued.key} action="키 복사" copied="연결 키를 복사했습니다." />
-          <p className="hk-text-ui hk-text-muted">「{issued.name}」 키는 이 화면에서 한 번만 표시됩니다.</p>
-          <div>
-            <button className="hk-btn hk-btn--sm" type="button" onClick={() => setIssued(null)}>
-              완료
-            </button>
-          </div>
-        </div>
-      )}
-      {keys &&
-        !issued &&
-        (name === null ? (
-          <div>
-            <button
-              className="hk-btn hk-btn--sm"
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                setError('');
-                setName('');
-              }}
-            >
-              연결 키 발급
-            </button>
-          </div>
-        ) : (
-          <form
-            className="hk-stack"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void issue();
-            }}
-          >
-            <div className="hk-field">
-              <label className="hk-label" htmlFor="mcp-client-name">
-                클라이언트 이름
-              </label>
-              <input
-                id="mcp-client-name"
-                className="hk-input"
-                maxLength={60}
-                value={name}
-                required
-                disabled={busy}
-                placeholder="예: Codex"
-                autoFocus
-                onChange={(event) => setName(event.target.value)}
-              />
             </div>
-            <div className="hk-cluster">
-              <button className="hk-btn hk-btn--primary hk-btn--sm" type="submit" disabled={!name.trim() || busy}>
-                발급
-              </button>
-              <button
-                className="hk-btn hk-btn--ghost hk-btn--sm"
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  setName(null);
-                  setError('');
+          )}
+          {issued && (
+            <div className="hk-stack">
+              <CopyField key={issued.id} label="연결 키" value={issued.key} action="키 복사" copied="연결 키를 복사했습니다." />
+              <p className="hk-text-ui hk-text-muted">「{issued.name}」 키는 이 화면에서 한 번만 표시됩니다.</p>
+              <div>
+                <button className="hk-btn hk-btn--sm" type="button" onClick={() => setIssued(null)}>
+                  완료
+                </button>
+              </div>
+            </div>
+          )}
+          {keys &&
+            !issued &&
+            (name === null ? (
+              <div>
+                <button
+                  className="hk-btn hk-btn--sm"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setError('');
+                    setName('');
+                  }}
+                >
+                  연결 키 발급
+                </button>
+              </div>
+            ) : (
+              <form
+                className="hk-stack"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void issue();
                 }}
               >
-                취소
-              </button>
-            </div>
-          </form>
-        ))}
-      {error && (
-        <p role="alert" className="hk-text-ui hk-text-danger">
-          {error}
-        </p>
+                <div className="hk-field">
+                  <label className="hk-label" htmlFor="mcp-client-name">
+                    클라이언트 이름
+                  </label>
+                  <input
+                    id="mcp-client-name"
+                    className="hk-input"
+                    maxLength={60}
+                    value={name}
+                    required
+                    disabled={busy}
+                    placeholder="예: Codex"
+                    autoFocus
+                    onChange={(event) => setName(event.target.value)}
+                  />
+                </div>
+                <div className="hk-cluster">
+                  <button className="hk-btn hk-btn--primary hk-btn--sm" type="submit" disabled={!name.trim() || busy}>
+                    발급
+                  </button>
+                  <button
+                    className="hk-btn hk-btn--ghost hk-btn--sm"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setName(null);
+                      setError('');
+                    }}
+                  >
+                    취소
+                  </button>
+                </div>
+              </form>
+            ))}
+          {error && (
+            <p role="alert" className="hk-text-ui hk-text-danger">
+              {error}
+            </p>
+          )}
+        </>
       )}
     </section>
   );

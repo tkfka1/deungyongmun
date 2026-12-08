@@ -16,7 +16,12 @@ import { registerNotificationTools } from './mcp-notifications.js';
 
 const digest = (key: string) => createHash('sha256').update(key).digest('hex');
 
-export function mcpRoutes(db: DatabaseSync, storeFor: (id: string) => Store, webhooks: WebhookService, bindHost: string) {
+interface McpOAuth {
+  origin: string;
+  authenticate(token: string): { profile_id: string; id: string } | undefined;
+}
+
+export function mcpRoutes(db: DatabaseSync, storeFor: (id: string) => Store, webhooks: WebhookService, bindHost: string, oauth?: McpOAuth) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS mcp_keys (
       profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
@@ -45,8 +50,11 @@ export function mcpRoutes(db: DatabaseSync, storeFor: (id: string) => Store, web
     await next();
   });
   remote.all('/', async (c) => {
-    const match = /^Bearer (dym_mcp_[A-Za-z0-9_-]{43})$/i.exec(c.req.header('Authorization') ?? '');
-    const hashed = match && digest(match[1]!);
+    const token = /^Bearer ([A-Za-z0-9_-]{20,128})$/i.exec(c.req.header('Authorization') ?? '')?.[1];
+    const hashed = token?.startsWith('dym_mcp_') ? digest(token) : null;
+    const inboundUrl = new URL(c.req.url);
+    if (c.req.header('X-Forwarded-Proto') === 'https') inboundUrl.protocol = 'https:';
+    const oauthHere = oauth && inboundUrl.origin === oauth.origin ? oauth : undefined;
     const findKey = () =>
       hashed &&
       (db
@@ -57,8 +65,14 @@ export function mcpRoutes(db: DatabaseSync, storeFor: (id: string) => Store, web
       LIMIT 1
     `)
         .get(hashed, hashed) as { profile_id: string; id: string } | undefined);
-    const profile = findKey();
-    if (!profile) return c.json({ error: 'MCP 연결 키가 필요합니다.' }, 401, { 'WWW-Authenticate': 'Bearer realm="Deungyongmun"' });
+    const identify = () => findKey() || (token ? oauthHere?.authenticate(token) : undefined);
+    const profile = identify();
+    if (!profile) {
+      const challenge = oauthHere
+        ? `Bearer realm="Deungyongmun", resource_metadata="${oauthHere.origin}/.well-known/oauth-protected-resource/mcp"`
+        : 'Bearer realm="Deungyongmun"';
+      return c.json({ error: 'MCP 인증이 필요합니다.' }, 401, { 'WWW-Authenticate': challenge });
+    }
     if (c.req.method !== 'POST') return c.body(null, 405, { Allow: 'POST' });
 
     const store = storeFor(profile.profile_id);
@@ -129,7 +143,7 @@ export function mcpRoutes(db: DatabaseSync, storeFor: (id: string) => Store, web
             params.delivery.url,
             params.delivery.secret,
             params.ttlMs,
-            () => !!findKey(),
+            () => identify()?.id === profile.id,
           );
         } catch (error) {
           if (error instanceof WebhookError) throw new McpError(error.status === 400 ? ErrorCode.InvalidParams : -32015, error.message);
@@ -155,7 +169,11 @@ export function mcpRoutes(db: DatabaseSync, storeFor: (id: string) => Store, web
 
     registerNotificationTools(
       server,
-      webhooks.management(profile.profile_id, profile.id, () => !!findKey()),
+      webhooks.management(profile.profile_id, profile.id, () => identify()?.id === profile.id),
+      {
+        prepareGrok: (input) => webhooks.prepareGrok(profile.profile_id, profile.id, input, () => identify()?.id === profile.id),
+        testGrok: (setupId) => webhooks.testGrok(profile.profile_id, profile.id, setupId, () => identify()?.id === profile.id),
+      },
     );
     const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
     try {

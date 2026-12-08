@@ -16,6 +16,7 @@ import { WebhookService } from './webhooks.js';
 import type { PublishEvent } from './context.js';
 import type { Config } from './config.js';
 import { Store } from './db.js';
+import { createMcpOAuth } from './mcp-oauth.js';
 import { mcpRoutes } from './mcp.js';
 import type { PdfRenderer } from './pdf.js';
 
@@ -71,7 +72,7 @@ const cleanName = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, 20)
 const cleanColor = (v: unknown): ProfileColor | null => (PROFILE_COLORS.includes(v as ProfileColor) ? (v as ProfileColor) : null);
 
 export interface HubDeps {
-  config: Pick<Config, 'host' | 'account' | 'dataDir'>;
+  config: Pick<Config, 'host' | 'account' | 'dataDir' | 'mcpOrigin'>;
   /** 기본 프로필의 저장소 (데이터 폴더의 원래 DB) */
   store: Store;
   pdf: Pick<PdfRenderer, 'render'>;
@@ -198,6 +199,20 @@ export class ProfileHub {
   root(): Hono {
     const app = new Hono();
     const { config } = this.deps;
+    const oauth =
+      config.mcpOrigin && config.account
+        ? createMcpOAuth(
+            this.db,
+            config.mcpOrigin,
+            (cookie) => {
+              const id = this.verify(cookie);
+              const profile = id ? this.row(id) : null;
+              return profile ? { id: profile.id, name: profile.name } : null;
+            },
+            (profileId, keyId) => this.webhooks.revokeKey(profileId, keyId),
+          )
+        : null;
+    if (oauth) app.route('/', oauth.publicRoutes);
     const mcp = mcpRoutes(
       this.db,
       (id) => {
@@ -206,6 +221,7 @@ export class ProfileHub {
       },
       this.webhooks,
       config.host,
+      oauth && config.mcpOrigin ? { origin: config.mcpOrigin, authenticate: oauth.authenticate } : undefined,
     );
     app.route('/mcp', mcp.remote);
     const setProfile = (c: Context, id: string) =>
@@ -268,10 +284,16 @@ export class ProfileHub {
         try {
           snapshot.exec(`
             PRAGMA secure_delete = ON;
+            DROP TABLE IF EXISTS webhook_grok_setups;
             DROP TABLE IF EXISTS webhook_deliveries;
             DROP TABLE IF EXISTS webhook_targets;
             DROP TABLE IF EXISTS mcp_connections;
             DROP TABLE IF EXISTS mcp_keys;
+            DROP TABLE IF EXISTS mcp_oauth_refresh_seen;
+            DROP TABLE IF EXISTS mcp_oauth_grants;
+            DROP TABLE IF EXISTS mcp_oauth_codes;
+            DROP TABLE IF EXISTS mcp_oauth_approvals;
+            DROP TABLE IF EXISTS mcp_oauth_clients;
             DROP TABLE IF EXISTS profiles;
             DROP TABLE IF EXISTS ai_providers;
             CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -355,8 +377,21 @@ export class ProfileHub {
       return c.body(null, 204);
     });
 
-    app.use('*', authMiddleware({ bindHost: config.host, account: config.account }));
+    app.use('*', authMiddleware({ bindHost: config.host, account: config.account, oauthLogin: !!oauth }));
+    if (oauth) app.route('/', oauth.consentRoutes);
     app.route('/api/profiles', api);
+
+    app.get('/api/mcp/oauth', (c) => {
+      const id = this.verify(getCookie(c, PROFILE_COOKIE));
+      if (!id) return c.json({ error: '프로필을 먼저 골라 주세요.', code: 'profile_required' }, 409);
+      c.header('Cache-Control', 'no-store');
+      return c.json({ issuer: oauth ? config.mcpOrigin : null, grants: oauth?.grants(id) ?? [] });
+    });
+    app.delete('/api/mcp/oauth/:id', (c) => {
+      const profile = this.verify(getCookie(c, PROFILE_COOKIE));
+      if (!profile) return c.json({ error: '프로필을 먼저 골라 주세요.', code: 'profile_required' }, 409);
+      return oauth?.revoke(profile, c.req.param('id')) ? c.body(null, 204) : c.json({ error: 'OAuth 연결을 찾을 수 없습니다.' }, 404);
+    });
 
     const integrations = new Hono();
     integrations.route(

@@ -55,6 +55,14 @@ export function App() {
           state={state}
           onChanged={reload}
           onEntered={() => {
+            const authorize = new URLSearchParams(window.location.search).get('authorize');
+            if (authorize?.startsWith('/oauth/authorize?')) {
+              const destination = new URL(authorize, window.location.origin);
+              if (destination.origin === window.location.origin && destination.pathname === '/oauth/authorize' && !destination.hash) {
+                window.location.replace(destination.pathname + destination.search);
+                return;
+              }
+            }
             // 프로필을 바꾸면 화면 상태를 모두 새로 읽는다.
             go('home', null, { replace: true });
             window.location.reload();

@@ -11,6 +11,17 @@ export interface ServerInfo {
 
 export type ResumeSummary = Omit<ResumeRecord, 'data'>;
 
+export interface McpOAuthGrant {
+  id: string;
+  name: string;
+  createdAt: string;
+}
+
+export interface McpOAuthStatus {
+  issuer: string | null;
+  grants: McpOAuthGrant[];
+}
+
 type WebhookInput = { name: string; url: string; events: WebhookEventName[]; provider?: WebhookProvider; secret?: string };
 const webhooks = '/api/integrations/webhooks';
 const webhookPath = (id: string) => `${webhooks}/${encodeURIComponent(id)}`;
@@ -35,6 +46,8 @@ export const api = {
   mcpKeys: () => request<McpKeySummary[]>('/api/mcp/keys'),
   issueMcpKey: (name: string) => request<McpKeySummary & { key: string }>('/api/mcp/keys', { method: 'POST', body: JSON.stringify({ name }) }),
   revokeMcpKey: (id: string) => request<void>(`/api/mcp/keys/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  mcpOAuth: () => request<McpOAuthStatus>('/api/mcp/oauth'),
+  revokeMcpOAuth: (id: string) => request<void>(`/api/mcp/oauth/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   webhooks: () => request<WebhookSummary[]>(webhooks),
   createWebhook: (input: WebhookInput) => request<{ webhook: WebhookSummary; secret?: string }>(webhooks, { method: 'POST', body: JSON.stringify(input) }),
   updateWebhook: (id: string, input: Partial<WebhookInput & { enabled: boolean }>) =>

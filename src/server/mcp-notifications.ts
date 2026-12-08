@@ -1,13 +1,19 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Hono } from 'hono';
 import { z } from 'zod';
-import { WEBHOOK_EVENTS, type WebhookSummary } from '../shared/integrations.js';
+import { WEBHOOK_EVENTS, type WebhookEventName, type WebhookSummary } from '../shared/integrations.js';
+import { WebhookError } from './webhooks.js';
 
 const id = z.string().min(1).max(128);
 const provider = z.enum(['grok', 'paseo']);
 const output = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }] });
 
-export function registerNotificationTools(server: McpServer, settings: Hono) {
+interface GrokSetup {
+  prepareGrok(input: { url: string; events?: WebhookEventName[]; rotateSecret?: boolean }): Promise<unknown>;
+  testGrok(setupId: string): Promise<unknown>;
+}
+
+export function registerNotificationTools(server: McpServer, settings: Hono, grok: GrokSetup) {
   async function call(method: string, path: string, body?: unknown) {
     const response = await settings.request('http://localhost' + path, {
       method,
@@ -67,5 +73,38 @@ export function registerNotificationTools(server: McpServer, settings: Hono) {
       annotations: { destructiveHint: true, openWorldHint: false },
     },
     ({ id: webhookId }) => call('DELETE', '/' + encodeURIComponent(webhookId)),
+  );
+
+  async function setup(action: () => Promise<unknown>) {
+    try {
+      return output(await action());
+    } catch (error) {
+      if (error instanceof WebhookError) return { ...output({ error: error.message }), isError: true };
+      throw error;
+    }
+  }
+
+  server.registerTool(
+    'prepare_grok_webhook',
+    {
+      description:
+        'Grok 루틴의 POST 주소에 발신 서명 연결을 준비합니다. senderSecret이 반환되면 Grok 루틴의 set_sender_secret에 설정한 뒤 test_grok_webhook을 호출하세요.',
+      inputSchema: {
+        url: z.url().max(2000),
+        events: z.array(z.enum(WEBHOOK_EVENTS)).min(1).max(WEBHOOK_EVENTS.length).optional(),
+        rotateSecret: z.boolean().optional(),
+      },
+      annotations: { destructiveHint: false, openWorldHint: true },
+    },
+    (input) => setup(() => grok.prepareGrok(input)),
+  );
+  server.registerTool(
+    'test_grok_webhook',
+    {
+      description: '준비한 Grok 루틴에 서명된 테스트를 보냅니다. 수신기가 성공으로 응답하면 새 연결을 활성화합니다.',
+      inputSchema: { setupId: z.uuid() },
+      annotations: { destructiveHint: false, openWorldHint: true },
+    },
+    ({ setupId }) => setup(() => grok.testGrok(setupId)),
   );
 }
