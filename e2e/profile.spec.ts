@@ -140,7 +140,7 @@ test('문서 탭에서 유형별로 만들고 기존 문서를 다른 탭에 옮
   const filters = page.getByRole('group', { name: '문서 유형' });
   await filters.getByRole('button', { name: '자기소개서', exact: true }).click();
   await page.getByRole('button', { name: '새 자기소개서' }).click();
-  await expect(page.getByLabel('문서 유형', { exact: true })).toHaveValue('자기소개서');
+  await expect(page.getByRole('combobox', { name: '문서 유형', exact: true })).toHaveValue('자기소개서');
   await page.getByLabel('문서 이름').fill('지원 동기');
   await page.getByRole('button', { name: '변경 사항 저장' }).click();
   await app.toast('변경 사항을 저장했습니다.');
@@ -154,7 +154,7 @@ test('문서 탭에서 유형별로 만들고 기존 문서를 다른 탭에 옮
   await expect(filters.getByRole('button', { name: '프로젝트 제안서' })).toHaveAttribute('aria-pressed', 'true');
   await filters.getByRole('button', { name: '자기소개서', exact: true }).click();
   await page.getByRole('link', { name: /^지원 동기 고친 시각/ }).click();
-  await page.getByLabel('문서 유형', { exact: true }).selectOption('프로젝트 제안서');
+  await page.getByRole('combobox', { name: '문서 유형', exact: true }).selectOption('프로젝트 제안서');
   await page.getByRole('button', { name: '변경 사항 저장' }).click();
   await app.toast('변경 사항을 저장했습니다.');
   await page.goto('/#/resume/list');
