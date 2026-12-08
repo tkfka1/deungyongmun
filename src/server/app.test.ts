@@ -262,6 +262,13 @@ describe('http: username and password required', () => {
     const first = await signIn('1234');
     assert.equal(first.status, 302);
     const previous = first.headers.get('set-cookie')!.split(';')[0]!;
+    function restarted() {
+      const config = resolveConfig({ host: '0.0.0.0', dataDir }, { DYM_USERNAME: 'test-user' });
+      return setup(config.host, config.account).app;
+    }
+    const status = async (app: typeof passwordApp, cookie: string) => (await app.request(`http://${host}/api/info`, { headers: { host, cookie } })).status;
+    assert.equal(await status(restarted(), previous), 200);
+
     function change(currentPassword: string, newPassword: string, cookie?: string) {
       return passwordApp.request(`http://${host}/api/account/password`, {
         method: 'PUT',
@@ -280,8 +287,13 @@ describe('http: username and password required', () => {
     if (process.platform !== 'win32') assert.equal(statSync(passwordFile).mode & 0o777, 0o600);
     assert.equal((await passwordApp.request(`http://${host}/api/info`, { headers: { host, cookie: previous } })).status, 401);
     assert.equal((await passwordApp.request(`http://${host}/api/info`, { headers: { host, cookie: updated } })).status, 200);
-    assert.equal((await signIn('1234')).status, 401);
-    assert.equal((await signIn('5678')).status, 302);
+    const afterRestart = restarted();
+    assert.equal(await status(afterRestart, previous), 401);
+    assert.equal(await status(afterRestart, updated), 200);
+    assert.equal((await change('5678', '1234', updated)).status, 204);
+    assert.equal(await status(restarted(), previous), 401);
+    assert.equal((await signIn('5678')).status, 401);
+    assert.equal((await signIn('1234')).status, 302);
   });
 
   test('repeated failed login attempts are throttled', async () => {

@@ -1,6 +1,6 @@
 // 실행 옵션: 명령줄 인자 > 환경변수 > 기본값.
-import { randomBytes, scryptSync } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createHmac, randomBytes, scryptSync } from 'node:crypto';
+import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -29,6 +29,31 @@ export interface Account {
   passwordHash: Buffer;
   sessionKey: Buffer;
   passwordFile?: string;
+  sessionSecretFile?: string;
+}
+
+function sessionKey(secret: Buffer, username: string, password: string): Buffer {
+  return createHmac('sha256', secret)
+    .update(JSON.stringify(['dym-session', username, password]))
+    .digest();
+}
+
+function readSessionSecret(file: string): Buffer {
+  if (!existsSync(file)) {
+    const pending = `${file}.${randomBytes(8).toString('hex')}.tmp`;
+    writeFileSync(pending, randomBytes(32), { mode: 0o600, flag: 'wx' });
+    try {
+      linkSync(pending, file);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    } finally {
+      unlinkSync(pending);
+    }
+  }
+  chmodSync(file, 0o600);
+  const secret = readFileSync(file);
+  if (secret.length !== 32) throw new Error('세션 서명 키 파일이 올바르지 않습니다.');
+  return secret;
 }
 
 export function makeAccount(username: string, password: string, passwordFile?: string): Account {
@@ -40,13 +65,26 @@ export function validPassword(password: string): boolean {
   return password.length >= 4 && password.length <= 256 && !!password.trim() && !/[\r\n]/.test(password);
 }
 
-export function changeAccountPassword(account: Account, password: string): void {
+export function changeAccountPassword(account: Account, current: string, password: string): void {
   const file = account.passwordFile;
-  if (!file) throw new Error('비밀번호 파일이 설정되지 않았습니다.');
+  const secretFile = account.sessionSecretFile;
+  if (!file || !secretFile) throw new Error('비밀번호 파일이 설정되지 않았습니다.');
   const next = makeAccount(account.username, password, file);
   const pending = `${file}.${randomBytes(8).toString('hex')}.tmp`;
   writeFileSync(pending, password + '\n', { mode: 0o600, flag: 'wx' });
   try {
+    const secret = randomBytes(32);
+    const pendingSecret = `${secretFile}.${randomBytes(8).toString('hex')}.tmp`;
+    writeFileSync(pendingSecret, secret, { mode: 0o600, flag: 'wx' });
+    try {
+      renameSync(pendingSecret, secretFile);
+    } catch (err) {
+      unlinkSync(pendingSecret);
+      throw err;
+    }
+    // 비밀번호 저장에 실패해도 현재 비밀번호와 새 서명 키로 다시 로그인할 수 있다.
+    account.sessionKey = sessionKey(secret, account.username, current);
+    next.sessionKey = sessionKey(secret, account.username, password);
     renameSync(pending, file);
   } catch (err) {
     unlinkSync(pending);
@@ -150,5 +188,8 @@ export function resolveConfig(opts: CliOptions, env: NodeJS.ProcessEnv = process
   const username = env.DYM_USERNAME ?? 'admin';
   if (!/^[a-zA-Z0-9._-]{1,64}$/.test(username)) throw new Error('DYM_USERNAME에는 영문자, 숫자, 점, 밑줄, 하이픈을 쓸 수 있습니다.');
   const { password, passwordFile } = readPassword(dataDir, env.DYM_PASSWORD_FILE);
-  return { host, port, dataDir, account: makeAccount(username, password, passwordFile), passwordFile };
+  const account = makeAccount(username, password, passwordFile);
+  account.sessionSecretFile = join(dataDir, 'auth-session-key');
+  account.sessionKey = sessionKey(readSessionSecret(account.sessionSecretFile), username, password);
+  return { host, port, dataDir, account, passwordFile };
 }

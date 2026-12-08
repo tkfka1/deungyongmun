@@ -182,7 +182,7 @@ export function loginRoutes(account: Account | null) {
       if (key !== account.sessionKey || !isAuthenticated(c, account)) return c.json({ error: '다시 로그인해 주세요.' }, 401);
       if (!valid) return c.json({ error: '현재 비밀번호가 올바르지 않습니다.' }, 400);
       try {
-        changeAccountPassword(account, next);
+        changeAccountPassword(account, current, next);
       } catch {
         return c.json({ error: '비밀번호 파일을 저장할 수 없습니다.' }, 500);
       }
