@@ -45,6 +45,21 @@ function setup() {
 }
 
 describe('profiles', () => {
+  test('copying a locked profile requires its PIN and the copy stays locked', async () => {
+    const { hub, call } = setup();
+    const source = await (await call('POST', '/api/profiles', { name: '잠금 원본', pin: '1234' })).json();
+    const url = `/api/profiles/${source.id}/copy`;
+    assert.equal((await call('POST', url, { name: '스냅샷' })).status, 403);
+    const response = await call('POST', url, { name: '스냅샷', pin: '1234' });
+    assert.equal(response.status, 201);
+    const snapshot = await response.json();
+    assert.equal(snapshot.locked, true);
+    assert.equal(snapshot.color, source.color);
+    assert.equal((await call('POST', `/api/profiles/${snapshot.id}/select`, { pin: '0000' })).status, 403);
+    assert.equal((await call('POST', `/api/profiles/${snapshot.id}/select`, { pin: '1234' })).status, 200);
+    hub.close();
+  });
+
   test('starts with one default profile; data API needs a chosen profile', async () => {
     const { call } = setup();
     const s = await (await call('GET', '/api/profiles')).json();

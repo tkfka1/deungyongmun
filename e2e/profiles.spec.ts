@@ -84,3 +84,46 @@ test.describe('프로필 (누가 쓰나요?)', () => {
     await app.expectAccessible();
   });
 });
+
+test('프로필 복사본에는 경력 그래프와 이력서가 담기고 이후 변경은 독립적이다', async ({ app, page }) => {
+  await app.open('#/home');
+  const original = (await (await page.request.get('/api/resumes')).json())[0];
+  const job = await page.request.post('/api/jobs', { data: { company: '복사 검증', title: '서버 개발', description: 'Kotlin' } });
+  expect(job.status()).toBe(201);
+  expect(
+    (
+      await page.request.post('/api/career/memos', {
+        data: {
+          text: '정산과 Kotlin',
+          draft: {
+            items: [
+              { kind: 'projects', name: '정산', detail: '배치 운영' },
+              { kind: 'skills', name: 'Kotlin', detail: '' },
+            ],
+            links: [{ from: 0, to: 1, label: '사용 기술' }],
+          },
+        },
+      })
+    ).status(),
+  ).toBe(201);
+  const career = await (await page.request.get('/api/career')).json();
+  expect((await page.request.post('/api/mcp/key', { data: {} })).status()).toBe(201);
+  await page.getByRole('button', { name: '프로필 메뉴: 나' }).click();
+  await page.getByRole('menuitem', { name: '프로필 나가기' }).click();
+  await page.getByRole('button', { name: '프로필 관리' }).click();
+  await page.getByRole('button', { name: '나 프로필 편집' }).click();
+  await page.getByRole('button', { name: '프로필 복사' }).click();
+  const dialog = page.getByRole('dialog', { name: '프로필 복사' });
+  await dialog.getByLabel('이름').fill('나 스냅샷');
+  await dialog.getByRole('button', { name: '복사본 만들기' }).click();
+  await page.getByRole('button', { name: '완료', exact: true }).click();
+  await page.getByRole('button', { name: '나 스냅샷', exact: true }).click();
+  await page.getByRole('button', { name: '프로필 메뉴: 나 스냅샷' }).waitFor();
+  expect(await (await page.request.get('/api/career')).json()).toEqual(career);
+  expect(await (await page.request.get('/api/mcp/key')).json()).toEqual({ createdAt: null });
+  const { id: jobId } = await job.json();
+  expect((await page.request.get(`/api/jobs/${jobId}`)).status()).toBe(200);
+  expect((await page.request.delete(`/api/editor/resumes/${original.id}`)).status()).toBe(204);
+  await page.request.post('/api/profiles/default/select', { data: {} });
+  expect((await page.request.get(`/api/resumes/${original.id}`)).status()).toBe(200);
+});

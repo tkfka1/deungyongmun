@@ -51,7 +51,7 @@ function Swatches({ value, colors, onChange }: { value: ProfileColor; colors: Pr
   );
 }
 
-type Editing = { mode: 'add' } | { mode: 'edit'; profile: Profile } | null;
+type Editing = { mode: 'add' } | { mode: 'edit' | 'copy'; profile: Profile } | null;
 
 export function ProfileGate({ state, onEntered, onChanged }: { state: ProfilesState; onEntered: (id: string) => void; onChanged: () => Promise<void> }) {
   const dialogs = useDialogs();
@@ -129,8 +129,9 @@ export function ProfileGate({ state, onEntered, onChanged }: { state: ProfilesSt
     e.preventDefault();
     if (!editing || busy) return;
     if (!name.trim()) return setError('프로필 이름을 입력해 주세요.');
-    if (pinOn && pin.length !== 4 && (editing.mode === 'add' || !editing.profile.locked)) return setError('PIN 숫자 4자리를 입력해 주세요.');
-    if (pinOn && pin && pin.length !== 4) return setError('새 PIN은 숫자 4자리입니다.');
+    if (editing.mode !== 'copy' && pinOn && pin.length !== 4 && (editing.mode === 'add' || !editing.profile.locked))
+      return setError('PIN 숫자 4자리를 입력해 주세요.');
+    if (editing.mode !== 'copy' && pinOn && pin && pin.length !== 4) return setError('새 PIN은 숫자 4자리입니다.');
     setBusy(true);
     setError(null);
     try {
@@ -139,6 +140,11 @@ export function ProfileGate({ state, onEntered, onChanged }: { state: ProfilesSt
         setEditing(null);
         await onChanged();
         onEntered(p.id);
+      } else if (editing.mode === 'copy') {
+        await profilesApi.copy(editing.profile.id, { name: name.trim(), ...(editing.profile.locked && { pin: currentPin }) });
+        setEditing(null);
+        toast('프로필 복사본을 만들었습니다.');
+        await onChanged();
       } else {
         const p = editing.profile;
         const pinChange = !pinOn ? (p.locked ? null : undefined) : pin ? pin : undefined;
@@ -245,8 +251,8 @@ export function ProfileGate({ state, onEntered, onChanged }: { state: ProfilesSt
 
       <FormDialog
         open={!!editing}
-        title={editing?.mode === 'add' ? '프로필 추가' : '프로필 편집'}
-        submitLabel={editing?.mode === 'add' ? '프로필 만들기' : '변경 사항 저장'}
+        title={editing?.mode === 'copy' ? '프로필 복사' : editing?.mode === 'add' ? '프로필 추가' : '프로필 편집'}
+        submitLabel={editing?.mode === 'copy' ? '복사본 만들기' : editing?.mode === 'add' ? '프로필 만들기' : '변경 사항 저장'}
         busy={busy}
         error={error}
         onClose={() => setEditing(null)}
@@ -258,23 +264,51 @@ export function ProfileGate({ state, onEntered, onChanged }: { state: ProfilesSt
           </label>
           <input className="hk-input" id="profile-name" value={name} maxLength={20} autoFocus onChange={(e) => setName(e.target.value)} />
         </div>
-        <Swatches value={color} colors={state.colors} onChange={setColor} />
-        <label className="hk-switch hk-switch--row">
-          <input type="checkbox" role="switch" checked={pinOn} onChange={(e) => setPinOn(e.target.checked)} />
-          <span>
-            PIN으로 잠그기<span className="hk-row-desc">이 프로필에 들어갈 때 숫자 4자리를 묻습니다.</span>
-          </span>
-        </label>
-        {pinOn && (
-          <PinField
-            id="profile-pin"
-            label={editing?.mode === 'edit' && editing.profile.locked ? '새 PIN (바꿀 때만)' : 'PIN 숫자 4자리'}
-            value={pin}
-            onChange={setPin}
-          />
+        {editing?.mode === 'copy' ? (
+          <p className="hk-text-ui hk-text-muted">
+            「{editing.profile.name}」의 이력서, 경력 기록, 공고, 지원 현황과 AI 작업 내역을 복사합니다. 잠긴 프로필은 같은 PIN을 사용합니다.
+          </p>
+        ) : (
+          <>
+            <Swatches value={color} colors={state.colors} onChange={setColor} />
+            <label className="hk-switch hk-switch--row">
+              <input type="checkbox" role="switch" checked={pinOn} onChange={(e) => setPinOn(e.target.checked)} />
+              <span>
+                PIN으로 잠그기<span className="hk-row-desc">이 프로필에 들어갈 때 숫자 4자리를 묻습니다.</span>
+              </span>
+            </label>
+            {pinOn && (
+              <PinField
+                id="profile-pin"
+                label={editing?.mode === 'edit' && editing.profile.locked ? '새 PIN (바꿀 때만)' : 'PIN 숫자 4자리'}
+                value={pin}
+                onChange={setPin}
+              />
+            )}
+          </>
         )}
-        {editing?.mode === 'edit' && editing.profile.locked && (
+        {editing && editing.mode !== 'add' && editing.profile.locked && (
           <PinField id="profile-current-pin" label="지금 PIN" value={currentPin} onChange={setCurrentPin} />
+        )}
+        {editing?.mode === 'edit' && (
+          <div>
+            <button
+              className="hk-btn hk-btn--sm"
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                const profile = editing.profile;
+                setName(profile.name.slice(0, 17) + ' 복사');
+                setCurrentPin('');
+                setError(null);
+                setEditing({ mode: 'copy', profile });
+                document.getElementById('profile-name')?.focus();
+              }}
+            >
+              <Icon name="copy" small />
+              프로필 복사
+            </button>
+          </div>
         )}
         {editing?.mode === 'edit' && !editing.profile.main && (
           <div>

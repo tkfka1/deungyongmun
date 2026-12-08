@@ -44,6 +44,7 @@ export const profilesApi = {
   state: () => call<ProfilesState>('GET', ''),
   create: (body: { name: string; color: ProfileColor; pin?: string }) => call<Profile>('POST', '', body),
   select: (id: string, pin?: string) => call<{ current: string }>('POST', `/${encodeURIComponent(id)}/select`, pin ? { pin } : {}),
+  copy: (id: string, body: { name: string; pin?: string }) => call<Profile>('POST', `/${encodeURIComponent(id)}/copy`, body),
   leave: () => call<void>('POST', '/leave'),
   update: (id: string, body: { name?: string; color?: ProfileColor; pin?: string | null; currentPin?: string }) =>
     call<Profile>('PATCH', `/${encodeURIComponent(id)}`, body),

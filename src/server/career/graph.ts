@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { copyFileSync, existsSync } from 'node:fs';
 import { Connection, Database, type QueryResult } from '@ladybugdb/core';
 import { DEFAULT_CAREER_CATEGORIES, type CareerCategory, type CareerDraft, type CareerGraph } from '../../shared/career.js';
 
@@ -43,6 +43,13 @@ export function careerGraph<T>(path: string, work: (c: Connection) => T): T {
     c.closeSync();
     db.closeSync();
   }
+}
+
+export function copyCareerGraph(sourceStorePath: string, targetStorePath: string): void {
+  const source = sourceStorePath + '.career.lbug';
+  if (!existsSync(source)) return;
+  careerGraph(source, (connection) => write(connection, 'CHECKPOINT'));
+  copyFileSync(source, targetStorePath + '.career.lbug');
 }
 
 export function profileGraph(storePath: string): CareerGraph {

@@ -5,11 +5,12 @@
 import { createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync } from 'node:sqlite';
 import { Hono, type Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import type { AiService } from './ai/types.js';
 import { authMiddleware, PROFILE_COOKIE } from './auth.js';
+import { copyCareerGraph } from './career/graph.js';
 import type { Config } from './config.js';
 import { Store } from './db.js';
 import { mcpRoutes } from './mcp.js';
@@ -221,6 +222,54 @@ export class ProfileHub {
       setProfile(c, id); // 만든 사람이 바로 그 프로필로 들어간다
       return c.json(
         this.list().find((p) => p.id === id),
+        201,
+      );
+    });
+
+    api.post('/:id/copy', async (c) => {
+      const sourceId = c.req.param('id');
+      const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+      const source = this.row(sourceId);
+      if (!source) return c.json({ error: '프로필을 찾을 수 없습니다.' }, 404);
+      const name = cleanName(body?.name);
+      if (!name) return c.json({ error: '복사본 이름을 입력해 주세요.' }, 400);
+      const profiles = this.rows();
+      if (profiles.length >= MAX_PROFILES) return c.json({ error: `프로필은 ${MAX_PROFILES}개까지 만들 수 있습니다.` }, 400);
+      if (profiles.some((profile) => profile.name === name)) return c.json({ error: '같은 이름의 프로필이 있습니다.' }, 409);
+      const check = this.pinOk(sourceId, body?.pin);
+      if (!check.ok) return c.json({ error: check.error }, check.status);
+
+      const id = randomUUID().slice(0, 8);
+      const dir = join(config.dataDir, 'profiles', id);
+      const sourceStore = this.storeFor(sourceId);
+      const targetPath = join(dir, 'deungyongmun.db');
+      mkdirSync(join(config.dataDir, 'profiles'), { recursive: true, mode: 0o700 });
+      mkdirSync(dir, { mode: 0o700 });
+      try {
+        sourceStore.db.prepare('VACUUM INTO ?').run(targetPath);
+        const snapshot = new DatabaseSync(targetPath);
+        try {
+          snapshot.exec(`
+            PRAGMA secure_delete = ON;
+            DROP TABLE IF EXISTS mcp_keys;
+            DROP TABLE IF EXISTS profiles;
+            DROP TABLE IF EXISTS ai_providers;
+            CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            DELETE FROM app_settings WHERE key NOT IN ('onboarding.done', 'profile.basics');
+          `);
+        } finally {
+          snapshot.close();
+        }
+        copyCareerGraph(sourceStore.path, targetPath);
+        this.db
+          .prepare('INSERT INTO profiles (id, name, color, pin_hash, created_at) VALUES (?, ?, ?, ?, ?)')
+          .run(id, name, source.color, source.pin_hash, new Date().toISOString());
+      } catch (err) {
+        rmSync(dir, { recursive: true, force: true });
+        throw err;
+      }
+      return c.json(
+        this.list().find((profile) => profile.id === id),
         201,
       );
     });
