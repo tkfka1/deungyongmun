@@ -59,7 +59,7 @@
     "hkaimcp": "https://github.com/tkfka1/hkaimcp/releases/download/v0.4.0/hkaimcp-0.4.0.tgz",
     "hono": "^4.13.23",
     "parse5": "8.1.1",
-    "playwright": "^1.65.1",
+    "playwright": "^1.65.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {
