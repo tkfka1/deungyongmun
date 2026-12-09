@@ -56,9 +56,9 @@ export function App() {
           onChanged={reload}
           onEntered={() => {
             const authorize = new URLSearchParams(window.location.search).get('authorize');
-            if (authorize?.startsWith('/oauth/authorize?')) {
+            if (authorize?.startsWith('/oauth/consent?')) {
               const destination = new URL(authorize, window.location.origin);
-              if (destination.origin === window.location.origin && destination.pathname === '/oauth/authorize' && !destination.hash) {
+              if (destination.origin === window.location.origin && destination.pathname === '/oauth/consent' && !destination.hash) {
                 window.location.replace(destination.pathname + destination.search);
                 return;
               }

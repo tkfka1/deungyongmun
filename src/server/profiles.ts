@@ -12,12 +12,15 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import type { AiService } from './ai/types.js';
 import { authMiddleware, PROFILE_COOKIE } from './auth.js';
 import { copyCareerGraph } from './career/graph.js';
-import { WebhookService } from './webhooks.js';
 import type { PublishEvent } from './context.js';
 import type { Config } from './config.js';
 import { Store } from './db.js';
-import { createMcpOAuth } from './mcp-oauth.js';
+import type { PostOptions } from 'hkaimcp';
+import type { Notifier } from 'hkaimcp/notify';
+import { integrationRoutes } from './integrations.js';
 import { mcpRoutes } from './mcp.js';
+import { createDymNotifier, publish } from './notify.js';
+import { createMcpOAuth } from './oauth.js';
 import type { PdfRenderer } from './pdf.js';
 
 export const DEFAULT_PROFILE = 'default';
@@ -79,11 +82,14 @@ export interface HubDeps {
   ai: AiService;
   /** 프로필 저장소로 만든 앱. 기능 라우트와 화면을 낸다. */
   createApp: (store: Store, publish: PublishEvent) => Hono;
+  /** 테스트에서 웹훅 요청을 로컬 서버로 보낼 때 쓴다. */
+  webhookPost?: PostOptions;
 }
 
 export class ProfileHub {
   private db: DatabaseSync;
-  private webhooks: WebhookService;
+  private notifier: Notifier;
+  private purgeTimer: NodeJS.Timeout;
   private secret: Buffer;
   private stores = new Map<string, Store>();
   private apps = new Map<string, Hono>();
@@ -93,7 +99,10 @@ export class ProfileHub {
   constructor(private deps: HubDeps) {
     this.db = deps.store.db;
     migrate(this.db);
-    this.webhooks = new WebhookService(this.db);
+    this.notifier = createDymNotifier(this.db, deps.webhookPost).notifier;
+    this.notifier.start();
+    this.purgeTimer = setInterval(() => void Promise.resolve(this.notifier.purge()).catch(() => {}), 60 * 60_000);
+    this.purgeTimer.unref();
     const saved = (this.db.prepare("SELECT value FROM app_settings WHERE key = 'profile.secret'").get() as { value: string } | undefined)?.value;
     if (saved) this.secret = Buffer.from(saved, 'base64url');
     else {
@@ -165,11 +174,9 @@ export class ProfileHub {
     let a = this.apps.get(id);
     if (!a) {
       a = this.deps.createApp(this.storeFor(id), (event, resource) => {
-        try {
-          this.webhooks.publish(id, event, resource);
-        } catch (err) {
-          console.error('[webhook] 전송 예약 실패', event, err instanceof Error ? err.name : 'Error');
-        }
+        publish(this.notifier, id, event, resource)
+          .then(() => this.notifier.deliverDue())
+          .catch((err) => console.error('[webhook] 전송 예약 실패', event, err instanceof Error ? err.name : 'Error'));
       });
       this.apps.set(id, a);
     }
@@ -191,7 +198,8 @@ export class ProfileHub {
   }
 
   close() {
-    this.webhooks.close();
+    this.notifier.stop();
+    clearInterval(this.purgeTimer);
     for (const [id, s] of this.stores) if (id !== DEFAULT_PROFILE) s.close();
   }
 
@@ -201,27 +209,25 @@ export class ProfileHub {
     const { config } = this.deps;
     const oauth =
       config.mcpOrigin && config.account
-        ? createMcpOAuth(
-            this.db,
-            config.mcpOrigin,
-            (cookie) => {
-              const id = this.verify(cookie);
-              const profile = id ? this.row(id) : null;
-              return profile ? { id: profile.id, name: profile.name } : null;
-            },
-            (profileId, keyId) => this.webhooks.revokeKey(profileId, keyId),
-          )
+        ? createMcpOAuth(this.db, config.mcpOrigin, (cookie) => {
+            const id = this.verify(cookie);
+            const profile = id ? this.row(id) : null;
+            return profile ? { id: profile.id, name: profile.name } : null;
+          })
         : null;
-    if (oauth) app.route('/', oauth.publicRoutes);
+    if (oauth) {
+      app.use('*', oauth.publicRoutes);
+      setInterval(() => void oauth.purge(), 60 * 60_000).unref();
+    }
     const mcp = mcpRoutes(
       this.db,
       (id) => {
         this.appFor(id);
         return this.storeFor(id);
       },
-      this.webhooks,
+      this.notifier,
       config.host,
-      oauth && config.mcpOrigin ? { origin: config.mcpOrigin, authenticate: oauth.authenticate } : undefined,
+      oauth ?? undefined,
     );
     app.route('/mcp', mcp.remote);
     const setProfile = (c: Context, id: string) =>
@@ -370,7 +376,7 @@ export class ProfileHub {
       this.stores.get(id)?.close();
       this.stores.delete(id);
       this.apps.delete(id);
-      this.webhooks.removeProfile(id);
+      await this.notifier.removeOwner(id);
       this.db.prepare('DELETE FROM profiles WHERE id = ?').run(id);
       rmSync(join(config.dataDir, 'profiles', id), { recursive: true, force: true });
       if (this.verify(getCookie(c, PROFILE_COOKIE)) === null) deleteCookie(c, PROFILE_COOKIE, { path: '/' });
@@ -381,16 +387,20 @@ export class ProfileHub {
     if (oauth) app.route('/', oauth.consentRoutes);
     app.route('/api/profiles', api);
 
-    app.get('/api/mcp/oauth', (c) => {
+    app.get('/api/mcp/oauth', async (c) => {
       const id = this.verify(getCookie(c, PROFILE_COOKIE));
       if (!id) return c.json({ error: '프로필을 먼저 골라 주세요.', code: 'profile_required' }, 409);
       c.header('Cache-Control', 'no-store');
-      return c.json({ issuer: oauth ? config.mcpOrigin : null, grants: oauth?.grants(id) ?? [] });
+      return c.json({ issuer: oauth ? config.mcpOrigin : null, grants: oauth ? await oauth.grants(id) : [] });
     });
-    app.delete('/api/mcp/oauth/:id', (c) => {
+    app.delete('/api/mcp/oauth/:id', async (c) => {
       const profile = this.verify(getCookie(c, PROFILE_COOKIE));
       if (!profile) return c.json({ error: '프로필을 먼저 골라 주세요.', code: 'profile_required' }, 409);
-      return oauth?.revoke(profile, c.req.param('id')) ? c.body(null, 204) : c.json({ error: 'OAuth 연결을 찾을 수 없습니다.' }, 404);
+      const grantId = c.req.param('id');
+      if (!oauth || !(await oauth.revoke(profile, grantId))) return c.json({ error: 'OAuth 연결을 찾을 수 없습니다.' }, 404);
+      // 연결이 만든 MCP 이벤트 구독도 함께 끝낸다.
+      await this.notifier.removeSubscriber(profile, `grant:${grantId}`);
+      return c.body(null, 204);
     });
 
     const integrations = new Hono();
@@ -401,7 +411,7 @@ export class ProfileHub {
         if (!id) return c.json({ error: '프로필을 먼저 골라 주세요.', code: 'profile_required' }, 409);
         const url = new URL(c.req.url);
         url.pathname = url.pathname.slice('/api/integrations/webhooks'.length) || '/';
-        return this.webhooks.management(id).fetch(new Request(url, c.req.raw));
+        return integrationRoutes(this.notifier, id).fetch(new Request(url, c.req.raw));
       }),
     );
     app.use('/api/integrations/*', bodyLimit({ maxSize: 32 * 1024 }));

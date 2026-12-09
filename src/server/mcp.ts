@@ -2,26 +2,21 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
-import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
+import { NOTIFICATION_INSTRUCTIONS, registerNotificationTools } from 'hkaimcp/mcp';
+import type { Notifier } from 'hkaimcp/notify';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
-import { WEBHOOK_EVENTS, WEBHOOK_EVENT_LABELS, type McpKeySummary } from '../shared/integrations.js';
+import type { McpKeySummary } from '../shared/integrations.js';
 import { authMiddleware } from './auth.js';
-import { webhookSubscriptionId, WebhookError, type WebhookService } from './webhooks.js';
 import { profileGraph } from './career/graph.js';
 import type { Store } from './db.js';
 import { JobsRepo } from './jobs/repo.js';
-import { registerNotificationTools } from './mcp-notifications.js';
+import type { McpOAuth } from './oauth.js';
 
 const digest = (key: string) => createHash('sha256').update(key).digest('hex');
 
-interface McpOAuth {
-  origin: string;
-  authenticate(token: string): { profile_id: string; id: string } | undefined;
-}
-
-export function mcpRoutes(db: DatabaseSync, storeFor: (id: string) => Store, webhooks: WebhookService, bindHost: string, oauth?: McpOAuth) {
+export function mcpRoutes(db: DatabaseSync, storeFor: (id: string) => Store, notifier: Notifier, bindHost: string, oauth?: McpOAuth) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS mcp_keys (
       profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
@@ -65,19 +60,23 @@ export function mcpRoutes(db: DatabaseSync, storeFor: (id: string) => Store, web
       LIMIT 1
     `)
         .get(hashed, hashed) as { profile_id: string; id: string } | undefined);
-    const identify = () => findKey() || (token ? oauthHere?.authenticate(token) : undefined);
-    const profile = identify();
+    const key = findKey();
+    const grant = key ? undefined : token ? await oauthHere?.authenticate(c.req.header('Authorization')) : undefined;
+    const profile = key ? { ...key, kind: 'key' } : grant ? { ...grant, kind: 'grant' } : undefined;
     if (!profile) {
-      const challenge = oauthHere
-        ? `Bearer realm="Deungyongmun", resource_metadata="${oauthHere.origin}/.well-known/oauth-protected-resource/mcp"`
-        : 'Bearer realm="Deungyongmun"';
+      const challenge = oauthHere ? `Bearer realm="Deungyongmun", resource_metadata="${oauthHere.resourceMetadataUrl}"` : 'Bearer realm="Deungyongmun"';
       return c.json({ error: 'MCP 인증이 필요합니다.' }, 401, { 'WWW-Authenticate': challenge });
     }
     if (c.req.method !== 'POST') return c.body(null, 405, { Allow: 'POST' });
 
     const store = storeFor(profile.profile_id);
     const jobs = new JobsRepo(store.db);
-    const server = new McpServer({ name: 'deungyongmun', version: '0.1.0' });
+    const server = new McpServer(
+      { name: 'deungyongmun', version: '0.1.0' },
+      {
+        instructions: `등용문의 이력서, 공고, 지원 기록, 경력을 읽습니다. 알림 본문의 id로 get_resume, get_job, get_application을 부르세요. ${NOTIFICATION_INSTRUCTIONS}`,
+      },
+    );
     const output = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }] });
     const missing = (message: string) => ({ ...output({ error: message }), isError: true as const });
     const annotations = { readOnlyHint: true, openWorldHint: false };
@@ -113,68 +112,8 @@ export function mcpRoutes(db: DatabaseSync, storeFor: (id: string) => Store, web
       const record = jobs.getApplication(id);
       return record ? output(record) : missing('지원 기록을 찾을 수 없습니다.');
     });
-    server.server.registerCapabilities({ events: {} } as Parameters<typeof server.server.registerCapabilities>[0]);
-    server.server.setRequestHandler(z.object({ method: z.literal('events/list') }), async () => ({
-      events: WEBHOOK_EVENTS.map((name) => ({
-        name,
-        description: WEBHOOK_EVENT_LABELS[name],
-        delivery: ['webhook'],
-        inputSchema: { type: 'object', additionalProperties: false },
-        payloadSchema: { type: 'object', properties: { id: { type: 'string' } }, additionalProperties: false },
-      })),
-    }));
-    server.server.setRequestHandler(
-      z.object({
-        method: z.literal('events/subscribe'),
-        params: z.object({
-          name: z.enum(WEBHOOK_EVENTS),
-          arguments: z.strictObject({}).optional(),
-          ttlMs: z.number().int().nonnegative().nullable().optional(),
-          cursor: z.null().optional(),
-          delivery: z.object({ mode: z.literal('webhook'), url: z.string().max(2048), secret: z.string().max(128) }),
-        }),
-      }),
-      async ({ params }) => {
-        try {
-          return await webhooks.subscribe(
-            profile.profile_id,
-            profile.id,
-            params.name,
-            params.delivery.url,
-            params.delivery.secret,
-            params.ttlMs,
-            () => identify()?.id === profile.id,
-          );
-        } catch (error) {
-          if (error instanceof WebhookError) throw new McpError(error.status === 400 ? ErrorCode.InvalidParams : -32015, error.message);
-          throw error;
-        }
-      },
-    );
-    server.server.setRequestHandler(
-      z.object({
-        method: z.literal('events/unsubscribe'),
-        params: z.union([
-          z.object({ id }),
-          z.object({ name: z.enum(WEBHOOK_EVENTS), delivery: z.object({ mode: z.literal('webhook'), url: z.url().max(2048) }) }),
-        ]),
-      }),
-      async ({ params }) => {
-        const subscriptionId =
-          'id' in params ? params.id : webhookSubscriptionId(profile.profile_id, profile.id, params.name, new URL(params.delivery.url).href);
-        webhooks.unsubscribe(profile.profile_id, profile.id, subscriptionId);
-        return {};
-      },
-    );
-
-    registerNotificationTools(
-      server,
-      webhooks.management(profile.profile_id, profile.id, () => identify()?.id === profile.id),
-      {
-        prepareGrok: (input) => webhooks.prepareGrok(profile.profile_id, profile.id, input, () => identify()?.id === profile.id),
-        testGrok: (setupId) => webhooks.testGrok(profile.profile_id, profile.id, setupId, () => identify()?.id === profile.id),
-      },
-    );
+    // 알림 도구(kongroo-dot·hkwallet과 같은 이름)와 MCP 이벤트 구독(OpenAI dots). 프로필이 소유자, 연결이 구독자다.
+    registerNotificationTools(server, notifier, { owner: profile.profile_id, subscriber: `${profile.kind}:${profile.id}` });
     const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
     try {
       await server.connect(transport);
@@ -189,7 +128,7 @@ export function mcpRoutes(db: DatabaseSync, storeFor: (id: string) => Store, web
   function issue(id: string) {
     const key = 'dym_mcp_' + randomBytes(32).toString('base64url');
     const createdAt = new Date().toISOString();
-    webhooks.revokeKey(id, 'legacy');
+    void notifier.removeSubscriber(id, 'key:legacy');
     db.prepare(`INSERT INTO mcp_keys (profile_id, digest, created_at) VALUES (?, ?, ?)
       ON CONFLICT(profile_id) DO UPDATE SET digest = excluded.digest, created_at = excluded.created_at`).run(id, digest(key), createdAt);
     return { key, createdAt };
@@ -199,7 +138,7 @@ export function mcpRoutes(db: DatabaseSync, storeFor: (id: string) => Store, web
       keyId === 'legacy'
         ? db.prepare('DELETE FROM mcp_keys WHERE profile_id = ?').run(profileId)
         : db.prepare('DELETE FROM mcp_connections WHERE id = ? AND profile_id = ?').run(keyId, profileId);
-    webhooks.revokeKey(profileId, keyId);
+    void notifier.removeSubscriber(profileId, `key:${keyId}`);
     return !!change.changes;
   }
   function list(profileId: string): McpKeySummary[] {

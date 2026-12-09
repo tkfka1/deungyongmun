@@ -78,6 +78,8 @@ npm start -- --host 0.0.0.0
 
 ## MCP와 웹훅
 
+MCP 연결, OAuth와 알림은 [hkaimcp](https://github.com/tkfka1/hkaimcp)를 사용합니다. 알림 도구 이름은 콩그루닷·hkwallet과 같습니다.
+
 **설정 → MCP 연결**에서 클라이언트별 이름을 정해 키를 발급합니다. MCP 클라이언트에 화면의 `/mcp` 주소를 Streamable HTTP로 등록하고 `Authorization: Bearer <키>`를 설정하세요. 도구는 지정된 프로필의 문서, 경력, 공고, 지원 현황을 조회합니다. 키는 발급 직후에 한 번 표시되며 키를 폐기하면 해당 키의 이벤트 구독도 종료됩니다.
 
 웹 화면의 **설정 → 웹훅**에서 수신 주소와 이벤트를 지정하고 테스트 전송 및 최근 전송 이력을 확인할 수 있습니다. 이벤트에는 기록의 식별자만 들어 있으며, `career.updated`처럼 전체 목록을 다시 읽어야 할 때는 빈 데이터 객체가 올 수 있습니다. 이벤트 재시도에는 같은 `webhook-id`가 사용되므로 수신기에서 중복을 확인할 수 있습니다. 외부 수신 주소에는 HTTPS가 필요합니다. 내부망에서는 HTTP도 사용할 수 있습니다.
@@ -88,15 +90,15 @@ npm start -- --host 0.0.0.0
 - **Paseo Hub**에는 웹훅 트리거 주소와 트리거의 **Bearer 키**를 입력합니다.
 - **직접 연결**은 표준 서명 웹훅을 사용합니다. 등용문이 발급한 서명 키를 수신기에 등록합니다.
 
-저장 후 **테스트 전송**으로 에이전트가 실행을 수락했는지 확인합니다. Grok Bot과 Paseo Hub로 직접 전송할 때는 수신기가 발급한 키를 Bearer로 사용하고, 재시도에도 같은 `Idempotency-Key`를 보냅니다. 본문의 `type`은 테스트일 때 `test`, 변경을 알릴 때 `document.created` 같은 이벤트 이름입니다. `id`는 변경된 기록의 식별자이며 기록이 없는 이벤트에서는 전송 식별자입니다. MCP 클라이언트에서는 `set_notification_webhook`, `test_notification_webhook`, `get_notification_webhook`으로 해당 키의 연결을 설정하고 확인할 수 있습니다.
+저장하면 바로 연결 테스트를 보내고, 테스트가 성공한 웹훅만 알림을 받습니다. 나중에 **테스트 전송**으로 다시 확인할 수 있습니다. Grok Bot과 Paseo Hub로 직접 전송할 때는 수신기가 발급한 키를 Bearer로 사용하고, 재시도에도 같은 `Idempotency-Key`를 보냅니다. 본문의 `type`은 테스트일 때 `test`, 변경을 알릴 때 `document.created` 같은 이벤트 이름입니다. `id`는 변경된 기록의 식별자이며 기록이 없는 이벤트에서는 전송 식별자입니다. MCP 클라이언트에서는 `get_notification_webhook`, `set_notification_webhook`, `test_notification_webhook`, `remove_notification_webhook`, `list_notification_webhook_failures`, `retry_notification_webhook_delivery`로 이 프로필의 알림을 설정하고 확인합니다. 웹훅 없이 예약 작업으로 확인하는 클라이언트(Meta Muse 등)는 `list_unread_activity`를 부릅니다.
 
 OAuth를 쓰려면 운영자가 `DYM_MCP_ORIGIN`에 MCP 클라이언트가 접근할 수 있는 등용문의 HTTPS 원본 주소를 설정합니다. 등용문 로그인 계정이 활성화되어야 하며, 개발 테스트에는 루프백 HTTP도 사용할 수 있습니다. **설정 → MCP 연결 → OAuth**에서 주소를 복사하고 클라이언트 연결을 시작한 뒤, 등용문에서 프로필을 골라 승인합니다. 이후 같은 화면에서 연결을 해제할 수 있습니다. 기존 Bearer 키도 계속 사용할 수 있습니다. 내부망으로만 운영할 때는 클라이언트가 내부 HTTPS 경로 또는 해당 제품이 지원하는 터널을 통해 MCP와 OAuth 주소에 접근할 수 있어야 합니다.
 
-Grok 자동 연결은 에이전트에서 `prepare_grok_webhook`에 루틴의 POST 주소를 넣고, 반환된 `senderSecret`을 루틴의 `set_sender_secret`에 설정한 다음 `test_grok_webhook`에 `setupId`를 전달합니다. 테스트가 성공하면 새 연결이 활성화됩니다. 같은 주소에서 키를 교체할 때는 `rotateSecret`을 사용할 수 있으며 교체 테스트가 실패하면 기존 연결이 계속 사용됩니다.
+Grok 자동 연결은 에이전트에서 `prepare_grok_webhook`에 루틴의 POST 주소를 넣고, 반환된 `senderSecret`을 루틴의 `set_sender_secret`에 설정한 다음 `test_notification_webhook`에 provider `grok`과 `replacementId`를 전달합니다. 테스트가 성공하면 새 연결이 활성화됩니다. 같은 주소에서 키를 교체할 때는 `rotateSecret`을 사용할 수 있으며 교체 테스트가 실패하면 기존 연결이 계속 사용됩니다.
 
 MCP에서 `events/list`로 이벤트를 확인한 뒤 `events/subscribe`에 이벤트 `name`과 `delivery: { mode: "webhook", url, secret }`을 보냅니다. 수신기는 서명을 검증하고 `{ "type": "verification", "challenge": "…" }` 확인 요청에 2xx JSON `{ "challenge": "…" }`으로 응답해야 합니다. 응답의 `refreshBefore` 전에 같은 구독을 갱신하거나 `events/unsubscribe`로 종료할 수 있습니다.
 
-수신기는 `whsec_` 뒤의 base64를 디코딩해 서명 키로 사용합니다. 수정하지 않은 요청 본문을 사용해 `webhook-id.webhook-timestamp.rawBody`의 HMAC-SHA256을 계산한 후 `webhook-signature`의 `v1,<base64>` 값과 비교하세요. `webhook-timestamp`는 Unix 초 단위입니다. 웹 화면에서 만든 웹훅은 `{type, timestamp, data}`, MCP 구독은 `{eventId, name, timestamp, data, cursor}` 형식을 사용합니다.
+수신기는 `whsec_` 뒤의 base64를 디코딩해 서명 키로 사용합니다. 수정하지 않은 요청 본문을 사용해 `webhook-id.webhook-timestamp.rawBody`의 HMAC-SHA256을 계산한 후 `webhook-signature`의 `v1,<base64>` 값과 비교하세요. `webhook-timestamp`는 Unix 초 단위입니다. 본문은 모든 웹훅과 MCP 구독에서 `{ id, type, createdAt }` 형식입니다.
 
 ## 데이터
 

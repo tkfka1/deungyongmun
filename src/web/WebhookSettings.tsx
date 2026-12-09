@@ -127,6 +127,9 @@ const providers = {
   standard: { label: '직접 연결', help: '알림을 받을 서버의 URL을 입력하세요. 저장하면 수신 서버에서 사용할 서명 키가 발급됩니다.' },
   grok: { label: 'Grok Bot', help: 'Grok 루틴의 POST to에서 받은 URL과 키를 입력하세요.' },
   paseo: { label: 'Paseo Hub', help: 'Paseo Hub에서 발급한 트리거 URL과 Bearer 키를 입력하세요.' },
+  // 에이전트가 MCP로 연결한 알림. 화면에서 새로 추가하지는 않는다.
+  bearer: { label: 'Bearer 웹훅', help: '' },
+  discord: { label: 'Discord', help: '' },
 };
 
 type WebhookDraft = { id?: string; name: string; url: string; events: WebhookEventName[]; provider: WebhookProvider; key: string };
@@ -196,7 +199,7 @@ export function WebhookSettings() {
         if (issued.secret && provider === 'standard') setSecret({ id: issued.webhook.id, value: issued.secret });
       }
       setDraft(null);
-      toast(id ? '웹훅을 수정했습니다.' : '웹훅을 추가했습니다.');
+      toast(id ? '웹훅을 수정했습니다.' : '웹훅을 추가하고 연결 테스트를 보냈습니다. 테스트가 성공하면 알림을 받습니다.');
     });
   }
 
@@ -351,7 +354,7 @@ export function WebhookSettings() {
             반환된 <code>senderSecret</code>을 루틴의 <code>set_sender_secret</code>으로 등록합니다.
           </li>
           <li>
-            <code>setupId</code>로 <code>test_grok_webhook</code>을 호출해 수신을 확인합니다.
+            <code>replacementId</code>와 함께 <code>test_notification_webhook</code>(provider <code>grok</code>)을 호출해 수신을 확인합니다.
           </li>
         </ol>
       </details>

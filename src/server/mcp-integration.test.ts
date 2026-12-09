@@ -1,0 +1,439 @@
+// MCP 연동 전체를 실제 HTTP 서버와 공식 MCP SDK 클라이언트로 확인한다:
+// OAuth(프로필 승인), 연결 키, 알림 도구(Grok·Paseo·dots), 설정 화면의 웹훅 관리 API, 예전 웹훅 표 옮기기.
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { after, describe, test } from 'node:test';
+import { serve } from '@hono/node-server';
+import { auth, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { McpError } from '@modelcontextprotocol/sdk/types.js';
+import { generateWebhookSecret, nodeTransport, verifyGrokWebhook, verifyStandardWebhook } from 'hkaimcp';
+import { z } from 'zod';
+import { AiManager } from './ai/manager.js';
+import { createApp } from './app.js';
+import { makeAccount } from './config.js';
+import { Store } from './db.js';
+import { ProfileHub } from './profiles.js';
+
+const dirs: string[] = [];
+after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
+
+interface Hit {
+  path: string;
+  headers: IncomingHttpHeaders;
+  body: string;
+}
+
+async function receiver() {
+  const hits: Hit[] = [];
+  let answer: (hit: Hit) => { status: number; body?: string } = () => ({ status: 200 });
+  const server: Server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    const hit = { path: req.url ?? '/', headers: req.headers, body: Buffer.concat(chunks).toString() };
+    hits.push(hit);
+    const reply = answer(hit);
+    res.writeHead(reply.status, { 'Content-Type': 'application/json' }).end(reply.body ?? '{}');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as AddressInfo).port;
+  return {
+    hits,
+    at: (path: string) => hits.filter((hit) => hit.path === path),
+    url: (path: string) => `http://hooks.lan:${port}${path}`,
+    reply: (fn: typeof answer) => void (answer = fn),
+    // hooks.lan을 사설 주소로 '찾은' 것처럼 하고, 소켓은 이 서버로 붙인다.
+    post: {
+      lookup: async () => [{ address: '192.168.70.7', family: 4 as const }],
+      transport: (request: Parameters<typeof nodeTransport>[0], signal: AbortSignal) =>
+        nodeTransport({ ...request, destination: { address: '127.0.0.1', family: 4 } }, signal),
+    },
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+const PASSWORD = 'correct-horse-battery';
+
+/** 실제 서버를 띄운다. withOAuth면 계정과 MCP 주소를 켜서 원격 OAuth가 열린다. */
+async function start(hooks: Awaited<ReturnType<typeof receiver>>, options: { withOAuth?: boolean; before?: (dataDir: string) => void } = {}) {
+  const dataDir = mkdtempSync(join(tmpdir(), 'dym-mcp-'));
+  dirs.push(dataDir);
+  options.before?.(dataDir);
+  let hub: ProfileHub | undefined;
+  let app: ReturnType<ProfileHub['root']> | undefined;
+  const server = serve({ fetch: (req, env) => (app as NonNullable<typeof app>).fetch(req, env), port: 0, hostname: '127.0.0.1' });
+  await new Promise<void>((resolve) => server.once('listening', resolve));
+  const port = (server.address() as AddressInfo).port;
+  const base = `http://localhost:${port}`;
+  const store = Store.open(dataDir);
+  store.seedIfEmpty();
+  const config = {
+    host: '127.0.0.1',
+    account: options.withOAuth ? makeAccount('owner', PASSWORD) : null,
+    dataDir,
+    ...(options.withOAuth && { mcpOrigin: base }),
+  };
+  const pdf = { render: async () => Buffer.from('') };
+  const ai = new AiManager(store.db, () => null);
+  hub = new ProfileHub({ config, store, pdf, ai, webhookPost: hooks.post, createApp: (s, publish) => createApp({ config, store: s, pdf, ai, publish }) });
+  app = hub.root();
+
+  const jar = new Map<string, string>();
+  const cookie = () => [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
+  const call = async (method: string, path: string, body?: unknown, extra: Record<string, string> = {}) => {
+    const res = await fetch(base + path, {
+      method,
+      redirect: 'manual',
+      headers: { 'content-type': 'application/json', Origin: base, ...(jar.size ? { cookie: cookie() } : {}), ...extra },
+      ...(body !== undefined && { body: typeof body === 'string' ? body : JSON.stringify(body) }),
+    });
+    for (const set of res.headers.getSetCookie()) {
+      const [pair] = set.split(';');
+      const [name, value] = (pair ?? '').split('=');
+      if (name) value ? jar.set(name, value) : jar.delete(name);
+    }
+    return res;
+  };
+  if (options.withOAuth) {
+    const login = await call('POST', '/login', new URLSearchParams({ username: 'owner', password: PASSWORD }).toString(), {
+      'content-type': 'application/x-www-form-urlencoded',
+    });
+    assert.ok(login.status === 302 || login.status === 303, `login ${login.status}`);
+  }
+  await call('POST', '/api/profiles/default/select', {});
+  return {
+    base,
+    call,
+    jar,
+    hub,
+    // 이벤트는 응답 뒤에 비동기로 쌓이고 보내진다. 보낼 것이 연달아 없을 때까지 기다린다.
+    deliver: async () => {
+      const notifier = (hub as unknown as { notifier: { deliverDue(): Promise<number> } }).notifier;
+      for (let idle = 0, i = 0; idle < 3 && i < 200; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        idle = (await notifier.deliverDue()) === 0 ? idle + 1 : 0;
+      }
+    },
+    close: () =>
+      new Promise<void>((resolve) => {
+        hub?.close();
+        server.close(() => resolve());
+      }),
+  };
+}
+
+async function keyClient(app: Awaited<ReturnType<typeof start>>, name = 'agent') {
+  const issued = await app.call('POST', '/api/mcp/keys', { name });
+  assert.equal(issued.status, 201);
+  const { key, id } = (await issued.json()) as { key: string; id: string };
+  const client = new Client({ name, version: '1' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${app.base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${key}` } } }));
+  return { client, key, id };
+}
+
+const text = (result: unknown) => (result as { content: { text: string }[] }).content[0]?.text ?? '';
+const json = (result: unknown) => JSON.parse(text(result));
+
+describe('MCP connections and notifications', () => {
+  test('a connection key gets the profile tools and the shared notification tool names', async () => {
+    const hooks = await receiver();
+    const app = await start(hooks);
+    try {
+      const { client } = await keyClient(app);
+      const names = (await client.listTools()).tools.map((t) => t.name);
+      for (const name of [
+        'list_resumes',
+        'get_notification_webhook',
+        'prepare_grok_webhook',
+        'set_notification_webhook',
+        'test_notification_webhook',
+        'remove_notification_webhook',
+        'list_notification_webhook_failures',
+        'retry_notification_webhook_delivery',
+        'list_unread_activity',
+      ]) {
+        assert.ok(names.includes(name), name);
+      }
+      assert.ok(!names.includes('test_grok_webhook'), 'the old name is gone');
+      await client.close();
+    } finally {
+      await app.close();
+      await hooks.close();
+    }
+  });
+
+  test('Grok Bot: prepare → test with replacementId → document events carry the resume id', async () => {
+    const hooks = await receiver();
+    const app = await start(hooks);
+    try {
+      const { client } = await keyClient(app);
+      const prepared = json(await client.callTool({ name: 'prepare_grok_webhook', arguments: { url: hooks.url('/grok') } }));
+      const tested = json(await client.callTool({ name: 'test_notification_webhook', arguments: { provider: 'grok', replacementId: prepared.replacementId } }));
+      assert.equal(tested.status, 200);
+      const created = (await (await app.call('POST', '/api/editor/resumes', { title: '알림 확인용' })).json()) as { id: string };
+      await app.deliver();
+      const hit = hooks.at('/grok').at(-1) as Hit;
+      assert.ok(verifyGrokWebhook(hit.headers['x-grokbot-signature'] as string, hit.body, prepared.senderSecret));
+      const body = JSON.parse(hit.body);
+      assert.deepEqual([body.id, body.type], [created.id, 'document.created'], 'the body id is the resume, as before');
+      const unread = json(await client.callTool({ name: 'list_unread_activity', arguments: {} }));
+      assert.ok(unread.events.some((e: { id: string }) => e.id === created.id));
+      await client.close();
+    } finally {
+      await app.close();
+      await hooks.close();
+    }
+  });
+
+  test('OpenAI dots: verified events/subscribe, delivery, and revoking the key ends the subscription', async () => {
+    const hooks = await receiver();
+    const app = await start(hooks);
+    try {
+      const { client, id } = await keyClient(app);
+      const secret = generateWebhookSecret();
+      hooks.reply((hit) => {
+        if (!verifyStandardWebhook({ headers: hit.headers as Record<string, string>, body: hit.body, secret })) return { status: 401 };
+        const body = JSON.parse(hit.body);
+        return { status: 200, body: body.type === 'verification' ? JSON.stringify({ challenge: body.challenge }) : '{}' };
+      });
+      const any = z.looseObject({});
+      const listed = await client.request({ method: 'events/list' }, any);
+      assert.ok((listed.events as { name: string }[]).some((e) => e.name === 'document.created'));
+      const sub = await client.request(
+        { method: 'events/subscribe', params: { name: 'document.created', delivery: { mode: 'webhook', url: hooks.url('/dots'), secret } } },
+        any,
+      );
+      await app.call('POST', '/api/editor/resumes', { title: 'dots 확인' });
+      await app.deliver();
+      assert.equal((hooks.at('/dots').at(-1) as Hit).headers['x-mcp-subscription-id'], sub.id);
+
+      hooks.reply(() => ({ status: 200, body: '{"challenge":"wrong"}' }));
+      const refused = await client
+        .request({ method: 'events/subscribe', params: { name: 'document.created', delivery: { mode: 'webhook', url: hooks.url('/bad'), secret } } }, any)
+        .catch((e) => e);
+      assert.ok(refused instanceof McpError && refused.code === -32015);
+      await client.close();
+
+      assert.equal((await app.call('DELETE', `/api/mcp/keys/${id}`)).status, 204);
+      const hooksList = (await (await app.call('GET', '/api/integrations/webhooks')).json()) as { id: string }[];
+      assert.ok(!hooksList.some((h) => h.id === sub.id), 'the key’s subscription is gone');
+    } finally {
+      await app.close();
+      await hooks.close();
+    }
+  });
+
+  test('settings screen API: add, auto-test, pause, history, retry, edit, delete — per profile', async () => {
+    const hooks = await receiver();
+    const app = await start(hooks);
+    try {
+      const added = await app.call('POST', '/api/integrations/webhooks', { name: 'CI', url: hooks.url('/std'), events: ['document.created'] });
+      assert.equal(added.status, 201);
+      const { webhook, secret } = (await added.json()) as { webhook: { id: string; provider: string; lastDelivery: { event: string } }; secret: string };
+      assert.equal(webhook.provider, 'standard');
+      assert.equal(webhook.lastDelivery.event, 'webhook.test', 'adding sends a test');
+      const test = hooks.at('/std')[0] as Hit;
+      assert.ok(verifyStandardWebhook({ headers: test.headers as Record<string, string>, body: test.body, secret }));
+
+      const paseo = await app.call('POST', '/api/integrations/webhooks', {
+        name: 'Paseo',
+        url: hooks.url('/paseo'),
+        events: ['document.created'],
+        provider: 'paseo',
+        secret: 'phk_1',
+      });
+      const paseoId = ((await paseo.json()) as { webhook: { id: string } }).webhook.id;
+      const grok = await app.call('POST', '/api/integrations/webhooks', {
+        name: 'Grok',
+        url: hooks.url('/grok-hmac'),
+        events: ['document.created'],
+        provider: 'grok',
+        signingMode: 'grok-hmac',
+        secret: 'routine-key',
+      });
+      assert.equal(((await grok.json()) as { webhook: { signingMode: string } }).webhook.signingMode, 'grok-hmac');
+
+      assert.equal((await app.call('PATCH', `/api/integrations/webhooks/${paseoId}`, { enabled: false })).status, 200);
+      const created = (await (await app.call('POST', '/api/editor/resumes', { title: '웹훅 확인' })).json()) as { id: string };
+      await app.deliver();
+      const std = JSON.parse((hooks.at('/std').at(-1) as Hit).body);
+      assert.deepEqual([std.type, std.id], ['document.created', created.id]);
+      assert.equal(hooks.at('/paseo').length, 1, 'paused: only the test');
+      assert.ok(
+        verifyGrokWebhook(
+          (hooks.at('/grok-hmac').at(-1) as Hit).headers['x-grokbot-signature'] as string,
+          (hooks.at('/grok-hmac').at(-1) as Hit).body,
+          'routine-key',
+        ),
+      );
+      assert.equal((await app.call('POST', `/api/integrations/webhooks/${paseoId}/test`, {})).status, 409);
+
+      hooks.reply(() => ({ status: 410 }));
+      await app.call('POST', '/api/editor/resumes', { title: '실패 확인' });
+      await app.deliver();
+      const history = (await (await app.call('GET', `/api/integrations/webhooks/${webhook.id}/deliveries`)).json()) as {
+        id: string;
+        state: string;
+        event: string;
+      }[];
+      const failed = history.find((d) => d.state === 'failed');
+      assert.ok(failed && failed.event === 'document.created');
+      hooks.reply(() => ({ status: 200 }));
+      assert.equal((await app.call('POST', `/api/integrations/webhooks/${webhook.id}/deliveries/${failed.id}/retry`, {})).status, 202);
+      await app.deliver();
+      const after = (await (await app.call('GET', `/api/integrations/webhooks/${webhook.id}/deliveries`)).json()) as { id: string; state: string }[];
+      assert.equal(after.find((d) => d.id === failed.id)?.state, 'delivered');
+
+      const edited = await app.call('PATCH', `/api/integrations/webhooks/${webhook.id}`, { name: 'CI 2', events: ['job.created'] });
+      assert.deepEqual(((await edited.json()) as { name: string; events: string[] }).name, 'CI 2');
+      assert.equal((await app.call('PATCH', `/api/integrations/webhooks/${webhook.id}`, { url: 'http://127.0.0.1:1/x' })).status, 400);
+
+      // 다른 프로필은 이 웹훅을 보지도 고치지도 못한다.
+      const other = (await (await app.call('POST', '/api/profiles', { name: '다른 프로필' })).json()) as { id: string };
+      await app.call('POST', `/api/profiles/${other.id}/select`, {});
+      assert.deepEqual(await (await app.call('GET', '/api/integrations/webhooks')).json(), []);
+      assert.equal((await app.call('DELETE', `/api/integrations/webhooks/${webhook.id}`)).status, 404);
+      await app.call('POST', '/api/profiles/default/select', {});
+      assert.equal((await app.call('DELETE', `/api/integrations/webhooks/${webhook.id}`)).status, 204);
+    } finally {
+      await app.close();
+      await hooks.close();
+    }
+  });
+
+  test('webhooks saved by the previous version keep working after the upgrade', async () => {
+    const hooks = await receiver();
+    const secret = generateWebhookSecret();
+    const app = await start(hooks, {
+      before: (dataDir) => {
+        // 예전 버전의 표와 행을 미리 만들어 둔다.
+        const db = new DatabaseSync(join(dataDir, 'deungyongmun.db'));
+        db.exec(`CREATE TABLE IF NOT EXISTS webhook_targets (id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, owner_key_id TEXT, name TEXT NOT NULL,
+          url TEXT NOT NULL, events TEXT NOT NULL, secret TEXT NOT NULL, provider TEXT NOT NULL DEFAULT 'standard',
+          signing_mode TEXT NOT NULL DEFAULT 'standard', previous_secret TEXT, overlap_until INTEGER, enabled INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL, expires_at INTEGER, verified_at INTEGER)`);
+        const insert = db.prepare(
+          'INSERT INTO webhook_targets (id, profile_id, name, url, events, secret, provider, signing_mode, enabled, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        );
+        insert.run(
+          'old-std',
+          'default',
+          '예전 웹훅',
+          hooks.url('/old-std'),
+          '["document.created"]',
+          secret,
+          'standard',
+          'standard',
+          1,
+          '2026-12-08T00:00:00.000Z',
+        );
+        insert.run(
+          'old-paseo',
+          'default',
+          '예전 Paseo',
+          hooks.url('/old-paseo'),
+          '["document.created"]',
+          'phk_old',
+          'paseo',
+          'bearer',
+          0,
+          '2026-12-08T00:00:01.000Z',
+        );
+        db.close();
+      },
+    });
+    try {
+      const list = (await (await app.call('GET', '/api/integrations/webhooks')).json()) as { id: string; name: string; enabled: boolean; provider: string }[];
+      assert.deepEqual(list.map((h) => [h.id, h.name, h.enabled, h.provider]).sort(), [
+        ['old-paseo', '예전 Paseo', false, 'paseo'],
+        ['old-std', '예전 웹훅', true, 'standard'],
+      ]);
+      await app.call('POST', '/api/editor/resumes', { title: '업그레이드 확인' });
+      await app.deliver();
+      const hit = hooks.at('/old-std').at(-1) as Hit;
+      assert.ok(hit, 'the old webhook still receives events without a new test');
+      assert.ok(verifyStandardWebhook({ headers: hit.headers as Record<string, string>, body: hit.body, secret }), 'with its old secret');
+      assert.equal(hooks.at('/old-paseo').length, 0, 'a disabled one stays paused');
+    } finally {
+      await app.close();
+      await hooks.close();
+    }
+  });
+
+  test('OAuth: the SDK client discovers, registers, and the owner approves a profile on the consent page', async () => {
+    const hooks = await receiver();
+    const app = await start(hooks, { withOAuth: true });
+    try {
+      const callback = 'http://127.0.0.1:47321/callback';
+      const state: Record<string, unknown> = {};
+      const provider: OAuthClientProvider = {
+        redirectUrl: callback,
+        clientMetadata: {
+          client_name: '테스트 연결',
+          redirect_uris: [callback],
+          grant_types: ['authorization_code', 'refresh_token'],
+          response_types: ['code'],
+          token_endpoint_auth_method: 'none',
+        },
+        clientInformation: () => state.client as never,
+        saveClientInformation: (c) => void (state.client = c),
+        tokens: () => state.tokens as never,
+        saveTokens: (t) => void (state.tokens = t),
+        redirectToAuthorization: (url) => void (state.authUrl = url),
+        saveCodeVerifier: (v) => void (state.verifier = v),
+        codeVerifier: () => state.verifier as string,
+      };
+      assert.equal(await auth(provider, { serverUrl: `${app.base}/mcp`, scope: 'deungyongmun offline_access' }), 'REDIRECT');
+      const authorize = await fetch(state.authUrl as URL, { redirect: 'manual' });
+      assert.equal(authorize.status, 303);
+      const consentPath = new URL(authorize.headers.get('location') ?? '').pathname + new URL(authorize.headers.get('location') ?? '').search;
+      const page = await app.call('GET', consentPath);
+      const html = await page.text();
+      assert.match(html, /테스트 연결/);
+      assert.doesNotMatch(page.headers.get('content-security-policy') ?? '', /form-action/);
+      const nonce = /name="nonce" value="([^"]+)"/.exec(html)?.[1] ?? '';
+      const request = /name="request" value="([^"]+)"/.exec(html)?.[1] ?? '';
+
+      const forged = await fetch(`${app.base}/oauth/consent`, {
+        method: 'POST',
+        redirect: 'manual',
+        headers: { 'content-type': 'application/x-www-form-urlencoded', Origin: app.base, cookie: `dym_session=${app.jar.get('dym_session')}` },
+        body: new URLSearchParams({ request, nonce, decision: 'allow' }),
+      });
+      assert.notEqual(forged.status, 303, 'without the approval cookie and profile it is refused');
+
+      const approved = await app.call('POST', '/oauth/consent', new URLSearchParams({ request, nonce, decision: 'allow' }).toString(), {
+        'content-type': 'application/x-www-form-urlencoded',
+      });
+      assert.equal(approved.status, 303);
+      const code = new URL(approved.headers.get('location') ?? '').searchParams.get('code') ?? '';
+      assert.equal(await auth(provider, { serverUrl: `${app.base}/mcp`, authorizationCode: code }), 'AUTHORIZED');
+      assert.match((state.tokens as { access_token: string }).access_token, /^dym_at_/);
+
+      const client = new Client({ name: 'oauth', version: '1' });
+      await client.connect(new StreamableHTTPClientTransport(new URL(`${app.base}/mcp`), { authProvider: provider }));
+      assert.ok((await client.listTools()).tools.some((t) => t.name === 'list_resumes'));
+      await client.close();
+
+      const grants = (await (await app.call('GET', '/api/mcp/oauth')).json()) as { grants: { id: string; name: string }[] };
+      assert.equal(grants.grants[0]?.name, '테스트 연결');
+      assert.equal((await app.call('DELETE', `/api/mcp/oauth/${grants.grants[0]?.id}`)).status, 204);
+      const denied = await fetch(`${app.base}/mcp`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${(state.tokens as { access_token: string }).access_token}`, 'content-type': 'application/json' },
+        body: '{}',
+      });
+      assert.equal(denied.status, 401);
+      assert.match(denied.headers.get('www-authenticate') ?? '', /resource_metadata=/);
+    } finally {
+      await app.close();
+      await hooks.close();
+    }
+  });
+});

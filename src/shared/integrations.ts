@@ -22,7 +22,8 @@ export interface DeliverySummary {
   updatedAt: string;
 }
 
-export type WebhookProvider = 'standard' | 'grok' | 'paseo';
+/** 화면에서 추가하는 것은 standard·grok·paseo. bearer·discord는 에이전트가 MCP로 연결한 알림이다. */
+export type WebhookProvider = 'standard' | 'grok' | 'paseo' | 'bearer' | 'discord';
 export type WebhookSigningMode = 'standard' | 'bearer' | 'grok-hmac';
 
 export interface WebhookSummary {
