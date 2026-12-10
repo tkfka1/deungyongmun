@@ -218,8 +218,19 @@ export class JobsRepo {
     this.db.prepare('INSERT INTO job_resumes (job_id, resume_id) VALUES (?, ?)').run(jobId, resumeId);
   }
 
-  /** 공고가 하나뿐일 때 첨부 문서도 해당 공고를 기본으로 연다. */
-  jobTargetForDocument(resumeId: string): string | null {
+  /** 지정한 공고에 연결된 문서인지 확인하고, 공고를 지정하지 않으면 연결에서 추정한다. */
+  jobTargetForDocument(resumeId: string, selectedJobId?: string): string | null {
+    if (selectedJobId !== undefined) {
+      const link = this.db
+        .prepare(`
+          SELECT 1 FROM job_resumes WHERE job_id = ? AND resume_id = ?
+          UNION ALL
+          SELECT 1 FROM job_documents WHERE job_id = ? AND resume_id = ?
+          LIMIT 1
+        `)
+        .get(selectedJobId, resumeId, selectedJobId, resumeId);
+      return link ? selectedJobId : null;
+    }
     const primary = this.jobForResume(resumeId);
     if (primary) return primary;
     const attached = this.db.prepare('SELECT job_id FROM job_documents WHERE resume_id = ? LIMIT 2').all(resumeId) as { job_id: string }[];

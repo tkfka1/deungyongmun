@@ -51,8 +51,8 @@ test('공고 키워드와 연결된 경력을 추천하고 같은 작업본에 �
   await expect(page.getByText('Kotlin과 연결됨 · 사용 기술')).toBeVisible();
   await expect(page.getByRole('checkbox', { name: /운전면허/ })).toHaveCount(0);
   await page.getByRole('button', { name: '이 공고용 이력서 만들기' }).click();
-  await expect(page).toHaveURL(/#\/resume\/[^/]+$/);
-  const resumeId = new URL(page.url()).hash.split('/').at(-1);
+  await expect(page).toHaveURL(new RegExp(`#/resume/[^/?]+\\?job=${job.id}$`));
+  const resumeId = new URL(page.url()).hash.split('?')[0]?.split('/').at(-1);
   const automatic = await (await page.request.get(`/api/resumes/${resumeId}`)).json();
   expect(JSON.stringify(automatic.data.sections)).toContain('새벽 장애 대응');
   expect(JSON.stringify(automatic.data.sections)).not.toContain('운전면허');
@@ -62,7 +62,7 @@ test('공고 키워드와 연결된 경력을 추천하고 같은 작업본에 �
   await page.getByRole('button', { name: '이력서에 넣을 문장 검토' }).click();
   await expect(page.getByRole('textbox', { name: '정산 배치' })).toHaveValue('새벽 장애 대응');
   await page.getByRole('button', { name: '검토한 문장 반영' }).click();
-  await expect(page).toHaveURL(new RegExp(`#/resume/${resumeId}$`));
+  await expect(page).toHaveURL(new RegExp(`#/resume/${resumeId}\\?job=${job.id}$`));
   const same = await page.request.post(`/api/jobs/${job.id}/resume`, { data: { careerIds: [project.id] } });
   expect(await same.json()).toEqual({ resumeId });
   const resume = await (await page.request.get(`/api/resumes/${resumeId}`)).json();

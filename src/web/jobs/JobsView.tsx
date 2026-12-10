@@ -17,7 +17,7 @@ import { jobDraft, JobFields, type JobDraft } from './JobFields';
 export interface JobsViewProps {
   /** 주소(#/jobs/<id>)로 고른 공고 */
   selectedId: string | null;
-  onResume: (resumeId: string) => void;
+  onResume: (resumeId: string, jobId: string) => void;
   /** 「이 공고에 맞춰 이력서 고치기」 → 이력서 화면으로 이동 */
 }
 
@@ -175,7 +175,7 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
           careerDrafts?.map((item) => item.id),
           careerDrafts,
         );
-        onResume(resumeId);
+        onResume(resumeId, jobId);
       },
       (message) => setResumeError({ jobId, message, fromCareer: !!careerDrafts?.length }),
     );
@@ -609,7 +609,7 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
                 documents={showing.documents}
                 tailoredResumeId={showing.tailoredResumeId}
                 onOpen={async (id) => {
-                  if (await confirmDiscard()) onResume(id);
+                  if (await confirmDiscard()) onResume(id, showing.id);
                 }}
                 onChange={(next) => {
                   setDetail((current) => (current?.id === showing.id ? { ...current, ...next } : current));

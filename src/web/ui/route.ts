@@ -9,26 +9,32 @@ export interface Route {
   page: Page;
   /** 화면 안의 하위 주소 (예: 공고 id) */
   sub: string | null;
+  jobId?: string;
 }
 
 export function parseRoute(hash: string): Route {
-  const [first, ...rest] = hash.replace(/^#\/?/, '').split('/');
+  const [path, query] = hash.replace(/^#\/?/, '').split('?', 2);
+  const [first, ...rest] = path!.split('/');
   const page = PAGES.includes(first as Page) ? (first as Page) : 'home';
   const sub = rest.length && rest[0] ? decodeURIComponent(rest.join('/')) : null;
   if (page === 'profile' && sub) {
     if (sub === 'career') return { page, sub: null };
     return { page: 'resume', sub: sub === 'import' ? sub : `edit/${sub}` };
   }
-  return { page, sub };
+  const jobId = page === 'resume' && sub ? new URLSearchParams(query).get('job') : null;
+  return jobId ? { page, sub, jobId } : { page, sub };
 }
 
-export function href(page: Page, sub?: string | null) {
-  if (page === 'resume' && sub?.startsWith('edit/')) return `#/resume/edit/${encodeURIComponent(sub.slice(5))}`;
-  return `#/${page}${sub ? `/${encodeURIComponent(sub)}` : ''}`;
+export function href(page: Page, sub?: string | null, jobId?: string | null) {
+  const path =
+    page === 'resume' && sub?.startsWith('edit/')
+      ? `#/resume/edit/${encodeURIComponent(sub.slice(5))}`
+      : `#/${page}${sub ? `/${encodeURIComponent(sub)}` : ''}`;
+  return page === 'resume' && sub && jobId ? `${path}?job=${encodeURIComponent(jobId)}` : path;
 }
 
-export function go(page: Page, sub?: string | null, { replace = false } = {}) {
-  const next = href(page, sub);
+export function go(page: Page, sub?: string | null, { replace = false, jobId }: { replace?: boolean; jobId?: string } = {}) {
+  const next = href(page, sub, jobId);
   if (replace) window.location.replace(next);
   else window.location.hash = next;
 }

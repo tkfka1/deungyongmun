@@ -285,7 +285,7 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
       });
 
       app.get('/resume-target/:resumeId', (c) => {
-        const jobId = repo.jobTargetForDocument(c.req.param('resumeId'));
+        const jobId = repo.jobTargetForDocument(c.req.param('resumeId'), c.req.query('jobId'));
         return c.json(jobId ? repo.get(jobId) : null);
       });
 

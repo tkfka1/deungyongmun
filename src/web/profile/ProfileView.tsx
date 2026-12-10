@@ -30,11 +30,12 @@ function formatTime(iso: string): string {
 interface Props {
   /** undefined: 다른 화면이 보이는 중 (상태만 유지), null: 목록, 'import': 가져오기, 그 밖: 편집할 이력서 id */
   sub: string | null | undefined;
+  jobId?: string;
   /** 머리글 경로에 보일 이름 */
   onTitle: (title: string | null) => void;
 }
 
-export function ProfileView({ sub, onTitle }: Props) {
+export function ProfileView({ sub, jobId, onTitle }: Props) {
   const dialogs = useDialogs();
   const [list, setList] = useState<ResumeSummary[]>([]);
   const [types, setTypes] = useState<string[]>([RESUME_TYPE]);
@@ -492,7 +493,7 @@ export function ProfileView({ sub, onTitle }: Props) {
                 이력서 목록
               </a>
               {selected && draft && (
-                <a className="hk-btn" href={href('resume', selected)}>
+                <a className="hk-btn" href={href('resume', selected, jobId)}>
                   다듬기
                 </a>
               )}

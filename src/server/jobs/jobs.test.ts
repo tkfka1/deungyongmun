@@ -428,6 +428,7 @@ describe('http: /api/jobs', () => {
     assert.equal((await (await req(`/resume-target/${letter.id}`)).json()).id, first.id);
     assert.equal((await put(second.id, letter.id)).status, 200);
     assert.equal(await (await req(`/resume-target/${letter.id}`)).json(), null);
+    assert.equal((await (await req(`/resume-target/${letter.id}?jobId=${second.id}`)).json()).id, second.id);
 
     assert.equal((await put(first.id, opening.id)).status, 200);
     const linked = await (await put(first.id, opening.id, true)).json();
@@ -447,6 +448,7 @@ describe('http: /api/jobs', () => {
     assert.equal((await put(second.id, opening.id, true)).status, 409);
     assert.equal((await put(second.id, opening.id)).status, 200);
     assert.equal((await (await req(`/resume-target/${opening.id}`)).json()).id, first.id, 'primary takes precedence over attachments');
+    assert.equal((await (await req(`/resume-target/${opening.id}?jobId=${second.id}`)).json()).id, second.id, 'explicit attachment takes precedence');
     const reopened = await req(`/${first.id}/resume`, { method: 'POST', body: {} });
     assert.equal(reopened.status, 200);
     assert.equal((await reopened.json()).resumeId, opening.id);
@@ -457,6 +459,7 @@ describe('http: /api/jobs', () => {
     assert.equal((await detached.json()).tailoredResumeId, null);
     assert.equal(store.getResume(opening.id)?.title, opening.title);
     assert.equal((await (await req(`/resume-target/${opening.id}`)).json()).id, second.id);
+    assert.equal(await (await req(`/resume-target/${opening.id}?jobId=${first.id}`)).json(), null, 'unlinked requests do not fall back');
   });
 
   test('starts a new tailored resume from a general resume instead of another posting’s documents', async () => {

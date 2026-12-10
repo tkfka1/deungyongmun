@@ -92,6 +92,9 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
             : undefined;
   const resumeWorkbench = route.page === 'resume' && resumeEditorSub === undefined;
   const requestedDocument = resumeWorkbench ? route.sub : null;
+  const requestedJob = requestedDocument ? (route.jobId ?? null) : null;
+  const matchingDocument = ws.loadedDocument?.id === requestedDocument && ws.loadedDocument.jobId === requestedJob;
+  const documentError = ws.documentError?.id === requestedDocument && ws.documentError.jobId === requestedJob ? ws.documentError.message : null;
 
   useEffect(() => {
     api
@@ -116,18 +119,18 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
   useEffect(() => {
     if (!resumeWorkbench && route.page !== 'home') return;
     let active = true;
-    if (requestedDocument) void selectResume(requestedDocument);
+    if (requestedDocument) void selectResume(requestedDocument, requestedJob);
     void reloadList()
       .then((rs) => {
         if (!active || requestedDocument) return;
         const keep = record && rs.some((r) => r.id === record.id) ? record.id : (rs.find((r) => r.documentType === '이력서') ?? rs[0])?.id;
-        if (keep) void selectResume(keep);
+        if (keep) void selectResume(keep, null);
       })
       .catch((err: Error) => active && setError(err.message));
     return () => {
       active = false;
     };
-  }, [route.page, requestedDocument, resumeWorkbench, reloadList, selectResume, setError]);
+  }, [route.page, requestedDocument, requestedJob, resumeWorkbench, reloadList, selectResume, setError]);
 
   useEffect(() => {
     document.title = `${TITLES[route.page]} · 登龍門`;
@@ -170,12 +173,12 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
 
       {resumeWorkbench && (
         <main id="main" className="dym-page">
-          {requestedDocument && record?.id !== requestedDocument ? (
+          {requestedDocument && !matchingDocument ? (
             <div className="hk-stack">
               <h1>이력서</h1>
-              {ws.documentError?.id === requestedDocument ? (
+              {documentError ? (
                 <>
-                  <p role="alert">{ws.documentError.message}</p>
+                  <p role="alert">{documentError}</p>
                   <a className="hk-btn" href={href('resume', 'list')}>
                     이력서 목록
                   </a>
@@ -200,9 +203,9 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
       {route.page === 'jobs' && (
         <JobsView
           selectedId={route.sub}
-          onResume={(id) => {
+          onResume={(id, jobId) => {
             ws.restoreJob();
-            go('resume', id);
+            go('resume', id, { jobId });
           }}
         />
       )}
@@ -210,7 +213,7 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
       {route.page === 'tracker' && <TrackerView />}
 
       {/* 편집 중인 내용이 화면 이동으로 사라지지 않도록 항상 띄워 두고 숨긴다. */}
-      <ProfileView sub={resumeEditorSub} onTitle={() => undefined} />
+      <ProfileView sub={resumeEditorSub} jobId={route.jobId} onTitle={() => undefined} />
       {route.page === 'profile' && <CareerNotes />}
 
       {route.page === 'settings' && (

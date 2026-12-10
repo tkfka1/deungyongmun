@@ -38,3 +38,15 @@ test('job draft uses Kiro, sends the supplied image and leaves unknown fields bl
   assert.match(result.warning, /캡처나 공고 본문/);
   await assert.rejects(importJob(ai, { image: { mimeType: 'image/png', data: 'abcd' } }, signal), (err) => err instanceof JobImportError && err.status === 400);
 });
+
+test('job import explains Kiro monthly quota without copying provider diagnostics', async () => {
+  const ai = {
+    complete: async () => {
+      throw new Error("You've reached your monthly usage limit. Please return next month to continue building. Request ID: provider-internal");
+    },
+  };
+  await assert.rejects(importJob(ai, { text: 'Kotlin 개발자' }, new AbortController().signal), {
+    status: 429,
+    message: 'Kiro 월간 사용량 한도에 도달했습니다. 지금은 직접 입력으로 공고를 등록할 수 있습니다.',
+  });
+});

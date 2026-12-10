@@ -102,7 +102,8 @@ export const jobsApi = {
   openResume: (id: string, careerIds?: string[], careerDrafts?: CareerResumeSelection[]) =>
     request<{ resumeId: string }>(`/api/jobs/${enc(id)}/resume`, { method: 'POST', body: JSON.stringify({ careerIds, careerDrafts }) }),
   careerRecommendations: (id: string) => request<CareerRecommendation[]>(`/api/jobs/${enc(id)}/career-recommendations`),
-  resumeTarget: (resumeId: string) => request<JobPosting | null>(`/api/jobs/resume-target/${enc(resumeId)}`),
+  resumeTarget: (resumeId: string, jobId: string | null) =>
+    request<JobPosting | null>(`/api/jobs/resume-target/${enc(resumeId)}${jobId ? `?jobId=${enc(jobId)}` : ''}`),
   list(filter: JobListFilter, q: string, sort: 'recent' | 'fit') {
     const params = new URLSearchParams();
     // 전체는 숨김을 빼는 기본 목록. 숨김만 보려면 status=hidden.

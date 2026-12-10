@@ -11,34 +11,46 @@ export interface Checked {
   comment: string;
 }
 
+interface DocumentRequest {
+  id: string;
+  jobId: string | null;
+}
+
 export function useWorkspace() {
   const [list, setList] = useState<ResumeSummary[] | null>(null);
   const [record, setRecord] = useState<ResumeDetails | null>(null);
-  const [documentError, setDocumentError] = useState<{ id: string; message: string } | null>(null);
+  const [loadedDocument, setLoadedDocument] = useState<DocumentRequest | null>(null);
+  const [documentError, setDocumentError] = useState<(DocumentRequest & { message: string }) | null>(null);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [target, setTarget] = useState<{ resumeId: string; job: JobSummary } | null>(null);
-  const [dismissedResume, setDismissedResume] = useState<string | null>(null);
+  const [dismissed, setDismissed] = useState<{ resumeId: string; jobId: string } | null>(null);
   const recordId = record?.id ?? null;
-  const job = target && target.resumeId === recordId && dismissedResume !== recordId ? target.job : null;
+  const job = target?.resumeId === recordId && (dismissed?.resumeId !== recordId || dismissed?.jobId !== target.job.id) ? target.job : null;
   const jobId = job?.id ?? null;
   const [providers, setProviders] = useState<ProviderView[]>([]);
   const resumeIdRef = useRef<string | null>(null);
+  const requestRef = useRef<DocumentRequest | null>(null);
   const loadVersion = useRef(0);
 
   const fail = useCallback((e: unknown) => setError((e as Error).message), []);
 
-  const loadResume = useCallback(async (id: string) => {
+  const loadResume = useCallback(async (id: string, requestedJob?: string | null) => {
     const version = ++loadVersion.current;
+    const previous = requestRef.current;
+    const jobId = requestedJob === undefined && previous?.id === id ? previous.jobId : (requestedJob ?? null);
+    const request = { id, jobId };
+    requestRef.current = request;
     resumeIdRef.current = id;
     setDocumentError(null);
     try {
-      const [r, a, t, job] = await Promise.all([api.resume(id), api.annotations(id), aiApi.thread(id), jobsApi.resumeTarget(id)]);
+      const [r, a, t, job] = await Promise.all([api.resume(id), api.annotations(id), aiApi.thread(id), jobsApi.resumeTarget(id, jobId)]);
       if (loadVersion.current !== version) return;
       setRecord(r);
+      setLoadedDocument(request);
       setTarget(job ? { resumeId: id, job } : null);
       setAnnotations(a);
       setMessages(t.messages);
@@ -46,12 +58,12 @@ export function useWorkspace() {
       setRunning(t.running);
     } catch (e) {
       if (loadVersion.current !== version) return;
-      setDocumentError({ id, message: (e as Error).message });
+      setDocumentError({ ...request, message: (e as Error).message });
       throw e;
     }
   }, []);
 
-  const selectResume = useCallback((id: string) => loadResume(id).catch(fail), [loadResume, fail]);
+  const selectResume = useCallback((id: string, jobId?: string | null) => loadResume(id, jobId).catch(fail), [loadResume, fail]);
 
   const reloadList = useCallback(async () => {
     const rs = await api.resumes();
@@ -203,6 +215,7 @@ export function useWorkspace() {
   return {
     list,
     record,
+    loadedDocument,
     documentError,
     items,
     annotations,
@@ -214,8 +227,8 @@ export function useWorkspace() {
     error,
     setError,
     job,
-    clearJob: () => setDismissedResume(recordId),
-    restoreJob: () => setDismissedResume(null),
+    clearJob: () => target && setDismissed({ resumeId: target.resumeId, jobId: target.job.id }),
+    restoreJob: () => setDismissed(null),
     providers,
     reloadProviders,
     reloadList,

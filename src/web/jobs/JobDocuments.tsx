@@ -94,7 +94,7 @@ export function JobDocuments({ jobId, documents, tailoredResumeId, onOpen, onCha
                 </span>
                 <a
                   className="hk-list__title"
-                  href={href('resume', document.id)}
+                  href={href('resume', document.id, jobId)}
                   onClick={(event) => {
                     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                     event.preventDefault();

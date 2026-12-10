@@ -28,7 +28,7 @@ function readImage(input: unknown): PromptImage | undefined {
 export class JobImportError extends Error {
   constructor(
     message: string,
-    readonly status: 400 | 422 | 502,
+    readonly status: 400 | 422 | 429 | 502,
   ) {
     super(message);
   }
@@ -66,6 +66,9 @@ export async function importJob(ai: AiService, body: Record<string, unknown>, si
     }));
   } catch (err) {
     const message = (err as Error).message;
+    if (/monthly usage limit/i.test(message)) {
+      throw new JobImportError('Kiro 월간 사용량 한도에 도달했습니다. 지금은 직접 입력으로 공고를 등록할 수 있습니다.', 429);
+    }
     if (message.includes('캡처를 읽을 수 없습니다')) throw new JobImportError(message, 422);
     throw new JobImportError('Kiro가 공고를 정리하지 못했습니다. 설정에서 Kiro 연결을 확인하거나 직접 입력해 주세요.', 502);
   }

@@ -184,7 +184,7 @@ test.describe('공고', () => {
     await expect(jobLinks(page)).toContainText('서류 1개');
     await jobLinks(page).click();
     await link.click();
-    await expect(page).toHaveURL(new RegExp(`#/resume/${resume.id}$`));
+    await expect(page).toHaveURL(new RegExp(`#/resume/${resume.id}\\?job=`));
     await expect(page.getByRole('button', { name: '공고 선택 해제' })).toBeVisible();
 
     await page.goto(jobUrl);
@@ -194,6 +194,30 @@ test.describe('공고', () => {
     expect((await page.request.get(`/api/resumes/${resume.id}`)).status()).toBe(200);
     await closeModal(app);
     await expect(jobLinks(page)).toContainText('서류 없음');
+  });
+
+  test('공유 문서를 열 때 누른 공고를 편집 화면과 새로고침 후에도 유지한다', async ({ app, page }) => {
+    const [resume] = await (await page.request.get('/api/resumes')).json();
+    const jobs = [];
+    for (const company of ['첫 회사', '둘째 회사']) {
+      const job = await page.request.post('/api/jobs', { data: { company, title: '플랫폼 엔지니어', description: 'Kubernetes' } });
+      await expect(job).toBeOK();
+      const { id } = await job.json();
+      await expect(await page.request.put(`/api/jobs/${id}/documents/${resume.id}`, { data: {} })).toBeOK();
+      jobs.push({ id, company });
+    }
+    for (const { id, company } of jobs) {
+      await app.open(`#/jobs/${id}`);
+      const section = page.getByRole('region', { name: '지원 서류' });
+      await section.getByRole('link', { name: resume.title, exact: true }).click();
+      const target = page.getByRole('link', { name: `${company} 플랫폼 엔지니어 공고`, exact: true });
+      await expect(target).toHaveAttribute('href', `#/jobs/${id}`);
+      await page.reload();
+      await expect(target).toBeVisible();
+      await page.getByRole('link', { name: '내용 편집', exact: true }).click();
+      await page.getByRole('link', { name: '다듬기', exact: true }).click();
+      await expect(target).toBeVisible();
+    }
   });
 
   test('삭제는 확인을 받는다', async ({ app, page }) => {

@@ -267,7 +267,7 @@ export function ResumeView({ ws, onClearJob }: { ws: Workspace; onClearJob: () =
         </div>
         <div className="hk-page-header__actions">
           {record && (
-            <a className="hk-btn" href={href('resume', `edit/${record.id}`)}>
+            <a className="hk-btn" href={href('resume', `edit/${record.id}`, ws.loadedDocument?.jobId)}>
               내용 편집
             </a>
           )}
