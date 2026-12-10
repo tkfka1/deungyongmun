@@ -2,7 +2,7 @@
 import { Hono } from 'hono';
 import type { DatabaseSync } from 'node:sqlite';
 import type { JobPosting } from '../../shared/job.js';
-import type { Resume } from '../../shared/resume.js';
+import type { Resume, ResumeRecord } from '../../shared/resume.js';
 import { sampleResume } from '../../shared/sample.js';
 import { profileGraph } from '../career/graph.js';
 import { addCareerItems } from '../career/resume.js';
@@ -12,7 +12,7 @@ import { emptyResume } from '../profile/importer.js';
 import { recommendCareer } from './career.js';
 import { importJob, JobImportError } from './import.js';
 import { scoreFit, type FitResult } from './fit.js';
-import { APPLICATION_STATUSES, JobsRepo, migrateJobs, type Application, type ApplicationStatus } from './repo.js';
+import { APPLICATION_STATUSES, JobsRepo, migrateJobs, type Application, type ApplicationStatus, type JobPatch } from './repo.js';
 import { fetchWantedListings, WantedBlockedError, type FetchLike } from './wanted.js';
 
 export interface JobsModuleOptions {
@@ -24,6 +24,7 @@ export interface JobsModuleOptions {
 
 const STATUSES: JobPosting['status'][] = ['new', 'saved', 'hidden'];
 const LIMITS = { company: 200, title: 300, url: 2000, location: 200, experience: 200, description: 50_000, keyword: 50, note: 5000, nextStep: 500 };
+const DUPLICATE_JOB = '이미 등록된 공고입니다.';
 
 type Body = Record<string, unknown>;
 
@@ -73,17 +74,19 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
       const now = opts.now ?? (() => new Date());
       const fetchFn: FetchLike = opts.fetch ?? ((url, init) => fetch(url, init));
 
-      /** 가장 최근에 고친 이력서 */
-      const latestResume = (): { id: string; data: Resume } | null => {
-        const first = ctx.store.listResumes().find((record) => record.documentType === ctx.store.defaultDocumentType());
-        const r = first ? ctx.store.getResume(first.id) : null;
-        return r ? { id: r.id, data: r.data } : null;
+      const generalResume = (excludedData: string | null = null): ResumeRecord | null => {
+        const id = repo.generalResumeId(ctx.store.defaultDocumentType(), excludedData);
+        return id ? ctx.store.getResume(id) : null;
       };
-      const fitOf = (job: Pick<JobPosting, 'title' | 'experience' | 'description'>, resume = latestResume()): FitResult | null =>
+      const resumeForFit = (jobId: string, fallback = generalResume()): ResumeRecord | null => {
+        const primaryId = repo.resumeForJob(jobId);
+        return primaryId ? (ctx.store.getResume(primaryId) ?? fallback) : fallback;
+      };
+      const fitOf = (job: Pick<JobPosting, 'title' | 'experience' | 'description'>, resume: { data: Resume } | null): FitResult | null =>
         resume ? scoreFit(job, resume.data, now()) : null;
       const jobDocuments = (job: JobPosting) => {
         const tailoredResumeId = repo.resumeForJob(job.id);
-        const resume = tailoredResumeId ? ctx.store.getResume(tailoredResumeId) : latestResume();
+        const resume = tailoredResumeId ? (ctx.store.getResume(tailoredResumeId) ?? generalResume()) : generalResume();
         return {
           tailoredResumeId,
           documents: repo.documentsForJob(job.id).map((record) => ({ ...record, hasSubmissionPdf: ctx.store.hasSubmissionPdf(record.id) })),
@@ -218,7 +221,7 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
           return c.json({ error: message, blocked: err instanceof WantedBlockedError, added: 0, skipped: 0, errors: [message] }, 502);
         }
 
-        const resume = latestResume();
+        const resume = generalResume();
         let added = 0;
         let skipped = 0;
         for (const item of result.listings) {
@@ -233,11 +236,11 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
       });
 
       app.post('/rescore', (c) => {
-        const resume = latestResume();
-        if (!resume) return c.json({ error: '비교할 이력서가 없습니다.' }, 400);
-        const jobs = repo.all();
-        for (const j of jobs) repo.setScore(j.id, fitOf(j, resume)!.score);
-        return c.json({ rescored: jobs.length, resumeId: resume.id });
+        const fallback = generalResume();
+        const scores = repo.all().map((job) => ({ id: job.id, score: fitOf(job, resumeForFit(job.id, fallback))?.score ?? null }));
+        if (!fallback && scores.every((job) => job.score === null)) return c.json({ error: '비교할 이력서가 없습니다.' }, 400);
+        for (const { id, score } of scores) repo.setScore(id, score);
+        return c.json({ rescored: scores.length, resumeId: fallback?.id ?? null });
       });
 
       app.post('/import', async (c) => {
@@ -275,8 +278,8 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
           experience: f.experience || null,
           description: f.description,
         };
-        const outcome = repo.insert({ ...draft, fitScore: fitOf(draft)?.score ?? null });
-        if (outcome.kind === 'duplicate') return c.json({ error: '같은 회사의 같은 공고가 이미 있습니다.', job: outcome.existing }, 409);
+        const outcome = repo.insert({ ...draft, fitScore: fitOf(draft, generalResume())?.score ?? null });
+        if (outcome.kind === 'duplicate') return c.json({ error: DUPLICATE_JOB, job: outcome.existing }, 409);
         ctx.publish?.('job.created', { id: outcome.job.id });
         return c.json(outcome.job, 201);
       });
@@ -308,16 +311,25 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
         } else {
           changed = repo.resumeForJob(jobId) !== documentId && repo.attachDocument(jobId, documentId);
         }
-        if (changed) ctx.publish?.('job.updated', { id: jobId });
-        return c.json(jobDocuments(job));
+        const documents = jobDocuments(job);
+        if (changed) {
+          repo.setScore(jobId, documents.fit?.score ?? null);
+          ctx.publish?.('job.updated', { id: jobId });
+        }
+        return c.json(documents);
       });
 
       app.delete('/:id/documents/:documentId', (c) => {
         const { id: jobId, documentId } = c.req.param();
         const job = repo.get(jobId);
         if (!job) return c.json({ error: '공고를 찾을 수 없습니다.' }, 404);
-        if (repo.detachDocument(jobId, documentId)) ctx.publish?.('job.updated', { id: jobId });
-        return c.json(jobDocuments(job));
+        const changed = repo.detachDocument(jobId, documentId);
+        const documents = jobDocuments(job);
+        if (changed) {
+          repo.setScore(jobId, documents.fit?.score ?? null);
+          ctx.publish?.('job.updated', { id: jobId });
+        }
+        return c.json(documents);
       });
 
       app.get('/:id/career-recommendations', (c) => {
@@ -365,22 +377,17 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
             let changed = false;
             if (resume) {
               const updated = addCareerItems(resume.data, reviewedItems);
-              if (JSON.stringify(updated) !== JSON.stringify(resume.data)) changed = !!store.updateResume(existing, resume.title, updated);
+              if (JSON.stringify(updated) !== JSON.stringify(resume.data)) {
+                changed = !!store.updateResume(existing, resume.title, updated);
+                if (changed) repo.setScore(jobId, scoreFit(job, updated, now()).score);
+              }
             }
             db.exec('COMMIT');
             if (changed) ctx.publish?.('document.updated', { id: existing });
             return c.json({ resumeId: existing });
           }
 
-          const source = db
-            .prepare(
-              `SELECT id FROM resumes WHERE document_type = ? AND data <> ?
-             AND NOT EXISTS (SELECT 1 FROM job_resumes WHERE resume_id = resumes.id)
-             AND NOT EXISTS (SELECT 1 FROM job_documents WHERE resume_id = resumes.id)
-             ORDER BY updated_at DESC, id LIMIT 1`,
-            )
-            .get(store.defaultDocumentType(), JSON.stringify(sampleResume)) as { id: string } | undefined;
-          const base = source ? store.getResume(source.id)?.data : undefined;
+          const base = generalResume(JSON.stringify(sampleResume))?.data;
           const profile = base ? null : savedProfile(db);
           const data = base ?? (profile ? starterResume(profile) : emptyResume());
           const title = `${job.company.slice(0, 80)} · ${job.title.slice(0, 110)} 이력서`;
@@ -388,6 +395,7 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
           const records = graph ? recommendCareer(job, graph).flatMap(({ id }) => graph.items.filter((item) => item.id === id)) : reviewedItems;
           const resume = store.createResume(title, records.length ? addCareerItems(data, records) : data);
           repo.linkResume(jobId, resume.id);
+          repo.setScore(jobId, scoreFit(job, resume.data, now()).score);
           db.exec('COMMIT');
           ctx.publish?.('document.created', { id: resume.id });
           return c.json({ resumeId: resume.id }, 201);
@@ -400,25 +408,47 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
       app.get('/:id', (c) => {
         const job = repo.get(c.req.param('id'));
         if (!job) return c.json({ error: '공고를 찾을 수 없습니다.' }, 404);
-        return c.json({ ...job, ...jobDocuments(job), application: repo.findApplicationByJob(job.id) });
+        const documents = jobDocuments(job);
+        return c.json({ ...job, ...documents, fitScore: documents.fit?.score ?? null, application: repo.findApplicationByJob(job.id) });
       });
 
       app.patch('/:id', async (c) => {
         const id = c.req.param('id');
-        const job = repo.get(id);
-        if (!job) return c.json({ error: '공고를 찾을 수 없습니다.' }, 404);
         const body = await readBody(c);
         if (!body) return c.json({ error: 'JSON 본문이 필요합니다.' }, 400);
-        const patch: Partial<Pick<JobPosting, 'status' | 'description' | 'fitScore'>> = {};
+        const job = repo.get(id);
+        if (!job) return c.json({ error: '공고를 찾을 수 없습니다.' }, 404);
+        const patch: JobPatch = {};
         if (body.status !== undefined) {
           if (!STATUSES.includes(body.status as JobPosting['status'])) return c.json({ error: 'status는 new, saved, hidden 중 하나여야 합니다.' }, 400);
           patch.status = body.status as JobPosting['status'];
         }
-        const desc = optText(body, 'description', LIMITS.description);
-        if (desc instanceof Error) return c.json({ error: desc.message }, 400);
-        if (desc !== undefined) {
-          patch.description = desc ?? '';
-          patch.fitScore = fitOf({ ...job, description: patch.description })?.score ?? null;
+        for (const [key, label] of [
+          ['company', '회사명'],
+          ['title', '공고명'],
+          ['description', '공고 본문'],
+        ] as const) {
+          const value = optText(body, key, LIMITS[key]);
+          if (value instanceof Error) return c.json({ error: value.message }, 400);
+          if (value === undefined) continue;
+          if (key !== 'description' && !value) return c.json({ error: `${label}을 입력해 주세요.` }, 400);
+          if (value !== job[key]) patch[key] = value ?? '';
+        }
+        for (const key of ['url', 'location', 'experience'] as const) {
+          const value = optText(body, key, LIMITS[key]);
+          if (value instanceof Error) return c.json({ error: value.message }, 400);
+          if (value === undefined) continue;
+          const normalized = key === 'url' ? safeUrl(value) : value || null;
+          if (normalized instanceof Error) return c.json({ error: normalized.message }, 400);
+          if (normalized !== job[key]) patch[key] = normalized;
+        }
+        const edited = { ...job, ...patch };
+        if (patch.company !== undefined || patch.title !== undefined || patch.url !== undefined) {
+          const duplicate = repo.findDuplicate(edited, id);
+          if (duplicate) return c.json({ error: DUPLICATE_JOB, job: duplicate }, 409);
+        }
+        if (patch.description !== undefined || patch.title !== undefined || patch.experience !== undefined) {
+          patch.fitScore = fitOf(edited, resumeForFit(id))?.score ?? null;
         }
         const updated = repo.update(id, patch);
         if (updated && Object.keys(patch).length) ctx.publish?.('job.updated', { id });

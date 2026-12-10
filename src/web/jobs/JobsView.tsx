@@ -8,10 +8,11 @@ import { toast, withHk } from '../ui/hk';
 import { Match } from '../ui/browse';
 import { ErrorBanner } from '../ui/parts';
 import { go, href } from '../ui/route';
-import { errorMessage, jobsApi, type JobDetail, type JobListFilter } from './api';
+import { errorMessage, JobsApiError, jobsApi, type JobDetail, type JobListFilter, type JobListItem } from './api';
 import { CareerRecommendations } from './CareerRecommendations';
 import { encodeJobCapture } from './jobCapture';
 import { JobDocuments } from './JobDocuments';
+import { jobDraft, JobFields, type JobDraft } from './JobFields';
 
 export interface JobsViewProps {
   /** 주소(#/jobs/<id>)로 고른 공고 */
@@ -33,21 +34,16 @@ const STATUS_LABEL: Record<JobPosting['status'], string> = {
   hidden: '숨김',
 };
 
-interface Draft {
-  company: string;
-  title: string;
-  location: string;
-  experience: string;
-  url: string;
-  description: string;
-}
-
-const EMPTY_DRAFT: Draft = { company: '', title: '', location: '', experience: '', url: '', description: '' };
-
 function sourceLabel(source: string): string {
   if (source === 'wanted') return '원티드';
-  if (source === 'manual') return '직접 추가';
+  if (source === 'manual') return '';
   return source;
+}
+
+function splitJobInput(input: string): { url: string; text: string } {
+  const lines = input.trim().split(/\r?\n/);
+  const first = lines[0]?.trim() ?? '';
+  return /^https?:\/\/[^\s]+$/i.test(first) ? { url: first, text: lines.slice(1).join('\n').trim() } : { url: '', text: input.trim() };
 }
 
 function parseYears(raw: string): number | undefined {
@@ -68,13 +64,15 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
   const [sort, setSort] = useState<'recent' | 'fit'>('recent');
   const [qInput, setQInput] = useState('');
   const [q, setQ] = useState('');
-  const [jobs, setJobs] = useState<JobPosting[] | null>(null);
+  const [jobs, setJobs] = useState<JobListItem[] | null>(null);
   const [detail, setDetail] = useState<JobDetail | null>(null);
-  const [desc, setDesc] = useState('');
+  const [editDraft, setEditDraft] = useState<JobDraft | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
   const [dialog, setDialog] = useState<'collect' | 'add' | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
-  const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
+  const [existingJobId, setExistingJobId] = useState<string>();
+  const [draft, setDraft] = useState(jobDraft);
   const [importMode, setImportMode] = useState<'source' | 'review'>('source');
   const [importText, setImportText] = useState('');
   const [capture, setCapture] = useState<File | null>(null);
@@ -84,9 +82,9 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
   const [resumeError, setResumeError] = useState<{ jobId: string; message: string; fromCareer: boolean } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [listTick, setListTick] = useState(0);
-  const [detailTick, setDetailTick] = useState(0);
   const detailRef = useRef<HTMLDivElement>(null);
   const modalRef = useRef<HTMLDialogElement>(null);
+  const importInput = useRef<HTMLTextAreaElement>(null);
 
   // 주소에 공고 id가 있으면 상세 모달을 연다.
   useEffect(() => {
@@ -101,6 +99,7 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
     return () => clearTimeout(t);
   }, [qInput]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 공고가 바뀌면 같은 조건으로 목록을 다시 읽는다.
   useEffect(() => {
     let cancel = false;
     jobsApi
@@ -113,6 +112,8 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
   }, [filter, q, sort, listTick]);
 
   useEffect(() => {
+    setEditDraft(null);
+    setDetailError(null);
     if (!selectedId) {
       setDetail(null);
       return;
@@ -123,7 +124,6 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
       .then((row) => {
         if (cancel) return;
         setDetail(row);
-        setDesc(row.description);
       })
       .catch((err) => {
         if (cancel) return;
@@ -133,26 +133,32 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
     return () => {
       cancel = true;
     };
-  }, [selectedId, detailTick]);
+  }, [selectedId]);
 
   const showing = detail && detail.id === selectedId ? detail : null;
-  const descDirty = !!showing && desc !== showing.description;
+  const showingId = showing?.id;
+  const originalDraft = jobDraft(showing ?? undefined);
+  const edits = editDraft ? Object.entries(editDraft).filter(([key, value]) => value.trim() !== originalDraft[key as keyof JobDraft]) : [];
+
+  useEffect(() => {
+    if (dialog === 'add' && importMode === 'source') importInput.current?.focus();
+  }, [dialog, importMode]);
 
   // 상세의 「더 보기」 메뉴는 공고를 고를 때마다 새로 생긴다.
   useEffect(() => {
-    if (showing && detailRef.current) {
+    if (showingId && detailRef.current) {
       const el = detailRef.current;
       withHk((hk) => hk.initMenus(el));
     }
-  }, [showing?.id]);
+  }, [showingId]);
 
-  async function run(name: string, work: () => Promise<void>, onError: (m: string) => void = setError) {
+  async function run(name: string, work: () => Promise<void>, onError: (message: string, cause: unknown) => void = setError) {
     setBusy(name);
     setError(null);
     try {
       await work();
     } catch (err) {
-      onError(errorMessage(err));
+      onError(errorMessage(err), err);
     } finally {
       setBusy(null);
     }
@@ -163,6 +169,7 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
     void run(
       'resume',
       async () => {
+        if (!(await confirmDiscard())) return;
         const { resumeId } = await jobsApi.openResume(
           jobId,
           careerDrafts?.map((item) => item.id),
@@ -176,14 +183,19 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
 
   function openDialog(kind: 'collect' | 'add') {
     setDialogError(null);
+    setExistingJobId(undefined);
     if (kind === 'add') {
-      setImportMode('source');
-      setImportText('');
-      setCapture(null);
-      setImportWarning('');
-      setDraft(EMPTY_DRAFT);
+      resetImport();
     }
     setDialog(kind);
+  }
+
+  function resetImport() {
+    setImportMode('source');
+    setImportText('');
+    setCapture(null);
+    setImportWarning('');
+    setDraft(jobDraft());
   }
 
   function closeImport() {
@@ -198,8 +210,8 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
 
   async function onImport(e: FormEvent) {
     e.preventDefault();
-    const input = importText.trim();
-    if (!input && !capture) {
+    const { url, text } = splitJobInput(importText);
+    if (!url && !text && !capture) {
       setDialogError('공고 링크, 캡처 또는 텍스트를 넣어 주세요.');
       return;
     }
@@ -207,10 +219,10 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
     importRequest.current = controller;
     setBusy('import');
     setDialogError(null);
+    setExistingJobId(undefined);
     try {
       const image = capture ? await encodeJobCapture(capture) : undefined;
-      const isLink = /^https?:\/\/[^\s]+$/i.test(input);
-      const { warning, ...draft } = await jobsApi.importJob({ url: isLink ? input : undefined, text: isLink ? undefined : input, image }, controller.signal);
+      const { warning, ...draft } = await jobsApi.importJob({ url: url || undefined, text: text || undefined, image }, controller.signal);
       if (!controller.signal.aborted) {
         setDraft(draft);
         setImportWarning(warning);
@@ -247,8 +259,10 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
     );
   }
 
-  function onCreate(e: FormEvent) {
+  function onCreate(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    setExistingJobId(undefined);
+    const addNext = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'secondary';
     const company = draft.company.trim();
     const title = draft.title.trim();
     const description = draft.description.trim();
@@ -272,13 +286,19 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
           experience: draft.experience.trim() || undefined,
           url: url || undefined,
         });
-        setDraft(EMPTY_DRAFT);
-        setDialog(null);
-        go('jobs', job.id);
+        if (addNext) {
+          resetImport();
+        } else {
+          setDialog(null);
+          go('jobs', job.id);
+        }
         toast('공고를 추가했습니다.');
         setListTick((n) => n + 1);
       },
-      setDialogError,
+      (message, cause) => {
+        setDialogError(message);
+        if (cause instanceof JobsApiError) setExistingJobId(cause.existingJobId);
+      },
     );
   }
 
@@ -287,41 +307,56 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
       const result = await jobsApi.rescore();
       toast(`이력서 기준으로 ${result.rescored}건의 적합도를 다시 계산했습니다.`);
       setListTick((n) => n + 1);
-      setDetailTick((n) => n + 1);
     });
   }
 
   function setStatus(status: JobPosting['status']) {
     if (!showing) return;
-    void run('status', async () => {
-      const updated = await jobsApi.patch(showing.id, { status });
-      setDetail({ ...showing, ...updated });
-      setListTick((n) => n + 1);
-    });
+    void run(
+      'status',
+      async () => {
+        const updated = await jobsApi.patch(showing.id, { status });
+        setDetail((current) => (current?.id === showing.id ? { ...current, ...updated } : current));
+        setListTick((n) => n + 1);
+      },
+      setDetailError,
+    );
   }
 
-  function saveDescription() {
-    if (!showing) return;
-    void run('desc', async () => {
-      await jobsApi.patch(showing.id, { description: desc });
-      const full = await jobsApi.get(showing.id);
-      setDetail(full);
-      setDesc(full.description);
-      setListTick((n) => n + 1);
-      toast('본문을 저장하고 적합도를 다시 계산했습니다.');
-    });
+  function saveDetails(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!showing || !editDraft || !edits.length || busy) return;
+    setDetailError(null);
+    if (!editDraft.company.trim() || !editDraft.title.trim()) {
+      setDetailError('회사명과 공고명을 입력해 주세요.');
+      return;
+    }
+    void run(
+      'edit',
+      async () => {
+        const changes = Object.fromEntries(edits.map(([key, value]) => [key, value.trim()]));
+        await jobsApi.patch(showing.id, changes);
+        const full = await jobsApi.get(showing.id);
+        setDetail((current) => (current?.id === showing.id ? full : current));
+        setEditDraft(null);
+        setListTick((n) => n + 1);
+        toast('공고 내용을 저장했습니다.');
+      },
+      setDetailError,
+    );
   }
 
   function addToTracker() {
     if (!showing || showing.application) return;
-    void run('apply', async () => {
-      await jobsApi.addApplication({ jobId: showing.id });
-      const full = await jobsApi.get(showing.id);
-      setDetail(full);
-      setDesc(full.description);
-      setListTick((n) => n + 1);
-      toast('지원 현황에 넣었습니다.');
-    });
+    void run(
+      'apply',
+      async () => {
+        const application = await jobsApi.addApplication({ jobId: showing.id });
+        setDetail((current) => (current?.id === showing.id ? { ...current, application } : current));
+        toast('지원 현황에 넣었습니다.');
+      },
+      setDetailError,
+    );
   }
 
   async function removeJob() {
@@ -333,20 +368,35 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
       danger: true,
     });
     if (!ok) return;
-    void run('delete', async () => {
-      await jobsApi.remove(showing.id);
-      setDetail(null);
-      go('jobs', null, { replace: true });
-      setListTick((n) => n + 1);
-      toast('공고를 삭제했습니다.');
-    });
+    void run(
+      'delete',
+      async () => {
+        await jobsApi.remove(showing.id);
+        setDetail(null);
+        go('jobs', null, { replace: true });
+        setListTick((n) => n + 1);
+        toast('공고를 삭제했습니다.');
+      },
+      setDetailError,
+    );
   }
 
-  function setField<K extends keyof Draft>(key: K, value: Draft[K]) {
-    setDraft((d) => ({ ...d, [key]: value }));
+  function confirmDiscard() {
+    return edits.length === 0 || dialogs.confirm({ title: '수정한 공고 내용을 버릴까요?', action: '수정 내용 버리기' });
   }
 
-  const closeModal = () => go('jobs', null, { replace: false });
+  async function cancelEdit() {
+    if (await confirmDiscard()) {
+      setEditDraft(null);
+      setDetailError(null);
+    }
+  }
+
+  async function requestClose() {
+    if (busy !== 'edit' && (await confirmDiscard())) modalRef.current?.close();
+  }
+
+  const closeModal = () => go('jobs', null, { replace: true });
 
   return (
     <main id="main" className="dym-page">
@@ -355,10 +405,6 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
           <h1>공고</h1>
         </div>
         <div className="hk-cluster">
-          <button className="hk-btn" type="button" onClick={onRescore} aria-busy={busy === 'rescore' || undefined}>
-            <Icon name="refresh" small />
-            다시 채점
-          </button>
           <button className="hk-btn hk-btn--primary" type="button" onClick={() => openDialog('add')}>
             <Icon name="plus" small />
             공고 추가
@@ -376,7 +422,14 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
         <label className="hk-visually-hidden" htmlFor="job-search">
           검색
         </label>
-        <input className="hk-input" id="job-search" type="search" value={qInput} placeholder="검색" onChange={(e) => setQInput(e.target.value)} />
+        <input
+          className="hk-input"
+          id="job-search"
+          type="search"
+          value={qInput}
+          placeholder="회사명, 직무, 키워드 검색"
+          onChange={(e) => setQInput(e.target.value)}
+        />
         <div className="hk-chips" role="group" aria-label="상태로 거르기">
           {FILTERS.map((f) => (
             <button key={f.id} type="button" className="hk-chip" aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>
@@ -392,7 +445,22 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
             적합도순
           </button>
         </div>
-        {jobs && <span className="hk-text-ui hk-text-muted">{jobs.length.toLocaleString('ko-KR')}건</span>}
+        {jobs && (
+          <span className="hk-text-ui hk-text-muted" role="status">
+            {jobs.length.toLocaleString('ko-KR')}건
+          </span>
+        )}
+        {jobs && jobs.length > 0 && (
+          <button
+            className="hk-btn hk-btn--ghost hk-btn--sm dym-jobs-rescore"
+            type="button"
+            onClick={onRescore}
+            disabled={busy === 'rescore'}
+            aria-busy={busy === 'rescore' || undefined}
+          >
+            <Icon name="refresh" small /> 적합도 다시 계산
+          </button>
+        )}
       </div>
 
       {jobs === null ? (
@@ -405,7 +473,7 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
           <Icon name="briefcase" />
           <h2 className="hk-empty__title">{q || filter !== 'all' ? '조건에 맞는 공고가 없습니다' : '아직 공고가 없습니다'}</h2>
           <p className="hk-empty__desc">
-            {q || filter !== 'all' ? '다른 검색어를 쓰거나 「전체」를 눌러 보세요.' : '원티드에서 가져오거나 공고 본문을 직접 붙여 넣으면 여기에 나옵니다.'}
+            {q || filter !== 'all' ? '검색어나 필터를 바꿔 보세요.' : '공고 링크, 캡처, 본문으로 추가하거나 원티드에서 가져오세요.'}
           </p>
           {(q || filter !== 'all') && (
             <div className="hk-empty__actions">
@@ -414,6 +482,7 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
                 type="button"
                 onClick={() => {
                   setQInput('');
+                  setQ('');
                   setFilter('all');
                 }}
               >
@@ -423,74 +492,94 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
           )}
         </div>
       ) : (
-        <ul className="dym-grid" aria-label="공고 목록">
-          {jobs.map((job) => (
-            <li key={job.id}>
-              <a className="dym-card" href={href('jobs', job.id)} aria-current={job.id === selectedId ? 'true' : undefined}>
-                <div className="dym-card__art">
-                  <span className="dym-card__mark" aria-hidden="true">
-                    龍
+        <ul className="hk-list dym-job-list" aria-label="공고 목록">
+          {jobs.map((job) => {
+            const meta = [job.location, job.experience].filter(Boolean).join(' · ');
+            return (
+              <li key={job.id}>
+                <a className="hk-list__item dym-job-list__link" href={href('jobs', job.id)} aria-current={job.id === selectedId ? 'true' : undefined}>
+                  <span className="dym-job-list__main">
+                    <span className="dym-job-list__title">{job.title}</span>
+                    <span className="hk-text-ui hk-text-muted">
+                      {job.company}
+                      {meta && ` · ${meta}`}
+                    </span>
                   </span>
-                  <span className="dym-card__brand">{job.company}</span>
-                  <span className="dym-card__sub">{job.title}</span>
-                </div>
-                <div className="dym-card__info">
-                  <span className="dym-card__meta">
+                  <span className="hk-cluster dym-job-list__status">
+                    <span className="hk-text-ui hk-text-muted">{job.documentCount > 0 ? `서류 ${job.documentCount}개` : '서류 없음'}</span>
                     <Match score={job.fitScore} />
                     <span className="dym-tag">{STATUS_LABEL[job.status]}</span>
                   </span>
-                  <span className="dym-card__meta">{[job.location, job.experience].filter(Boolean).join(' · ')}</span>
-                </div>
-              </a>
-            </li>
-          ))}
+                </a>
+              </li>
+            );
+          })}
         </ul>
       )}
 
-      <dialog className="dym-modal" ref={modalRef} aria-labelledby="job-title" onClose={closeModal}>
+      <dialog
+        className="dym-modal dym-job-detail"
+        ref={modalRef}
+        aria-labelledby={showing ? 'job-title' : undefined}
+        aria-label={showing ? undefined : '공고 상세'}
+        onClose={closeModal}
+        onCancel={(event) => {
+          event.preventDefault();
+          void requestClose();
+        }}
+      >
         {selectedId && !showing && (
           <div className="dym-modal__body">
-            <p className="hk-msg__status">
+            <p className="hk-msg__status" role="status">
               <span className="hk-spinner" aria-hidden="true" />
               공고를 불러오고 있습니다
             </p>
+            <button className="hk-btn hk-btn--icon dym-modal__close" type="button" aria-label="공고 닫기" onClick={() => void requestClose()}>
+              <Icon name="x" />
+            </button>
           </div>
         )}
         {showing && (
           <div ref={detailRef}>
             <div className="dym-modal__hero">
-              <button className="dym-round dym-modal__close" type="button" aria-label="공고 닫기" onClick={() => modalRef.current?.close()}>
+              <button className="hk-btn hk-btn--icon dym-modal__close" type="button" aria-label="공고 닫기" onClick={() => void requestClose()}>
                 <Icon name="x" />
               </button>
-              <p className="dym-hero__kicker">{sourceLabel(showing.source)}</p>
               <h2 id="job-title">{showing.company}</h2>
-              <p className="dym-hero__desc">{showing.title}</p>
+              <p className="dym-job-detail__title">{showing.title}</p>
+              <div className="hk-cluster dym-job-detail__meta">
+                <Match score={showing.fit?.score ?? showing.fitScore} />
+                <span className="dym-tag">{STATUS_LABEL[showing.status]}</span>
+                {showing.location && <span>{showing.location}</span>}
+                {showing.experience && <span>{showing.experience}</span>}
+                {sourceLabel(showing.source) && <span>{sourceLabel(showing.source)}</span>}
+              </div>
               {resumeError?.jobId === showing.id && !resumeError.fromCareer && (
                 <ErrorBanner message={resumeError.message} onClose={() => setResumeError(null)} />
               )}
-              <div className="dym-hero__actions">
-                <button type="button" className="dym-play" disabled={busy !== null} onClick={() => openJobResume(showing.id)}>
-                  <Icon name="play" />
+              <div className="hk-cluster dym-job-detail__actions">
+                <button type="button" className="hk-btn hk-btn--primary" disabled={busy !== null} onClick={() => openJobResume(showing.id)}>
+                  <Icon name="file" small />
                   {busy === 'resume' ? '이력서 여는 중…' : showing.tailoredResumeId ? '이 공고용 이력서 열기' : '이 공고용 이력서 만들기'}
                 </button>
                 <button
                   type="button"
-                  className="dym-round"
+                  className="hk-btn"
                   aria-pressed={showing.status === 'saved'}
                   aria-label={showing.status === 'saved' ? '저장 해제' : '저장'}
-                  data-hk-tooltip=""
-                  disabled={busy === 'status'}
+                  disabled={busy !== null}
                   onClick={() => setStatus(showing.status === 'saved' ? 'new' : 'saved')}
                 >
-                  <Icon name={showing.status === 'saved' ? 'check' : 'plus'} />
+                  <Icon name={showing.status === 'saved' ? 'check' : 'plus'} small /> {showing.status === 'saved' ? '저장 해제' : '저장'}
                 </button>
-                <button className="dym-ghost" type="button" disabled={!!showing.application || busy === 'apply'} onClick={addToTracker}>
+                <button className="hk-btn hk-btn--ghost" type="button" disabled={!!showing.application || busy !== null} onClick={addToTracker}>
                   {showing.application ? '지원 현황에 있음' : '지원 현황에 추가'}
                 </button>
                 <button
-                  className="dym-round"
+                  className="hk-btn hk-btn--icon hk-btn--ghost"
                   type="button"
                   popoverTarget={`job-menu-${showing.id}`}
+                  disabled={busy !== null}
                   aria-haspopup="menu"
                   aria-expanded="false"
                   aria-label={`${showing.company} 공고 더 보기`}
@@ -509,49 +598,87 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
               </div>
             </div>
             <div className="dym-modal__body">
+              {detailError && !editDraft && (
+                <div className="dym-job-detail__full">
+                  <ErrorBanner message={detailError} onClose={() => setDetailError(null)} />
+                </div>
+              )}
               <JobDocuments
                 key={showing.id}
                 jobId={showing.id}
                 documents={showing.documents}
                 tailoredResumeId={showing.tailoredResumeId}
-                onOpen={onResume}
-                onChange={(next) => setDetail((current) => (current?.id === showing.id ? { ...current, ...next } : current))}
+                onOpen={async (id) => {
+                  if (await confirmDiscard()) onResume(id);
+                }}
+                onChange={(next) => {
+                  setDetail((current) => (current?.id === showing.id ? { ...current, ...next } : current));
+                  setListTick((n) => n + 1);
+                }}
               />
-              <div className="hk-stack">
-                <p className="dym-hero__meta">
-                  <Match score={showing.fit?.score ?? showing.fitScore} />
-                  {showing.experience && <span className="dym-tag">{showing.experience}</span>}
-                  {showing.location && <span>{showing.location}</span>}
-                  <span>{STATUS_LABEL[showing.status]}</span>
-                </p>
-                <div className="hk-field">
-                  <label className="hk-label" htmlFor="job-desc">
-                    공고 본문
-                  </label>
-                  <textarea className="hk-textarea dym-tall" id="job-desc" value={desc} maxLength={50000} onChange={(e) => setDesc(e.target.value)} />
-                </div>
-                <div className="hk-cluster">
-                  <button type="button" className="hk-btn" disabled={!descDirty} aria-busy={busy === 'desc' || undefined} onClick={saveDescription}>
-                    본문 저장
-                  </button>
+              <section className="hk-stack" aria-labelledby="job-description-title">
+                <div className="hk-cluster dym-job-section-header">
+                  <h3 id="job-description-title">공고 본문</h3>
                   {showing.url && (
-                    <a className="hk-btn" href={showing.url} target="_blank" rel="noreferrer">
+                    <a className="hk-btn hk-btn--ghost hk-btn--sm" href={showing.url} target="_blank" rel="noreferrer">
                       <Icon name="external" small /> 공고 원문 보기
                     </a>
                   )}
+                  {!editDraft && (
+                    <button
+                      type="button"
+                      className="hk-btn hk-btn--ghost hk-btn--sm"
+                      onClick={() => {
+                        setEditDraft(originalDraft);
+                        setDetailError(null);
+                      }}
+                    >
+                      공고 내용 수정
+                    </button>
+                  )}
                 </div>
-              </div>
-              <div className="hk-stack">
+                {editDraft ? (
+                  <form className="hk-stack" onSubmit={saveDetails}>
+                    {detailError && <ErrorBanner message={detailError} onClose={() => setDetailError(null)} />}
+                    <JobFields mode="edit" value={editDraft} onChange={(key, value) => setEditDraft((draft) => draft && { ...draft, [key]: value })} />
+                    <div className="hk-cluster">
+                      <button
+                        type="submit"
+                        className="hk-btn hk-btn--primary"
+                        disabled={!edits.length || busy !== null}
+                        aria-busy={busy === 'edit' || undefined}
+                      >
+                        변경 사항 저장
+                      </button>
+                      <button type="button" className="hk-btn hk-btn--ghost" disabled={busy === 'edit'} onClick={() => void cancelEdit()}>
+                        수정 취소
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <p className="dym-job-detail__description">{showing.description || '저장한 공고 본문이 없습니다.'}</p>
+                )}
+              </section>
+              <section className="hk-stack" aria-labelledby="job-fit-title">
+                <div className="dym-job-section-header">
+                  <h3 id="job-fit-title">적합도</h3>
+                </div>
                 {!showing.fit ? (
                   <p className="hk-text-ui hk-text-muted">비교할 이력서가 없어 적합도를 계산하지 않았습니다.</p>
                 ) : (
                   <>
-                    <p className="hk-text-ui hk-text-muted">
-                      {showing.fit.requiredYears !== null && `요구 경력 ${showing.fit.requiredYears}년 · `}
-                      {showing.fit.resumeYears !== null && `내 경력 약 ${showing.fit.resumeYears}년`}
-                    </p>
+                    {(showing.fit.requiredYears !== null || showing.fit.resumeYears !== null) && (
+                      <p className="hk-text-ui hk-text-muted">
+                        {[
+                          showing.fit.requiredYears !== null && `요구 경력 ${showing.fit.requiredYears}년`,
+                          showing.fit.resumeYears !== null && `내 경력 약 ${showing.fit.resumeYears}년`,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                    )}
                     <div className="hk-stack hk-gap-2">
-                      <h3 className="hk-label">맞는 키워드</h3>
+                      <h4 className="hk-label">맞는 키워드</h4>
                       <div className="hk-cluster">
                         {showing.fit.matched.length === 0 && <span className="hk-text-ui hk-text-muted">없습니다.</span>}
                         {showing.fit.matched.map((name) => (
@@ -563,7 +690,7 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
                     </div>
                     {showing.fit.missing.length > 0 && (
                       <div className="hk-stack hk-gap-2">
-                        <h3 className="hk-label">이력서에 없는 키워드</h3>
+                        <h4 className="hk-label">이력서에 없는 키워드</h4>
                         <div className="hk-cluster">
                           {showing.fit.missing.map((name) => (
                             <span key={name} className="hk-badge hk-badge--warning">
@@ -590,7 +717,7 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
                   onDismissApplyError={() => setResumeError(null)}
                   onApply={(ids) => openJobResume(showing.id, ids)}
                 />
-              </div>
+              </section>
             </div>
           </div>
         )}
@@ -654,6 +781,7 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
         open={dialog === 'add'}
         title={importMode === 'source' ? '공고 추가' : '공고 내용 확인'}
         submitLabel={importMode === 'source' ? (busy === 'import' ? '정리 중…' : 'Kiro로 정리') : '공고 저장'}
+        secondarySubmitLabel={importMode === 'review' ? '저장하고 계속 추가' : undefined}
         busy={busy === 'add' || busy === 'import'}
         error={dialogError}
         onClose={closeImport}
@@ -675,11 +803,12 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
                 공고 링크 또는 본문
               </label>
               <textarea
+                ref={importInput}
                 className="hk-textarea"
                 id="job-source"
                 rows={5}
                 maxLength={40000}
-                placeholder="공고 링크를 붙여 넣거나, 본문을 적어 주세요."
+                placeholder="공고 링크나 본문을 붙여 넣으세요. 둘 다 있다면 링크를 첫 줄에 넣으세요."
                 value={importText}
                 onChange={(e) => setImportText(e.target.value)}
               />
@@ -720,11 +849,8 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
                 disabled={busy === 'import'}
                 onClick={() => {
                   setDialogError(null);
-                  setDraft({
-                    ...EMPTY_DRAFT,
-                    description: /^https?:\/\/[^\s]+$/i.test(importText.trim()) ? '' : importText.trim(),
-                    url: /^https?:\/\/[^\s]+$/i.test(importText.trim()) ? importText.trim() : '',
-                  });
+                  const { url, text } = splitJobInput(importText);
+                  setDraft({ ...jobDraft(), description: text, url });
                   setImportMode('review');
                 }}
               >
@@ -735,13 +861,19 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
         ) : (
           <>
             {importWarning && <p className="hk-text-ui hk-text-warning">{importWarning}</p>}
-            <div>
+            <div className="hk-cluster">
+              {existingJobId && (
+                <a className="hk-btn hk-btn--sm" href={href('jobs', existingJobId)} onClick={() => setDialog(null)}>
+                  등록된 공고 열기
+                </a>
+              )}
               <button
                 className="hk-btn hk-btn--ghost"
                 type="button"
                 disabled={busy === 'add'}
                 onClick={() => {
                   setDialogError(null);
+                  setExistingJobId(undefined);
                   setImportWarning('');
                   setImportMode('source');
                 }}
@@ -749,74 +881,7 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
                 입력으로 돌아가기
               </button>
             </div>
-            <div className="hk-field">
-              <label className="hk-label" htmlFor="add-company">
-                회사명
-              </label>
-              <input
-                className="hk-input"
-                id="add-company"
-                required
-                maxLength={200}
-                value={draft.company}
-                autoFocus
-                onChange={(e) => setField('company', e.target.value)}
-              />
-            </div>
-            <div className="hk-field">
-              <label className="hk-label" htmlFor="add-title">
-                공고명
-              </label>
-              <input className="hk-input" id="add-title" required maxLength={300} value={draft.title} onChange={(e) => setField('title', e.target.value)} />
-            </div>
-            <div className="dym-two">
-              <div className="hk-field">
-                <label className="hk-label" htmlFor="add-location">
-                  근무지 <span className="hk-label__optional">(선택)</span>
-                </label>
-                <input className="hk-input" id="add-location" maxLength={200} value={draft.location} onChange={(e) => setField('location', e.target.value)} />
-              </div>
-              <div className="hk-field">
-                <label className="hk-label" htmlFor="add-exp">
-                  경력 <span className="hk-label__optional">(선택)</span>
-                </label>
-                <input
-                  className="hk-input"
-                  id="add-exp"
-                  maxLength={200}
-                  placeholder="예: 경력 3~7년"
-                  value={draft.experience}
-                  onChange={(e) => setField('experience', e.target.value)}
-                />
-              </div>
-            </div>
-            <div className="hk-field">
-              <label className="hk-label" htmlFor="add-url">
-                원문 주소 <span className="hk-label__optional">(선택)</span>
-              </label>
-              <input
-                className="hk-input"
-                id="add-url"
-                type="url"
-                maxLength={2000}
-                placeholder="https://"
-                value={draft.url}
-                onChange={(e) => setField('url', e.target.value)}
-              />
-            </div>
-            <div className="hk-field">
-              <label className="hk-label" htmlFor="add-desc">
-                본문
-              </label>
-              <textarea
-                className="hk-textarea"
-                id="add-desc"
-                required
-                maxLength={50000}
-                value={draft.description}
-                onChange={(e) => setField('description', e.target.value)}
-              />
-            </div>
+            <JobFields mode="add" value={draft} onChange={(key, value) => setDraft((prev) => ({ ...prev, [key]: value }))} />
           </>
         )}
       </FormDialog>

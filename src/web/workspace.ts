@@ -1,8 +1,8 @@
 // 이력서 탭과 AI 채팅이 함께 쓰는 상태: 선택한 이력서, 체크, 대화, 제안, 맞춤 대상 공고.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { collectItems, type Annotation, type ResumeRecord } from '../shared/resume.js';
+import { collectItems, type Annotation } from '../shared/resume.js';
 import { aiApi, type JobSummary, type Message, type Proposal, type ProviderView } from './aiApi';
-import { api, type ResumeSummary } from './api';
+import { api, type ResumeDetails, type ResumeSummary } from './api';
 import { jobsApi } from './jobs/api';
 
 export interface Checked {
@@ -13,7 +13,8 @@ export interface Checked {
 
 export function useWorkspace() {
   const [list, setList] = useState<ResumeSummary[] | null>(null);
-  const [record, setRecord] = useState<ResumeRecord | null>(null);
+  const [record, setRecord] = useState<ResumeDetails | null>(null);
+  const [documentError, setDocumentError] = useState<{ id: string; message: string } | null>(null);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [proposals, setProposals] = useState<Proposal[]>([]);
@@ -26,20 +27,31 @@ export function useWorkspace() {
   const jobId = job?.id ?? null;
   const [providers, setProviders] = useState<ProviderView[]>([]);
   const resumeIdRef = useRef<string | null>(null);
+  const loadVersion = useRef(0);
 
   const fail = useCallback((e: unknown) => setError((e as Error).message), []);
 
   const loadResume = useCallback(async (id: string) => {
+    const version = ++loadVersion.current;
     resumeIdRef.current = id;
-    const [r, a, t, job] = await Promise.all([api.resume(id), api.annotations(id), aiApi.thread(id), jobsApi.resumeTarget(id)]);
-    if (resumeIdRef.current !== id) return;
-    setRecord(r);
-    setTarget(job ? { resumeId: id, job } : null);
-    setAnnotations(a);
-    setMessages(t.messages);
-    setProposals(t.proposals);
-    setRunning(t.running);
+    setDocumentError(null);
+    try {
+      const [r, a, t, job] = await Promise.all([api.resume(id), api.annotations(id), aiApi.thread(id), jobsApi.resumeTarget(id)]);
+      if (loadVersion.current !== version) return;
+      setRecord(r);
+      setTarget(job ? { resumeId: id, job } : null);
+      setAnnotations(a);
+      setMessages(t.messages);
+      setProposals(t.proposals);
+      setRunning(t.running);
+    } catch (e) {
+      if (loadVersion.current !== version) return;
+      setDocumentError({ id, message: (e as Error).message });
+      throw e;
+    }
   }, []);
+
+  const selectResume = useCallback((id: string) => loadResume(id).catch(fail), [loadResume, fail]);
 
   const reloadList = useCallback(async () => {
     const rs = await api.resumes();
@@ -48,16 +60,11 @@ export function useWorkspace() {
   }, []);
 
   useEffect(() => {
-    reloadList()
-      .then((rs) => {
-        if (rs[0]) return loadResume(rs[0].id);
-      })
-      .catch(fail);
     aiApi
       .providers()
       .then(setProviders)
       .catch(() => setProviders([]));
-  }, [reloadList, loadResume, fail]);
+  }, []);
 
   const items = useMemo(() => (record ? collectItems(record.data) : new Map<string, { id: string; text: string }>()), [record]);
   const checked: Checked[] = useMemo(
@@ -172,11 +179,13 @@ export function useWorkspace() {
       } finally {
         if (resumeIdRef.current === resumeId) {
           const t = await aiApi.thread(resumeId).catch(() => null);
-          if (t) {
-            setMessages(t.messages);
-            setProposals(t.proposals);
+          if (resumeIdRef.current === resumeId) {
+            if (t) {
+              setMessages(t.messages);
+              setProposals(t.proposals);
+            }
+            setRunning(false);
           }
-          setRunning(false);
         }
       }
     },
@@ -194,6 +203,7 @@ export function useWorkspace() {
   return {
     list,
     record,
+    documentError,
     items,
     annotations,
     checked,
@@ -209,7 +219,7 @@ export function useWorkspace() {
     providers,
     reloadProviders,
     reloadList,
-    selectResume: (id: string) => loadResume(id).catch(fail),
+    selectResume,
     toggleCheck,
     saveComment,
     accept,

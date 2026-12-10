@@ -76,9 +76,10 @@ let app: ReturnType<ProfileHub['root']>;
 
 function reset(onboarding = false) {
   // 앞 테스트의 요청이 아직 돌고 있을 수 있으니 이전 DB는 조금 뒤에 닫는다.
-  const old = { store, dataDir };
+  const old = { store, hub, dataDir };
   if (old.store)
     setTimeout(() => {
+      old.hub?.close();
       old.store?.close();
       rmSync(old.dataDir, { recursive: true, force: true });
     }, 5000).unref();
@@ -88,11 +89,9 @@ function reset(onboarding = false) {
   // claude CLI가 설치된 것처럼 보이게 하고 켜 둔다. 실제 실행은 FakeAi.complete가 대신한다.
   const ai = new FakeAi(store.db, (command) => (command === 'claude' ? '/usr/bin/claude' : null));
   const config = { host: '127.0.0.1', account: null, dataDir };
-  const oldHub = hub;
   hub = new ProfileHub({ config, store, pdf, ai, createApp: (s, publish) => createApp({ config, store: s, pdf, ai, publish }) });
   app = hub.root();
   hub.appFor('default'); // 표를 만든다 (migrate)
-  if (oldHub) setTimeout(() => oldHub.close(), 5000).unref();
   ai.saveSetting('claude', { enabled: true });
   ai.setDefault('claude');
   // 기본은 처음 설정을 마친 상태. 처음 설정 테스트만 ?onboarding=1로 초기화한다.
@@ -118,6 +117,7 @@ serve(
 
 const stop = async () => {
   await pdf.close();
+  hub?.close();
   store?.close();
   rmSync(dataDir, { recursive: true, force: true });
   process.exit(0);

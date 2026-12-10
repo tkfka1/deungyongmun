@@ -15,7 +15,7 @@ import { TrackerView } from './tracker/TrackerView';
 import { DialogProvider } from './ui/dialogs';
 import { loadHk, toast } from './ui/hk';
 import { IconSprite } from './ui/Icon';
-import { go, useRoute, type Page } from './ui/route';
+import { go, href, useRoute, type Page } from './ui/route';
 import { useWorkspace } from './workspace';
 
 const TITLES: Record<Page, string> = {
@@ -91,6 +91,7 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
             ? route.sub.slice(5)
             : undefined;
   const resumeWorkbench = route.page === 'resume' && resumeEditorSub === undefined;
+  const requestedDocument = resumeWorkbench ? route.sub : null;
 
   useEffect(() => {
     api
@@ -110,16 +111,23 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
   }, [route.page]);
 
   // 이력서 주소(#/resume/<id>)가 바뀌면 그 이력서를 연다. id가 없으면 가장 최근 것.
-  const { reloadList, selectResume, record } = ws;
+  const { reloadList, selectResume, record, setError } = ws;
   // biome-ignore lint/correctness/useExhaustiveDependencies: 열린 이력서(record)가 바뀔 때마다 다시 읽지 않도록 주소만 본다
   useEffect(() => {
     if (!resumeWorkbench && route.page !== 'home') return;
-    reloadList().then((rs) => {
-      const want = route.page === 'resume' && route.sub && rs.some((r) => r.id === route.sub) ? route.sub : null;
-      const keep = want ?? (record && rs.some((r) => r.id === record.id) ? record.id : (rs.find((r) => r.documentType === '이력서') ?? rs[0])?.id);
-      if (keep) selectResume(keep);
-    });
-  }, [route.page, route.sub, resumeWorkbench]);
+    let active = true;
+    if (requestedDocument) void selectResume(requestedDocument);
+    void reloadList()
+      .then((rs) => {
+        if (!active || requestedDocument) return;
+        const keep = record && rs.some((r) => r.id === record.id) ? record.id : (rs.find((r) => r.documentType === '이력서') ?? rs[0])?.id;
+        if (keep) void selectResume(keep);
+      })
+      .catch((err: Error) => active && setError(err.message));
+    return () => {
+      active = false;
+    };
+  }, [route.page, requestedDocument, resumeWorkbench, reloadList, selectResume, setError]);
 
   useEffect(() => {
     document.title = `${TITLES[route.page]} · 登龍門`;
@@ -162,12 +170,30 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
 
       {resumeWorkbench && (
         <main id="main" className="dym-page">
-          <div className="dym-work">
-            <div className="dym-work__main">
-              <ResumeView ws={ws} onClearJob={() => ws.clearJob()} />
+          {requestedDocument && record?.id !== requestedDocument ? (
+            <div className="hk-stack">
+              <h1>이력서</h1>
+              {ws.documentError?.id === requestedDocument ? (
+                <>
+                  <p role="alert">{ws.documentError.message}</p>
+                  <a className="hk-btn" href={href('resume', 'list')}>
+                    이력서 목록
+                  </a>
+                </>
+              ) : (
+                <p role="status" className="hk-text-ui hk-text-muted">
+                  이력서를 불러오는 중입니다.
+                </p>
+              )}
             </div>
-            <ChatPanel ws={ws} />
-          </div>
+          ) : (
+            <div className="dym-work">
+              <div className="dym-work__main">
+                <ResumeView ws={ws} onClearJob={() => ws.clearJob()} />
+              </div>
+              <ChatPanel ws={ws} />
+            </div>
+          )}
         </main>
       )}
 

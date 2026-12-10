@@ -10,6 +10,7 @@ export interface ServerInfo {
 }
 
 export type ResumeSummary = Omit<ResumeRecord, 'data'>;
+export type ResumeDetails = ResumeRecord & { hasSubmissionPdf: boolean };
 
 export interface McpOAuthGrant {
   id: string;
@@ -59,7 +60,7 @@ export const api = {
     request<{ id: string }>(`${webhookPath(id)}/deliveries/${encodeURIComponent(deliveryId)}/retry`, { method: 'POST', body: '{}' }),
   info: () => request<ServerInfo>('/api/info'),
   resumes: () => request<ResumeSummary[]>('/api/resumes'),
-  resume: (id: string) => request<ResumeRecord>(`/api/resumes/${encodeURIComponent(id)}`),
+  resume: (id: string) => request<ResumeDetails>(`/api/resumes/${encodeURIComponent(id)}`),
   annotations: (id: string) => request<Annotation[]>(`/api/resumes/${encodeURIComponent(id)}/annotations`),
   saveAnnotation: (id: string, itemId: string, comment: string) =>
     request<Annotation>(`/api/resumes/${encodeURIComponent(id)}/annotations/${encodeURIComponent(itemId)}`, {

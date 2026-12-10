@@ -1,4 +1,7 @@
+import type { Page } from '@playwright/test';
 import { type App, expect, test } from './fixtures';
+
+const jobLinks = (page: Page) => page.getByRole('list', { name: '공고 목록' }).getByRole('link');
 
 async function addJob(app: App, company = '예시페이', title = '백엔드 개발자') {
   await app.page.getByRole('button', { name: '공고 추가', exact: true }).click();
@@ -66,7 +69,7 @@ test.describe('공고', () => {
     await expect(modal.locator('.hk-badge--success').filter({ hasText: 'Kotlin' })).toBeVisible();
     await closeModal(app);
     await expect(page).toHaveURL(/#\/jobs$/);
-    await expect(page.locator('a.dym-card').filter({ hasText: '예시페이' }).locator('.dym-match')).toContainText(/\d+% 일치/);
+    await expect(jobLinks(page).filter({ hasText: '예시페이' }).locator('.dym-match')).toContainText(/\d+% 일치/);
   });
 
   test('필수 칸이 비면 대화상자 안에서 알려 준다', async ({ app, page }) => {
@@ -98,14 +101,14 @@ test.describe('공고', () => {
     await filters.getByRole('button', { name: '저장' }).click();
     await expect(page.getByRole('heading', { name: '조건에 맞는 공고가 없습니다' })).toBeVisible();
     await filters.getByRole('button', { name: '숨김' }).click();
-    await expect(page.locator('a.dym-card')).toHaveCount(1);
-    await expect(page.locator('a.dym-card')).toContainText('가나다');
+    await expect(jobLinks(page)).toHaveCount(1);
+    await expect(jobLinks(page)).toContainText('가나다');
     await page
       .getByRole('button', { name: '필터 해제' })
       .or(filters.getByRole('button', { name: '전체' }))
       .first()
       .click();
-    await expect(page.locator('a.dym-card')).toHaveCount(0);
+    await expect(jobLinks(page)).toHaveCount(0);
   });
 
   test('검색어로 거른다', async ({ app, page }) => {
@@ -115,17 +118,53 @@ test.describe('공고', () => {
     await addJob(app, '라마바', '프론트엔드 개발자');
     await closeModal(app);
     await page.getByLabel('검색').fill('라마');
-    await expect(page.locator('a.dym-card')).toHaveCount(1);
-    await expect(page.locator('a.dym-card')).toContainText('라마바');
+    await expect(jobLinks(page)).toHaveCount(1);
+    await expect(jobLinks(page)).toContainText('라마바');
   });
 
-  test('본문을 고쳐 저장하면 다시 채점한다', async ({ app, page }) => {
+  test('공고 내용을 안전하게 수정하고 다시 채점한다', async ({ app, page }) => {
     await app.open('#/jobs');
     await addJob(app);
-    await expect(page.getByRole('button', { name: '본문 저장' })).toBeDisabled();
-    await page.getByLabel('공고 본문').fill('Go, Rust, Kubernetes');
-    await page.getByRole('button', { name: '본문 저장' }).click();
-    await app.toast('본문을 저장하고 적합도를 다시 계산했습니다.');
+    const body = page.getByRole('textbox', { name: '공고 본문' });
+    await expect(body).toHaveCount(0);
+    await page.getByRole('button', { name: '공고 내용 수정' }).click();
+    const save = page.getByRole('button', { name: '변경 사항 저장' });
+    await expect(save).toBeDisabled();
+    await page.getByLabel('공고명').fill('플랫폼 엔지니어');
+    await body.fill('Go, Rust, Kubernetes');
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog', { name: '수정한 공고 내용을 버릴까요?' }).getByRole('button', { name: '취소' }).click();
+    await expect(body).toHaveValue('Go, Rust, Kubernetes');
+    await save.click();
+    await app.toast('공고 내용을 저장했습니다.');
+    await expect(page.getByRole('region', { name: '공고 본문' })).toContainText('Go, Rust, Kubernetes');
+    await closeModal(app);
+    await expect(jobLinks(page)).toContainText('플랫폼 엔지니어');
+  });
+
+  test('링크와 본문을 함께 등록한 뒤 새 입력을 계속하고 중복 공고를 연다', async ({ app, page }) => {
+    const url = 'https://example.org/careers/platform-001';
+    await app.open('#/jobs');
+    await page.getByRole('button', { name: '공고 추가', exact: true }).click();
+    const source = app.dialog.getByLabel('공고 링크 또는 본문');
+    await source.fill(`${url}\n\nKubernetes 인프라 운영`);
+    await app.dialog.getByRole('button', { name: '직접 입력' }).click();
+    await expect(app.dialog.getByLabel('공고 본문')).toHaveValue('Kubernetes 인프라 운영');
+    await expect(app.dialog.getByLabel(/원문 주소/)).toHaveValue(url);
+    await app.dialog.getByLabel('회사명').fill('예시플랫폼');
+    await app.dialog.getByLabel('공고명').fill('플랫폼 엔지니어');
+    await app.dialog.getByRole('button', { name: '저장하고 계속 추가' }).click();
+    await expect(source).toBeFocused();
+    await expect(source).toHaveValue('');
+    await source.fill(`${url}\n공고 본문을 다시 등록합니다.`);
+    await app.dialog.getByRole('button', { name: '직접 입력' }).click();
+    await app.dialog.getByLabel('회사명').fill('예시플랫폼');
+    await app.dialog.getByLabel('공고명').fill('플랫폼 엔지니어');
+    await app.dialog.getByRole('button', { name: '공고 저장' }).click();
+    await app.dialog.getByRole('link', { name: '등록된 공고 열기' }).click();
+    await expect(page.getByRole('dialog', { name: '예시플랫폼' }).getByRole('link', { name: '공고 원문 보기' })).toHaveAttribute('href', url);
+    await closeModal(app);
+    await expect(jobLinks(page)).toHaveCount(1);
   });
 
   test('공고에 기존 이력서를 연결하고 편집한 뒤 연결을 해제할 수 있다', async ({ app, page }) => {
@@ -141,6 +180,9 @@ test.describe('공고', () => {
     await documents.getByRole('button', { name: '문서 연결', exact: true }).click();
     await expect(documents.getByText('대표 이력서', { exact: true })).toBeVisible();
     await expect(documents.getByRole('link', { name: `${resume.title} 편집본 PDF` })).toHaveAttribute('href', `/api/resumes/${resume.id}/pdf`);
+    await closeModal(app);
+    await expect(jobLinks(page)).toContainText('서류 1개');
+    await jobLinks(page).click();
     await link.click();
     await expect(page).toHaveURL(new RegExp(`#/resume/${resume.id}$`));
     await expect(page.getByRole('button', { name: '공고 선택 해제' })).toBeVisible();
@@ -150,6 +192,8 @@ test.describe('공고', () => {
     await app.dialog.getByRole('button', { name: '연결 해제', exact: true }).click();
     await expect(documents.getByText('아직 연결된 지원 서류가 없습니다.')).toBeVisible();
     expect((await page.request.get(`/api/resumes/${resume.id}`)).status()).toBe(200);
+    await closeModal(app);
+    await expect(jobLinks(page)).toContainText('서류 없음');
   });
 
   test('삭제는 확인을 받는다', async ({ app, page }) => {

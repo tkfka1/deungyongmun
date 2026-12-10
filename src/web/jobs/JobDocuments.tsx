@@ -72,11 +72,9 @@ export function JobDocuments({ jobId, documents, tailoredResumeId, onOpen, onCha
   }
 
   return (
-    <section className="hk-stack dym-job-documents" aria-labelledby={titleId}>
-      <div className="hk-cluster dym-job-documents__header">
-        <h3 className="hk-label" id={titleId}>
-          지원 서류
-        </h3>
+    <section className="hk-stack dym-job-documents dym-job-detail__full" aria-labelledby={titleId}>
+      <div className="hk-cluster dym-job-section-header dym-job-documents__header">
+        <h3 id={titleId}>지원 서류</h3>
         {!choosing && (
           <button className="hk-btn hk-btn--sm" type="button" onClick={() => void openPicker()} disabled={busy}>
             <Icon name="plus" small /> 문서 연결
@@ -84,7 +82,7 @@ export function JobDocuments({ jobId, documents, tailoredResumeId, onOpen, onCha
         )}
       </div>
       {error && <ErrorBanner message={error} onClose={() => setError(null)} />}
-      {documents.length === 0 && !choosing && <p className="hk-text-ui hk-text-muted">아직 연결된 지원 서류가 없습니다.</p>}
+      {documents.length === 0 && !choosing && <p className="hk-text-ui hk-text-muted dym-job-detail__description">아직 연결된 지원 서류가 없습니다.</p>}
       {documents.length > 0 && (
         <ul className="hk-list" aria-label="연결된 지원 서류">
           {documents.map((document) => (

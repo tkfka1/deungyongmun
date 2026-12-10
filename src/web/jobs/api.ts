@@ -41,6 +41,10 @@ export interface JobDetail extends JobPosting, JobDocumentsState {
   application: Application | null;
 }
 
+export interface JobListItem extends JobPosting {
+  documentCount: number;
+}
+
 export type JobListFilter = 'all' | JobPosting['status'];
 
 export interface CollectResult {
@@ -59,11 +63,13 @@ export interface NewJobInput {
 }
 
 export class JobsApiError extends Error {
-  readonly status: number;
-  constructor(message: string, status: number) {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly existingJobId?: string,
+  ) {
     super(message);
     this.name = 'JobsApiError';
-    this.status = status;
   }
 }
 
@@ -81,8 +87,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new JobsApiError('로그인이 필요합니다.', 401);
   }
   if (!res.ok) {
-    const body = (await res.json().catch(() => null)) as { error?: string } | null;
-    throw new JobsApiError(body?.error ?? `요청 실패 (${res.status})`, res.status);
+    const body = (await res.json().catch(() => null)) as { error?: string; job?: { id?: unknown } } | null;
+    const existingJobId = res.status === 409 && typeof body?.job?.id === 'string' ? body.job.id : undefined;
+    throw new JobsApiError(body?.error ?? `요청 실패 (${res.status})`, res.status, existingJobId);
   }
   return (res.status === 204 ? undefined : await res.json()) as T;
 }
@@ -104,7 +111,7 @@ export const jobsApi = {
     if (query) params.set('q', query);
     if (sort === 'fit') params.set('sort', 'fit');
     const qs = params.toString();
-    return request<JobPosting[]>(qs ? `/api/jobs?${qs}` : '/api/jobs');
+    return request<JobListItem[]>(qs ? `/api/jobs?${qs}` : '/api/jobs');
   },
   get: (id: string) => request<JobDetail>(`/api/jobs/${enc(id)}`),
   linkDocument: (jobId: string, documentId: string, primary: boolean) =>
@@ -120,10 +127,10 @@ export const jobsApi = {
     return request<CollectResult>('/api/jobs/collect', { method: 'POST', body: JSON.stringify(body) });
   },
   create: (input: NewJobInput) => request<JobPosting>('/api/jobs', { method: 'POST', body: JSON.stringify(input) }),
-  patch: (id: string, patch: { status?: JobPosting['status']; description?: string }) =>
+  patch: (id: string, patch: Partial<NewJobInput> & { status?: JobPosting['status'] }) =>
     request<JobPosting>(`/api/jobs/${enc(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   remove: (id: string) => request<void>(`/api/jobs/${enc(id)}`, { method: 'DELETE' }),
-  rescore: () => request<{ rescored: number; resumeId: string }>('/api/jobs/rescore', { method: 'POST', body: '{}' }),
+  rescore: () => request<{ rescored: number; resumeId: string | null }>('/api/jobs/rescore', { method: 'POST', body: '{}' }),
   applications: () => request<Application[]>('/api/jobs/applications'),
   addApplication: (body: { jobId: string }) => request<Application>('/api/jobs/applications', { method: 'POST', body: JSON.stringify(body) }),
   patchApplication: (id: string, patch: Partial<Pick<Application, 'status' | 'appliedAt' | 'nextStep' | 'note'>>) =>

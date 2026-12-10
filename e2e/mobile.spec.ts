@@ -30,6 +30,30 @@ test.describe('모바일', () => {
     await expect(app.item('b-paynote-1')).toBeVisible();
   });
 
+  test('공고와 연결 서류가 모바일 폭 안에 표시된다', async ({ app, page }) => {
+    const job = await page.request.post('/api/jobs', {
+      data: {
+        company: '긴 회사명 테스트 플랫폼 인프라 운영 팀',
+        title: `InfrastructurePlatform${'Engineering'.repeat(6)}`,
+        description: `Kubernetes 운영 및 배포 자동화\nhttps://example.org/${'long'.repeat(30)}`,
+      },
+    });
+    await expect(job).toBeOK();
+    const { id } = await job.json();
+    const [resume] = await (await page.request.get('/api/resumes')).json();
+    await expect(await page.request.put(`/api/jobs/${id}/documents/${resume.id}`, { data: { primary: true } })).toBeOK();
+
+    await app.open('#/jobs');
+    const row = page.getByRole('list', { name: '공고 목록' }).getByRole('link');
+    await expect(row).toContainText('서류 1개');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    await row.click();
+    await expect(page.getByRole('region', { name: '지원 서류' }).getByRole('link', { name: resume.title, exact: true })).toBeVisible();
+    const dialog = page.getByRole('dialog', { name: '긴 회사명 테스트 플랫폼 인프라 운영 팀' });
+    expect(await dialog.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+    await app.expectAccessible();
+  });
+
   for (const hash of PAGES) {
     test(`가로 스크롤이 생기지 않는다 ${hash}`, async ({ app, page }) => {
       await app.open(hash);

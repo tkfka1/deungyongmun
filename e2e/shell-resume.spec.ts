@@ -97,12 +97,16 @@ test.describe('이력서', () => {
     await expect(page.locator('.hk-banner--danger')).toHaveCount(0);
   });
 
-  test('이력서가 여러 개면 메뉴로 바꾼다', async ({ app, page, request }) => {
+  test('여러 문서 중 제목으로 검색해 연다', async ({ app, page, request }) => {
     const created = await request.post('/api/editor/resumes', { data: { title: '두 번째 이력서' } });
     expect(created.ok()).toBeTruthy();
     await app.open();
-    await page.getByRole('button', { name: '이력서 바꾸기' }).click();
-    await page.getByRole('menuitemradio', { name: '두 번째 이력서' }).click();
+    await page.getByRole('button', { name: '문서 바꾸기' }).click();
+    const picker = page.getByRole('dialog', { name: '문서 바꾸기' });
+    await picker.getByRole('searchbox', { name: '문서 검색' }).fill('없는 문서');
+    await expect(picker.getByRole('status')).toHaveText('검색어와 일치하는 문서가 없습니다.');
+    await picker.getByRole('searchbox', { name: '문서 검색' }).fill('두 번째');
+    await picker.getByRole('link', { name: '두 번째 이력서' }).click();
     await expect(page.locator('h1')).toHaveText('두 번째 이력서');
   });
 });

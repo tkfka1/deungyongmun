@@ -11,12 +11,13 @@ interface Props {
   onClose: () => void;
   onSubmit: (e: FormEvent<HTMLFormElement>) => void;
   submitLabel: string;
+  secondarySubmitLabel?: string;
   busy?: boolean;
   error?: string | null;
   children: ReactNode;
 }
 
-export function FormDialog({ open, title, onClose, onSubmit, submitLabel, busy, error, children }: Props) {
+export function FormDialog({ open, title, onClose, onSubmit, submitLabel, secondarySubmitLabel, busy, error, children }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
 
@@ -63,6 +64,11 @@ export function FormDialog({ open, title, onClose, onSubmit, submitLabel, busy, 
           <button className="hk-btn hk-btn--primary" type="submit" aria-busy={busy || undefined}>
             {submitLabel}
           </button>
+          {secondarySubmitLabel && (
+            <button className="hk-btn" type="submit" value="secondary" disabled={busy}>
+              {secondarySubmitLabel}
+            </button>
+          )}
         </div>
       </form>
     </dialog>,

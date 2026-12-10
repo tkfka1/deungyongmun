@@ -1,18 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import tokensCss from 'hkaiservice/tokens.css?raw';
 import { wordDiff } from '../shared/diff.js';
 import { escapeHtml, renderResumeHtml } from '../shared/render.js';
 import { TEMPLATES, type TemplateId } from '../shared/resume.js';
-import { api } from './api';
+import { api, type ResumeSummary } from './api';
 import type { Proposal } from './aiApi';
 import { profileApi } from './profile/profileApi';
 import { PaperThumb } from './ui/browse';
 import { useDialogs } from './ui/dialogs';
 import { toast } from './ui/hk';
 import { Icon } from './ui/Icon';
-import { withHk } from './ui/hk';
 import { Banner, ErrorBanner, ResumePaper } from './ui/parts';
-import { go, href } from './ui/route';
+import { href } from './ui/route';
 import type { Workspace } from './workspace';
 
 export type { Checked } from './workspace';
@@ -100,6 +99,7 @@ export function ResumeView({ ws, onClearJob }: { ws: Workspace; onClearJob: () =
   const dialogs = useDialogs();
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
+  const [choosingDocument, setChoosingDocument] = useState(false);
   const [savingTemplate, setSavingTemplate] = useState<TemplateId | null>(null);
   const current: TemplateId = record?.data.template ?? 'classic';
 
@@ -121,7 +121,6 @@ export function ResumeView({ ws, onClearJob }: { ws: Workspace; onClearJob: () =
   const docRef = useRef<Document | null>(null);
   const html = useMemo(() => (record ? renderResumeHtml(record.data, { fontBase: '/fonts/' }) : ''), [record]);
   const pendingByItem = useMemo(() => new Map(pending.map((p) => [p.itemId, p])), [pending]);
-  const headerRef = useRef<HTMLDivElement>(null);
 
   const handlers = useRef({ ws, pendingByItem, dialogs });
   handlers.current = { ws, pendingByItem, dialogs };
@@ -212,14 +211,6 @@ export function ResumeView({ ws, onClearJob }: { ws: Workspace; onClearJob: () =
 
   useEffect(paint, [paint]);
 
-  // 이력서 바꾸기 메뉴는 목록을 받은 뒤 생긴다.
-  useEffect(() => {
-    if (headerRef.current && list && list.length > 1) {
-      const el = headerRef.current;
-      withHk((hk) => hk.initMenus(el));
-    }
-  }, [list]);
-
   const downloadPdf = async () => {
     if (!record || busy) return;
     setBusy(true);
@@ -259,19 +250,18 @@ export function ResumeView({ ws, onClearJob }: { ws: Workspace; onClearJob: () =
 
   return (
     <div className="dym-stack">
-      <div className="hk-page-header" ref={headerRef}>
+      <div className="hk-page-header">
         <div className="hk-page-header__text">
           <h1>{record?.title ?? '이력서'}</h1>
           {ws.job && (
             <p className="hk-page-header__desc">
-              {ws.job ? (
-                <>
-                  <strong>{ws.job.company}</strong> {ws.job.title} 공고에 맞춰 다듬습니다.{' '}
-                  <button className="hk-btn hk-btn--ghost hk-btn--sm dym-inline-btn" type="button" onClick={onClearJob}>
-                    공고 선택 해제
-                  </button>
-                </>
-              ) : null}
+              <a href={href('jobs', ws.job.id)}>
+                {ws.job.company} {ws.job.title} 공고
+              </a>
+              에 맞춰 다듬는 중입니다.{' '}
+              <button className="hk-btn hk-btn--ghost hk-btn--sm dym-inline-btn" type="button" onClick={onClearJob}>
+                공고 선택 해제
+              </button>
             </p>
           )}
         </div>
@@ -282,38 +272,33 @@ export function ResumeView({ ws, onClearJob }: { ws: Workspace; onClearJob: () =
             </a>
           )}
           {list && list.length > 1 && (
-            <>
-              <button className="hk-btn" type="button" popoverTarget="resume-menu" aria-haspopup="menu" aria-expanded="false">
-                이력서 바꾸기
-                <Icon name="chevron-down" small />
-              </button>
-              <div className="hk-menu" id="resume-menu" popover="auto" role="menu" aria-label="이력서 고르기">
-                {list.map((r) => (
-                  <button
-                    key={r.id}
-                    className="hk-menu__item"
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={r.id === record?.id}
-                    onClick={() => go('resume', r.id)}
-                  >
-                    {r.id === record?.id ? <Icon name="check" small /> : <span className="dym-menu-gap" aria-hidden="true" />}
-                    {r.title}
-                  </button>
-                ))}
-              </div>
-            </>
+            <button className="hk-btn" type="button" aria-haspopup="dialog" onClick={() => setChoosingDocument(true)}>
+              문서 바꾸기
+            </button>
           )}
           <button className="hk-btn" type="button" onClick={() => setPicking(true)} disabled={!record}>
             <Icon name="file" small />
             레이아웃
           </button>
-          <button className="hk-btn hk-btn--primary" type="button" onClick={() => void downloadPdf()} disabled={!record} aria-busy={busy || undefined}>
+          <button
+            className={record?.hasSubmissionPdf ? 'hk-btn' : 'hk-btn hk-btn--primary'}
+            type="button"
+            onClick={() => void downloadPdf()}
+            disabled={!record}
+            aria-busy={busy || undefined}
+          >
             <Icon name="download" small />
-            PDF 내려받기
+            {record?.hasSubmissionPdf ? '편집본 PDF' : 'PDF 내려받기'}
           </button>
+          {record?.hasSubmissionPdf && (
+            <a className="hk-btn hk-btn--primary" href={`/api/resumes/${encodeURIComponent(record.id)}/submission-pdf`} download>
+              <Icon name="download" small /> 제출용 PDF
+            </a>
+          )}
         </div>
       </div>
+
+      {choosingDocument && list && <ResumePicker list={list} current={record?.id} onClose={() => setChoosingDocument(false)} />}
 
       {ws.error && <ErrorBanner message={ws.error} onClose={() => ws.setError(null)} />}
 
@@ -383,6 +368,64 @@ export function ResumeView({ ws, onClearJob }: { ws: Workspace; onClearJob: () =
         />
       )}
     </div>
+  );
+}
+
+function ResumePicker({ list, current, onClose }: { list: ResumeSummary[]; current?: string; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const titleId = useId();
+  const searchId = useId();
+  const [query, setQuery] = useState('');
+  const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  const matches = list.filter((item) => words.every((word) => `${item.title} ${item.documentType}`.toLocaleLowerCase().includes(word)));
+
+  useEffect(() => {
+    dialog.current?.showModal();
+    search.current?.focus();
+  }, []);
+
+  return (
+    <dialog ref={dialog} className="hk-dialog dym-resume-picker" aria-labelledby={titleId} onClose={onClose}>
+      <div className="hk-dialog__header">
+        <h2 className="hk-dialog__title" id={titleId}>
+          문서 바꾸기
+        </h2>
+        <button className="hk-btn hk-btn--icon" type="button" aria-label="닫기" onClick={() => dialog.current?.close()}>
+          <Icon name="x" />
+        </button>
+      </div>
+      <div className="hk-dialog__body hk-stack">
+        <label className="hk-field" htmlFor={searchId}>
+          <span className="hk-label">문서 검색</span>
+          <input ref={search} className="hk-input" id={searchId} type="search" value={query} onChange={(event) => setQuery(event.target.value)} />
+        </label>
+        {matches.length ? (
+          <ul className="hk-list" aria-label="문서 검색 결과">
+            {matches.map((item) => (
+              <li className="hk-list__item" key={item.id}>
+                <div className="hk-list__main">
+                  <a
+                    className="hk-list__title"
+                    href={href('resume', item.id)}
+                    aria-current={item.id === current ? 'page' : undefined}
+                    onClick={() => dialog.current?.close()}
+                  >
+                    {item.title}
+                  </a>
+                  <span className="hk-list__meta">{item.documentType}</span>
+                </div>
+                {item.id === current && <span className="hk-badge">열린 문서</span>}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="hk-text-ui hk-text-muted" role="status">
+            검색어와 일치하는 문서가 없습니다.
+          </p>
+        )}
+      </div>
+    </dialog>
   );
 }
 

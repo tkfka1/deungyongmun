@@ -29,6 +29,7 @@ export function migrateJobs(db: DatabaseSync): void {
       source TEXT NOT NULL,
       source_id TEXT,
       url TEXT,
+      url_key TEXT,
       company TEXT NOT NULL,
       title TEXT NOT NULL,
       location TEXT,
@@ -67,6 +68,20 @@ export function migrateJobs(db: DatabaseSync): void {
     );
     CREATE INDEX IF NOT EXISTS applications_job ON applications (job_id);
   `);
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('jobs') WHERE name = 'url_key'").get()) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.exec('ALTER TABLE jobs ADD COLUMN url_key TEXT');
+      const rows = db.prepare('SELECT id, url FROM jobs WHERE url IS NOT NULL').all() as { id: string; url: string }[];
+      const update = db.prepare('UPDATE jobs SET url_key = ? WHERE id = ?');
+      for (const row of rows) update.run(postingUrlKey(row.url), row.id);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS jobs_url_key ON jobs (url_key)');
 }
 
 /** 회사명+공고명 중복 판별 키. "(주)", "주식회사", 공백, 기호를 지운다. based on chaeyong-ops normalizeTextKey, MIT. */
@@ -78,6 +93,24 @@ export function dedupeKey(company: string, title: string): string {
       .replace(/\(주\)|㈜|주식회사|\(유\)|유한회사|\binc\.?|\bcorp\.?|\bco\.,?\s*ltd\.?|\bltd\.?/g, '')
       .replace(/[^\p{L}\p{N}]+/gu, '');
   return `${norm(company)}|${norm(title)}`;
+}
+
+/** Ignore common tracking parameters and ordinary anchors while keeping job IDs and hash routes. */
+function postingUrlKey(url: string | null): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    for (const key of [...parsed.searchParams.keys()]) {
+      if (/^(utm_.*|fbclid|gclid|msclkid)$/i.test(key)) parsed.searchParams.delete(key);
+    }
+    parsed.searchParams.sort();
+    if (!/^#(?:!?\/|\?|[^=]+=)/.test(parsed.hash)) parsed.hash = '';
+    parsed.pathname = parsed.pathname.replace(/\/+$/, '') || '/';
+    return parsed.toString();
+  } catch {
+    return null;
+  }
 }
 
 interface JobRow {
@@ -145,6 +178,8 @@ export type NewJob = Pick<JobPosting, 'source' | 'sourceId' | 'url' | 'company' 
 };
 
 export type InsertOutcome = { kind: 'added'; job: JobPosting } | { kind: 'duplicate'; existing: JobPosting };
+export type JobPatch = Partial<Pick<JobPosting, 'company' | 'title' | 'url' | 'location' | 'experience' | 'description' | 'status' | 'fitScore'>>;
+type JobListItem = JobPosting & { documentCount: number };
 
 export class JobsRepo {
   constructor(private readonly db: DatabaseSync) {}
@@ -154,6 +189,19 @@ export class JobsRepo {
   get(id: string): JobPosting | null {
     const row = this.db.prepare('SELECT * FROM jobs WHERE id = ?').get(id) as JobRow | undefined;
     return row ? toJob(row) : null;
+  }
+
+  generalResumeId(documentType: string, excludedData: string | null = null): string | null {
+    const row = this.db
+      .prepare(`
+        SELECT id FROM resumes
+        WHERE document_type = ? AND (? IS NULL OR data <> ?)
+          AND NOT EXISTS (SELECT 1 FROM job_resumes WHERE resume_id = resumes.id)
+          AND NOT EXISTS (SELECT 1 FROM job_documents WHERE resume_id = resumes.id)
+        ORDER BY updated_at DESC, id LIMIT 1
+      `)
+      .get(documentType, excludedData, excludedData) as { id: string } | undefined;
+    return row?.id ?? null;
   }
 
   resumeForJob(jobId: string): string | null {
@@ -227,7 +275,7 @@ export class JobsRepo {
     }
   }
 
-  list(filter: { status?: JobPosting['status'] | 'all' | null; q?: string | null; sort?: 'fit' | 'recent' }): JobPosting[] {
+  list(filter: { status?: JobPosting['status'] | 'all' | null; q?: string | null; sort?: 'fit' | 'recent' }): JobListItem[] {
     const where: string[] = [];
     const args: SQLInputValue[] = [];
     if (filter.status && filter.status !== 'all') {
@@ -238,13 +286,20 @@ export class JobsRepo {
     }
     const q = filter.q?.trim();
     if (q) {
-      const like = `%${q.replace(/[\\%_]/g, (m) => '\\' + m)}%`;
+      const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
       where.push("(company LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' OR IFNULL(location, '') LIKE ? ESCAPE '\\')");
       args.push(like, like, like, like);
     }
-    const order = filter.sort === 'fit' ? 'fit_score IS NULL, fit_score DESC, created_at DESC' : 'created_at DESC, rowid DESC';
-    const sql = `SELECT * FROM jobs ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY ${order} LIMIT 1000`;
-    return (this.db.prepare(sql).all(...args) as unknown as JobRow[]).map(toJob);
+    const order = filter.sort === 'fit' ? 'fit_score IS NULL, fit_score DESC, created_at DESC, rowid DESC' : 'created_at DESC, rowid DESC';
+    const sql = `SELECT jobs.*, (SELECT COUNT(*) FROM (
+      SELECT resume_id FROM job_resumes WHERE job_id = jobs.id
+      UNION
+      SELECT resume_id FROM job_documents WHERE job_id = jobs.id
+    )) AS document_count FROM jobs ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY ${order} LIMIT 1000`;
+    return (this.db.prepare(sql).all(...args) as unknown as (JobRow & { document_count: number })[]).map((row) => ({
+      ...toJob(row),
+      documentCount: row.document_count,
+    }));
   }
 
   all(): JobPosting[] {
@@ -256,27 +311,35 @@ export class JobsRepo {
     return row ? toJob(row) : null;
   }
 
-  findByKey(company: string, title: string): JobPosting | null {
-    const row = this.db.prepare('SELECT * FROM jobs WHERE dedupe_key = ? LIMIT 1').get(dedupeKey(company, title)) as JobRow | undefined;
+  findDuplicate(job: Pick<JobPosting, 'company' | 'title' | 'url'>, exceptId: string | null = null): JobPosting | null {
+    const urlKey = postingUrlKey(job.url);
+    const match = (urlKey ? this.db.prepare('SELECT * FROM jobs WHERE url_key = ? AND id IS NOT ? ORDER BY rowid LIMIT 1').get(urlKey, exceptId) : undefined) as
+      | JobRow
+      | undefined;
+    if (match) return toJob(match);
+    const row = this.db
+      .prepare('SELECT * FROM jobs WHERE dedupe_key = ? AND id IS NOT ? AND (? IS NULL OR url_key IS NULL) ORDER BY rowid LIMIT 1')
+      .get(dedupeKey(job.company, job.title), exceptId, urlKey) as JobRow | undefined;
     return row ? toJob(row) : null;
   }
 
-  /** 같은 수집처 id나 같은 회사+공고명이 이미 있으면 넣지 않는다. */
+  /** Use the source ID or URL when available, with company and title as fallback. */
   insert(job: NewJob): InsertOutcome {
-    const existing = (job.sourceId ? this.findBySource(job.source, job.sourceId) : null) ?? this.findByKey(job.company, job.title);
+    const existing = (job.sourceId ? this.findBySource(job.source, job.sourceId) : null) ?? this.findDuplicate(job);
     if (existing) return { kind: 'duplicate', existing };
     const id = randomUUID();
     const now = new Date().toISOString();
     this.db
       .prepare(
-        `INSERT INTO jobs (id, source, source_id, url, company, title, location, experience, description, fit_score, status, dedupe_key, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?)`,
+        `INSERT INTO jobs (id, source, source_id, url, url_key, company, title, location, experience, description, fit_score, status, dedupe_key, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?)`,
       )
       .run(
         id,
         job.source,
         job.sourceId,
         job.url,
+        postingUrlKey(job.url),
         job.company,
         job.title,
         job.location,
@@ -290,20 +353,34 @@ export class JobsRepo {
     return { kind: 'added', job: this.get(id)! };
   }
 
-  update(id: string, patch: Partial<Pick<JobPosting, 'status' | 'description' | 'fitScore'>>): JobPosting | null {
+  update(id: string, patch: JobPatch): JobPosting | null {
     const sets: string[] = [];
     const args: SQLInputValue[] = [];
-    if (patch.status !== undefined) {
-      sets.push('status = ?');
-      args.push(patch.status);
+    for (const [key, column] of Object.entries({
+      company: 'company',
+      title: 'title',
+      url: 'url',
+      location: 'location',
+      experience: 'experience',
+      status: 'status',
+      description: 'description',
+      fitScore: 'fit_score',
+    }) as [keyof JobPatch, string][]) {
+      const value = patch[key];
+      if (value !== undefined) {
+        sets.push(`${column} = ?`);
+        args.push(value);
+      }
     }
-    if (patch.description !== undefined) {
-      sets.push('description = ?');
-      args.push(patch.description);
+    if (patch.company !== undefined || patch.title !== undefined) {
+      const existing = this.get(id);
+      if (!existing) return null;
+      sets.push('dedupe_key = ?');
+      args.push(dedupeKey(patch.company ?? existing.company, patch.title ?? existing.title));
     }
-    if (patch.fitScore !== undefined) {
-      sets.push('fit_score = ?');
-      args.push(patch.fitScore);
+    if (patch.url !== undefined) {
+      sets.push('url_key = ?');
+      args.push(postingUrlKey(patch.url));
     }
     if (!sets.length) return this.get(id);
     sets.push('updated_at = ?');

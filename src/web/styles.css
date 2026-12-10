@@ -377,12 +377,99 @@
   margin-block-start: var(--hk-space-2);
 }
 
-.dym-job-documents__header {
-  justify-content: space-between;
+.dym-jobs-rescore {
+  margin-inline-start: auto;
 }
 
-.dym-job-documents__header h3 {
+.dym-job-list .dym-job-list__link {
+  min-block-size: 4.75rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--hk-space-2) var(--hk-space-4);
+  padding-inline: var(--hk-space-4);
+}
+
+.dym-job-list__main {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--hk-space-1);
+  overflow-wrap: anywhere;
+}
+
+.dym-job-list__title {
+  font: var(--hk-text-label);
+  color: var(--hk-color-fg-default);
+}
+
+.dym-job-list__status {
+  font: var(--hk-text-ui);
+}
+
+.dym-job-detail .dym-modal__hero {
+  min-block-size: 0;
+  padding-block: var(--hk-space-5);
+  gap: var(--hk-space-2);
+  background: var(--dym-ink-2);
+  border-block-end: 1px solid var(--hk-color-border-default);
+}
+
+.dym-job-detail .dym-modal__hero h2 {
+  font-size: 1.75rem;
+  padding-inline-end: var(--hk-space-8);
+  overflow-wrap: anywhere;
+}
+
+.dym-job-detail__title,
+.dym-job-detail__description {
   margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.dym-job-detail__title,
+.dym-job-detail__meta {
+  color: var(--hk-color-fg-muted);
+}
+
+.dym-job-detail__meta {
+  font: var(--hk-text-ui);
+  overflow-wrap: anywhere;
+}
+
+.dym-job-detail__meta > span {
+  min-inline-size: 0;
+}
+
+.dym-job-detail__actions {
+  margin-block-start: var(--hk-space-2);
+}
+
+.dym-job-detail .dym-modal__body {
+  gap: var(--hk-space-6);
+  padding-block-start: var(--hk-space-4);
+}
+
+.dym-job-detail__full {
+  grid-column: 1 / -1;
+  min-inline-size: 0;
+}
+
+.dym-job-section-header {
+  min-block-size: 2.25rem;
+}
+
+.dym-job-section-header h3 {
+  flex: 1 0 auto;
+  margin: 0;
+  font: var(--hk-text-label);
+}
+
+.dym-job-section-header:not(.hk-cluster) {
+  display: flex;
+  align-items: center;
+}
+
+.dym-job-detail__description {
+  white-space: pre-wrap;
 }
 
 .dym-job-documents .dym-job-documents__row {
@@ -395,6 +482,17 @@
   overflow-wrap: anywhere;
 }
 
+.dym-job-documents__row .hk-list__title {
+  white-space: normal;
+}
+
 .dym-job-documents__row .hk-badge {
   margin-inline-start: var(--hk-space-2);
+}
+
+@media (max-width: 42rem) {
+  .dym-job-list .dym-job-list__link {
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline: var(--hk-space-2);
+  }
 }

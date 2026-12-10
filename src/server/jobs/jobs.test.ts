@@ -139,6 +139,38 @@ describe('dedupe', () => {
     assert.equal(repo.insert({ ...base, sourceId: '3', title: '프론트엔드' }).kind, 'added');
     store.close();
   });
+
+  test('adds URL identity to old jobs without changing stored URLs or application state', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'dym-jobs-migrate-'));
+    dirs.push(dir);
+    const store = Store.open(dir);
+    migrateJobs(store.db);
+    const repo = new JobsRepo(store.db);
+    const source = {
+      source: 'manual',
+      sourceId: null,
+      url: 'https://example.com/careers?position=123&utm_source=ref&team=dev',
+      company: '예시페이',
+      title: '플랫폼 엔지니어',
+      location: null,
+      experience: null,
+      description: 'Kubernetes',
+      fitScore: null,
+    };
+    const added = repo.insert(source);
+    assert.equal(added.kind, 'added');
+    repo.update(added.job.id, { status: 'saved' });
+    store.db.exec('DROP INDEX jobs_url_key; ALTER TABLE jobs DROP COLUMN url_key;');
+    migrateJobs(store.db);
+    migrateJobs(store.db);
+    const existing = repo.findDuplicate({ ...source, title: '공고명 변경', url: 'https://example.com/careers?team=dev&position=123#top' });
+    assert.equal(existing?.id, added.job.id);
+    assert.equal(existing.url, source.url);
+    assert.equal(existing.status, 'saved');
+    const distinct = repo.insert({ ...source, url: 'https://example.com/careers?position=124&team=dev' });
+    assert.equal(distinct.kind, 'added');
+    store.close();
+  });
 });
 
 describe('fit score', () => {
@@ -302,6 +334,46 @@ describe('http: /api/jobs', () => {
     assert.equal(res.rescored, 4);
   });
 
+  test('edits posting metadata and opens the existing job on duplicate conflicts', async () => {
+    const base = { company: '예시오피스', title: 'DevOps Engineer', description: 'Kubernetes', url: 'https://example.com/#/jobs/engineering-1' };
+    const post = (fields: Partial<typeof base> = {}) => req('/', { method: 'POST', body: { ...base, ...fields } });
+    const created = await post();
+    assert.equal(created.status, 201);
+    const first = await created.json();
+    const distinct = await post({ url: 'https://example.com/#/jobs/engineering-2' });
+    assert.equal(distinct.status, 201);
+    const second = await distinct.json();
+    const duplicate = await post({ title: '클라우드 플랫폼', url: 'https://example.com/?utm_medium=job#/jobs/engineering-1' });
+    assert.equal(duplicate.status, 409);
+    assert.equal((await duplicate.json()).job.id, first.id);
+    const patch = (body: unknown) => req(`/${first.id}`, { method: 'PATCH', body });
+    const conflict = await patch({ company: '수정하면 안 되는 회사', url: second.url });
+    assert.equal(conflict.status, 409);
+    assert.equal((await conflict.json()).job.id, second.id);
+    assert.equal((await patch({ title: ' ' })).status, 400);
+    assert.equal((await patch({ url: 'invalid' })).status, 400);
+    assert.equal((await (await req(`/${first.id}`)).json()).company, base.company);
+    const updated = {
+      company: '예시오피스 주식회사',
+      title: 'SRE',
+      url: 'https://example.com/jobs/details?slug=sre',
+      location: '서울',
+      experience: '경력 3년 이상',
+      description: 'Terraform',
+    };
+    const edits = await patch(updated);
+    assert.equal(edits.status, 200);
+    const body = await edits.json();
+    for (const [field, value] of Object.entries(updated)) assert.equal(body[field], value, field);
+    const changedUrl = await post({ title: '다른 제목', url: `${updated.url}&gclid=123` });
+    assert.equal(changedUrl.status, 409);
+    assert.equal((await changedUrl.json()).job.id, first.id);
+    const cleared = await (await patch({ url: null, location: '', experience: null })).json();
+    assert.equal(cleared.url, null);
+    assert.equal(cleared.location, null);
+    assert.equal(cleared.experience, null);
+  });
+
   test('applications CRUD, from job, FK set null on job delete', async () => {
     const created = await req('/applications', { method: 'POST', body: { jobId: manualId, appliedAt: '2026-11-20' } });
     assert.equal(created.status, 201);
@@ -357,6 +429,7 @@ describe('http: /api/jobs', () => {
     assert.equal((await put(second.id, letter.id)).status, 200);
     assert.equal(await (await req(`/resume-target/${letter.id}`)).json(), null);
 
+    assert.equal((await put(first.id, opening.id)).status, 200);
     const linked = await (await put(first.id, opening.id, true)).json();
     assert.equal(linked.tailoredResumeId, opening.id);
     assert.deepEqual(linked.documents[0], {
@@ -367,6 +440,9 @@ describe('http: /api/jobs', () => {
       hasSubmissionPdf: false,
     });
     assert.equal(linked.documents.length, 3);
+    const list = await (await req('/')).json();
+    assert.equal(list.find(({ id }: { id: string }) => id === first.id)?.documentCount, 3, 'a primary also attached as a document counts only once');
+    assert.equal(list.find(({ id }: { id: string }) => id === second.id)?.documentCount, 1);
     assert.ok(linked.documents.some(({ id }: { id: string }) => id === generated.resumeId));
     assert.equal((await put(second.id, opening.id, true)).status, 409);
     assert.equal((await put(second.id, opening.id)).status, 200);
@@ -402,5 +478,37 @@ describe('http: /api/jobs', () => {
     const generated = await req(`/${newJob}/resume`, { method: 'POST', body: { careerIds: [] } });
     assert.equal(generated.status, 201);
     assert.deepEqual(store.getResume((await generated.json()).resumeId)?.data, general);
+  });
+
+  test('list and detail use the linked resume for matching and never another job’s documents', async () => {
+    const makeJob = async (company: string) => {
+      const response = await req('/', { method: 'POST', body: { company, title: 'DevOps Engineer', description: 'Kubernetes' } });
+      assert.equal(response.status, 201);
+      return (await response.json()).id as string;
+    };
+    const [target, unrelated] = [await makeJob('검증용 클라우드'), await makeJob('비교용 인프라')];
+    const general = store.createResume('일반 이력서 검증', sampleResume);
+    const tailoredData = { ...sampleResume, basics: { ...sampleResume.basics, headline: 'Kubernetes Terraform 운영' } };
+    const tailored = store.createResume('공고별 이력서 검증', tailoredData);
+    const timestamp = store.db.prepare('UPDATE resumes SET updated_at = ? WHERE id = ?');
+    timestamp.run('9999-10-10T00:00:00Z', general.id);
+    timestamp.run('9999-12-10T00:00:00Z', tailored.id);
+    const connection = await req(`/${target}/documents/${tailored.id}`, { method: 'PUT', body: { primary: true } });
+    assert.equal(connection.status, 200);
+    const documents = await connection.json();
+    assert.equal(documents.fit.resumeId, tailored.id);
+    const targetDetail = await (await req(`/${target}`)).json();
+    assert.equal(targetDetail.fitScore, documents.fit.score);
+    const initialList = await (await req('/?sort=fit')).json();
+    assert.equal(initialList.find(({ id }: { id: string }) => id === target)?.fitScore, targetDetail.fitScore);
+    const edited = await (await req(`/${target}`, { method: 'PATCH', body: { description: 'Kubernetes Terraform' } })).json();
+    assert.equal(edited.fitScore, scoreFit(edited, tailoredData, NOW).score);
+    const rescored = await (await req('/rescore', { method: 'POST', body: {} })).json();
+    assert.equal(rescored.resumeId, general.id);
+    const list = await (await req('/?sort=fit')).json();
+    assert.equal(list.find(({ id }: { id: string }) => id === target)?.fitScore, edited.fitScore);
+    const other = await (await req(`/${unrelated}`)).json();
+    assert.equal(other.fit.resumeId, general.id);
+    assert.equal(list.find(({ id }: { id: string }) => id === unrelated)?.fitScore, other.fitScore);
   });
 });

@@ -132,7 +132,7 @@ export function createApp({ config, store, pdf, ai, publish, webDir = join(packa
 
   api.get('/resumes/:id', (c) => {
     const r = store.getResume(c.req.param('id'));
-    return r ? c.json(r) : c.json({ error: '이력서를 찾을 수 없습니다.' }, 404);
+    return r ? c.json({ ...r, hasSubmissionPdf: store.hasSubmissionPdf(r.id) }) : c.json({ error: '이력서를 찾을 수 없습니다.' }, 404);
   });
 
   api.put('/resumes/:id', async (c) => {
