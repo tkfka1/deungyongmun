@@ -64,7 +64,11 @@ export function mcpRoutes(db: DatabaseSync, storeFor: (id: string) => Store, not
     const grant = key ? undefined : token ? await oauthHere?.authenticate(c.req.header('Authorization')) : undefined;
     const profile = key ? { ...key, kind: 'key' } : grant ? { ...grant, kind: 'grant' } : undefined;
     if (!profile) {
-      const challenge = oauthHere ? `Bearer realm="Deungyongmun", resource_metadata="${oauthHere.resourceMetadataUrl}"` : 'Bearer realm="Deungyongmun"';
+      // RFC 6750: a token was sent but not accepted, so the client should refresh it or sign in again.
+      const invalid = c.req.header('Authorization') ? ', error="invalid_token"' : '';
+      const challenge = oauthHere
+        ? `Bearer realm="Deungyongmun", resource_metadata="${oauthHere.resourceMetadataUrl}"${invalid}`
+        : `Bearer realm="Deungyongmun"${invalid}`;
       return c.json({ error: 'MCP 인증이 필요합니다.' }, 401, { 'WWW-Authenticate': challenge });
     }
     if (c.req.method !== 'POST') return c.body(null, 405, { Allow: 'POST' });

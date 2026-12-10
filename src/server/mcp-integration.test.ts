@@ -439,7 +439,10 @@ describe('MCP connections and notifications', () => {
         body: '{}',
       });
       assert.equal(denied.status, 401);
-      assert.match(denied.headers.get('www-authenticate') ?? '', /resource_metadata=/);
+      assert.match(denied.headers.get('www-authenticate') ?? '', /resource_metadata=.*error="invalid_token"/);
+      const anonymous = await fetch(`${app.base}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+      assert.equal(anonymous.status, 401);
+      assert.doesNotMatch(anonymous.headers.get('www-authenticate') ?? '', /error=/, '토큰을 안 보냈으면 오류 코드 없이');
     } finally {
       await app.close();
       await hooks.close();
