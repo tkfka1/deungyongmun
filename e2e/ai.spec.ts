@@ -115,9 +115,9 @@ test.describe('AI 수정 제안', () => {
     ).json();
     await app.open(`#/jobs/${job.id}`);
     await page.getByRole('button', { name: '이 공고용 이력서 만들기' }).click();
-    await expect(page).toHaveURL(/#\/resume\/[\w-]+$/);
+    await expect(page).toHaveURL(new RegExp(`#/resume/[\\w-]+\\?job=${job.id}$`));
     const tailoredUrl = page.url();
-    const tailoredId = new URL(tailoredUrl).hash.split('/').at(-1);
+    const tailoredId = new URL(tailoredUrl).hash.split('?')[0]?.split('/').at(-1);
     expect(tailoredId).not.toBe(original.id);
     const tailored = await (await request.get(`/api/resumes/${tailoredId}`)).json();
     expect(tailored.data).toEqual(data);
