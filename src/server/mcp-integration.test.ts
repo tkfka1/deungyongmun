@@ -532,3 +532,46 @@ describe('Meta Muse', () => {
     }
   });
 });
+
+describe('unread activity per connection', () => {
+  test('each key keeps its own place; one reading does not hide events from another; revoking forgets it', async () => {
+    const hooks = await receiver();
+    const app = await start(hooks);
+    try {
+      const a = await keyClient(app, 'muse-a');
+      const b = await keyClient(app, 'muse-b');
+      const read = async (c: Awaited<ReturnType<typeof keyClient>>) =>
+        (json(await c.client.callTool({ name: 'list_unread_activity', arguments: {} })).events as { id: string }[]).map((e) => e.id);
+      // First calls start the places.
+      await read(a);
+      await read(b);
+      const created = (await (await app.call('POST', '/api/editor/resumes', { title: '연결별 확인' })).json()) as { id: string };
+      await app.deliver();
+      assert.ok((await read(a)).includes(created.id), 'A gets the new event');
+      assert.ok((await read(b)).includes(created.id), 'B still gets it after A read it');
+      assert.deepEqual(await read(a), [], 'once per connection');
+      assert.ok((await a.client.listTools()).tools.some((t) => t.name === 'set_unread_activity_events'));
+      // Revoking A forgets its place and last check; B is unaffected.
+      const db = (app.hub as unknown as { db: DatabaseSync }).db;
+      const rows = (reader: string) => [
+        (db.prepare('SELECT COUNT(*) AS n FROM notify_read_positions WHERE reader = ?').get(reader) as { n: number }).n,
+        (db.prepare('SELECT COUNT(*) AS n FROM mcp_polls WHERE subscriber = ?').get(reader) as { n: number }).n,
+      ];
+      assert.deepEqual(rows(`key:${a.id}`), [1, 1]);
+      assert.equal((await app.call('DELETE', `/api/mcp/keys/${a.id}`)).status, 204);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.deepEqual(rows(`key:${a.id}`), [0, 0], 'A forgotten');
+      assert.deepEqual(rows(`key:${b.id}`), [1, 1], 'B kept');
+      const keys = (await (await app.call('GET', '/api/mcp/keys')).json()) as { id: string; lastPoll: string | null }[];
+      assert.deepEqual(
+        keys.map((k) => [k.id === b.id, Boolean(k.lastPoll)]),
+        [[true, true]],
+      );
+      await a.client.close();
+      await b.client.close();
+    } finally {
+      await app.close();
+      await hooks.close();
+    }
+  });
+});

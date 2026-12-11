@@ -43,6 +43,13 @@ export function mcpRoutes(db: DatabaseSync, storeFor: (id: string) => Store, not
   );
   const pollOf = db.prepare('SELECT polled_at FROM mcp_polls WHERE subscriber = ? AND profile_id = ?');
   const lastPoll = (profileId: string, subscriber: string) => (pollOf.get(subscriber, profileId) as { polled_at: string } | undefined)?.polled_at ?? null;
+  const dropPoll = db.prepare('DELETE FROM mcp_polls WHERE subscriber = ? AND profile_id = ?');
+  /** 연결이 끝나면 그 연결의 이벤트 구독, 안 읽은 알림 위치·설정(hkaimcp reader), 마지막 확인 기록을 지운다. */
+  const forget = async (profileId: string, subscriber: string) => {
+    await notifier.removeSubscriber(profileId, subscriber);
+    await notifier.removeReader(profileId, subscriber);
+    dropPoll.run(subscriber, profileId);
+  };
 
   const remote = new Hono();
   remote.use('*', authMiddleware({ bindHost, account: null }));
@@ -148,7 +155,7 @@ export function mcpRoutes(db: DatabaseSync, storeFor: (id: string) => Store, not
   function issue(id: string) {
     const key = 'dym_mcp_' + randomBytes(32).toString('base64url');
     const createdAt = new Date().toISOString();
-    void notifier.removeSubscriber(id, 'key:legacy');
+    void forget(id, 'key:legacy');
     db.prepare(`INSERT INTO mcp_keys (profile_id, digest, created_at) VALUES (?, ?, ?)
       ON CONFLICT(profile_id) DO UPDATE SET digest = excluded.digest, created_at = excluded.created_at`).run(id, digest(key), createdAt);
     return { key, createdAt };
@@ -158,7 +165,7 @@ export function mcpRoutes(db: DatabaseSync, storeFor: (id: string) => Store, not
       keyId === 'legacy'
         ? db.prepare('DELETE FROM mcp_keys WHERE profile_id = ?').run(profileId)
         : db.prepare('DELETE FROM mcp_connections WHERE id = ? AND profile_id = ?').run(keyId, profileId);
-    void notifier.removeSubscriber(profileId, `key:${keyId}`);
+    void forget(profileId, `key:${keyId}`);
     return !!change.changes;
   }
   function list(profileId: string): McpKeySummary[] {
@@ -184,5 +191,5 @@ export function mcpRoutes(db: DatabaseSync, storeFor: (id: string) => Store, not
     );
     return { id, key, createdAt, name };
   }
-  return { remote, status, issue, revoke, list, issueNamed, lastPoll };
+  return { remote, status, issue, revoke, list, issueNamed, lastPoll, forget };
 }

@@ -407,8 +407,8 @@ export class ProfileHub {
       if (!profile) return c.json({ error: '프로필을 먼저 골라 주세요.', code: 'profile_required' }, 409);
       const grantId = c.req.param('id');
       if (!oauth || !(await oauth.revoke(profile, grantId))) return c.json({ error: 'OAuth 연결을 찾을 수 없습니다.' }, 404);
-      // 연결이 만든 MCP 이벤트 구독도 함께 끝낸다.
-      await this.notifier.removeSubscriber(profile, `grant:${grantId}`);
+      // 연결이 만든 MCP 이벤트 구독, 안 읽은 알림 위치, 마지막 확인 기록도 함께 지운다.
+      await mcp.forget(profile, `grant:${grantId}`);
       return c.body(null, 204);
     });
 
