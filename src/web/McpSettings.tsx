@@ -120,6 +120,12 @@ export function McpSettings() {
                     <span className="hk-list__title dym-connection-wrap">{item.name}</span>
                     <span className="hk-list__meta">
                       발급일 <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleDateString('ko-KR')}</time>
+                      {item.lastPoll && (
+                        <>
+                          {' · 정기 확인 '}
+                          <time dateTime={item.lastPoll}>{new Date(item.lastPoll).toLocaleString('ko-KR')}</time>
+                        </>
+                      )}
                     </span>
                   </div>
                   <button

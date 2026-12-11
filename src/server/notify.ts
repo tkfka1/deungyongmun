@@ -24,7 +24,7 @@ export function createDymNotifier(db: DatabaseSync, post?: PostOptions): { notif
 }
 
 /** 문서·공고가 바뀌면 그 id를 본문 id로 보낸다. 에이전트는 이 id로 get_resume 등을 부른다. */
-export function publish(notifier: Notifier, profileId: string, event: WebhookEventName, resource: { id?: string }): Promise<string> {
+export function publish(notifier: Notifier, profileId: string, event: WebhookEventName, resource: { id?: string }): Promise<string | null> {
   return notifier.emit(profileId, event, resource.id ? { id: resource.id } : {}, WEBHOOK_EVENT_LABELS[event]);
 }
 

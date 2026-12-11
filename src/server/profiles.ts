@@ -16,6 +16,7 @@ import type { PublishEvent } from './context.js';
 import type { Config } from './config.js';
 import { Store } from './db.js';
 import type { PostOptions } from 'hkaimcp';
+import type { ClientMetadataDocumentOptions } from 'hkaimcp/oauth';
 import type { Notifier } from 'hkaimcp/notify';
 import { integrationRoutes } from './integrations.js';
 import { mcpRoutes } from './mcp.js';
@@ -84,6 +85,8 @@ export interface HubDeps {
   createApp: (store: Store, publish: PublishEvent) => Hono;
   /** 테스트에서 웹훅 요청을 로컬 서버로 보낼 때 쓴다. */
   webhookPost?: PostOptions;
+  /** 테스트에서 client ID metadata document를 가져오는 방법. */
+  clientDocuments?: ClientMetadataDocumentOptions;
 }
 
 export class ProfileHub {
@@ -209,11 +212,16 @@ export class ProfileHub {
     const { config } = this.deps;
     const oauth =
       config.mcpOrigin && config.account
-        ? createMcpOAuth(this.db, config.mcpOrigin, (cookie) => {
-            const id = this.verify(cookie);
-            const profile = id ? this.row(id) : null;
-            return profile ? { id: profile.id, name: profile.name } : null;
-          })
+        ? createMcpOAuth(
+            this.db,
+            config.mcpOrigin,
+            (cookie) => {
+              const id = this.verify(cookie);
+              const profile = id ? this.row(id) : null;
+              return profile ? { id: profile.id, name: profile.name } : null;
+            },
+            this.deps.clientDocuments,
+          )
         : null;
     if (oauth) {
       app.use('*', oauth.publicRoutes);
@@ -391,7 +399,8 @@ export class ProfileHub {
       const id = this.verify(getCookie(c, PROFILE_COOKIE));
       if (!id) return c.json({ error: '프로필을 먼저 골라 주세요.', code: 'profile_required' }, 409);
       c.header('Cache-Control', 'no-store');
-      return c.json({ issuer: oauth ? config.mcpOrigin : null, grants: oauth ? await oauth.grants(id) : [] });
+      const grants = oauth ? await oauth.grants(id) : [];
+      return c.json({ issuer: oauth ? config.mcpOrigin : null, grants: grants.map((g) => ({ ...g, lastPoll: mcp.lastPoll(id, `grant:${g.id}`) })) });
     });
     app.delete('/api/mcp/oauth/:id', async (c) => {
       const profile = this.verify(getCookie(c, PROFILE_COOKIE));

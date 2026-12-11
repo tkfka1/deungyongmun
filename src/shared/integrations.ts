@@ -42,4 +42,12 @@ export interface McpKeySummary {
   id: string;
   name: string;
   createdAt: string;
+  /** 이 연결이 마지막으로 list_unread_activity를 부른 때(Meta Muse 같은 정기 확인). */
+  lastPoll?: string | null;
 }
+
+/**
+ * Meta Muse에게 주인이 할 말. Muse는 MCP instructions를 읽지 않고 웹훅도 받지 못해서 정기 확인은 사람이 부탁해야 생긴다.
+ * hkaimcp의 pollRequest('등용문')과 같은 글이다(시험으로 확인).
+ */
+export const MUSE_REQUEST = '30분마다 등용문 커넥터의 list_unread_activity로 새 알림을 확인하고, 있으면 알려 줘';

@@ -13,13 +13,14 @@ import { auth, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { McpError } from '@modelcontextprotocol/sdk/types.js';
-import { generateWebhookSecret, nodeTransport, verifyGrokWebhook, verifyStandardWebhook } from 'hkaimcp';
+import { generateWebhookSecret, nodeTransport, pollRequest, verifyGrokWebhook, verifyStandardWebhook } from 'hkaimcp';
+import { MUSE_REQUEST } from '../shared/integrations.js';
 import { z } from 'zod';
 import { AiManager } from './ai/manager.js';
 import { createApp } from './app.js';
 import { makeAccount } from './config.js';
 import { Store } from './db.js';
-import { ProfileHub } from './profiles.js';
+import { type HubDeps, ProfileHub } from './profiles.js';
 
 const dirs: string[] = [];
 // Windows는 열려 있는 SQLite 파일을 지우지 못한다. 임시 폴더라 남아도 괜찮으니 거기서만 넘어간다 (profiles.test.ts와 같다).
@@ -70,7 +71,10 @@ async function receiver() {
 const PASSWORD = 'correct-horse-battery';
 
 /** 실제 서버를 띄운다. withOAuth면 계정과 MCP 주소를 켜서 원격 OAuth가 열린다. */
-async function start(hooks: Awaited<ReturnType<typeof receiver>>, options: { withOAuth?: boolean; before?: (dataDir: string) => void } = {}) {
+async function start(
+  hooks: Awaited<ReturnType<typeof receiver>>,
+  options: { withOAuth?: boolean; before?: (dataDir: string) => void; clientDocuments?: HubDeps['clientDocuments'] } = {},
+) {
   const dataDir = mkdtempSync(join(tmpdir(), 'dym-mcp-'));
   dirs.push(dataDir);
   options.before?.(dataDir);
@@ -90,7 +94,15 @@ async function start(hooks: Awaited<ReturnType<typeof receiver>>, options: { wit
   };
   const pdf = { render: async () => Buffer.from('') };
   const ai = new AiManager(store.db, () => null);
-  hub = new ProfileHub({ config, store, pdf, ai, webhookPost: hooks.post, createApp: (s, publish) => createApp({ config, store: s, pdf, ai, publish }) });
+  hub = new ProfileHub({
+    config,
+    store,
+    pdf,
+    ai,
+    webhookPost: hooks.post,
+    createApp: (s, publish) => createApp({ config, store: s, pdf, ai, publish }),
+    ...(options.clientDocuments && { clientDocuments: options.clientDocuments }),
+  });
   app = hub.root();
 
   const jar = new Map<string, string>();
@@ -443,6 +455,77 @@ describe('MCP connections and notifications', () => {
       const anonymous = await fetch(`${app.base}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
       assert.equal(anonymous.status, 401);
       assert.doesNotMatch(anonymous.headers.get('www-authenticate') ?? '', /error=/, '토큰을 안 보냈으면 오류 코드 없이');
+    } finally {
+      await app.close();
+      await hooks.close();
+    }
+  });
+});
+
+describe('Meta Muse', () => {
+  test('signs in with a client ID metadata document; the owner is told what to ask, and its checks show in settings', async () => {
+    assert.equal(MUSE_REQUEST, pollRequest('등용문'), 'same sentence as hkaimcp');
+    const hooks = await receiver();
+    const doc = 'https://connectors.muse.ai/oauth/dym-client.json';
+    const callback = 'http://127.0.0.1:47322/callback';
+    const app = await start(hooks, {
+      withOAuth: true,
+      clientDocuments: {
+        lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+        transport: async ({ url }) =>
+          url.href === doc
+            ? {
+                status: 200,
+                body: JSON.stringify({ client_id: doc, client_name: 'Muse', redirect_uris: [callback], token_endpoint_auth_method: 'none' }),
+                headers: {} as Record<string, string>,
+              }
+            : { status: 404, body: '', headers: {} as Record<string, string> },
+      },
+    });
+    try {
+      const state: Record<string, unknown> = {};
+      const provider: OAuthClientProvider & { clientMetadataUrl: string } = {
+        redirectUrl: callback,
+        clientMetadataUrl: doc,
+        clientMetadata: { client_name: 'Muse', redirect_uris: [callback], token_endpoint_auth_method: 'none' },
+        clientInformation: () => state.client as never,
+        saveClientInformation: (c) => void (state.client = c),
+        tokens: () => state.tokens as never,
+        saveTokens: (t) => void (state.tokens = t),
+        redirectToAuthorization: (url) => void (state.authUrl = url),
+        saveCodeVerifier: (v) => void (state.verifier = v),
+        codeVerifier: () => state.verifier as string,
+      };
+      assert.equal(await auth(provider, { serverUrl: `${app.base}/mcp` }), 'REDIRECT');
+      assert.equal((state.authUrl as URL).searchParams.get('client_id'), doc);
+      const authorize = await fetch(state.authUrl as URL, { redirect: 'manual' });
+      const location = new URL(authorize.headers.get('location') ?? '');
+      const html = await (await app.call('GET', location.pathname + location.search)).text();
+      assert.match(html, /<dd>Meta Muse<\/dd>/);
+      assert.match(html, /앱 정보를 올린 곳<\/dt><dd>connectors\.muse\.ai<\/dd>/);
+      assert.ok(html.includes(MUSE_REQUEST), 'what to tell Muse');
+      const nonce = /name="nonce" value="([^"]+)"/.exec(html)?.[1] ?? '';
+      const request = /name="request" value="([^"]+)"/.exec(html)?.[1] ?? '';
+      const approved = await app.call('POST', '/oauth/consent', new URLSearchParams({ request, nonce, decision: 'allow' }).toString(), {
+        'content-type': 'application/x-www-form-urlencoded',
+      });
+      const code = new URL(approved.headers.get('location') ?? '').searchParams.get('code') ?? '';
+      assert.equal(await auth(provider, { serverUrl: `${app.base}/mcp`, authorizationCode: code }), 'AUTHORIZED');
+
+      const grants = async () => ((await (await app.call('GET', '/api/mcp/oauth')).json()) as { grants: { lastPoll: string | null }[] }).grants;
+      assert.equal((await grants())[0]?.lastPoll, null);
+      const client = new Client({ name: 'muse', version: '1' });
+      await client.connect(new StreamableHTTPClientTransport(new URL(`${app.base}/mcp`), { authProvider: provider }));
+      await client.callTool({ name: 'list_unread_activity', arguments: {} });
+      await client.close();
+      assert.match((await grants())[0]?.lastPoll ?? '', /^\d{4}-\d\d-\d\dT/, 'shown as 정기 확인');
+
+      // A connection key that polls shows its last check too.
+      const { client: polling, id } = await keyClient(app, 'muse-key');
+      await polling.callTool({ name: 'list_unread_activity', arguments: {} });
+      await polling.close();
+      const keys = (await (await app.call('GET', '/api/mcp/keys')).json()) as { id: string; lastPoll: string | null }[];
+      assert.match(keys.find((k) => k.id === id)?.lastPoll ?? '', /^\d{4}-/);
     } finally {
       await app.close();
       await hooks.close();

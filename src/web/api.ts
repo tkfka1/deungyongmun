@@ -16,6 +16,8 @@ export interface McpOAuthGrant {
   id: string;
   name: string;
   createdAt: string;
+  /** 마지막으로 list_unread_activity를 부른 때(Meta Muse 같은 정기 확인). */
+  lastPoll?: string | null;
 }
 
 export interface McpOAuthStatus {

@@ -3,10 +3,11 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { getConnInfo } from '@hono/node-server/conninfo';
-import { createOAuthServer, sqliteStore } from 'hkaimcp/oauth';
+import { type ClientMetadataDocumentOptions, createOAuthServer, sqliteStore } from 'hkaimcp/oauth';
 import { type Context, Hono, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import { MUSE_REQUEST } from '../shared/integrations.js';
 import { escapeHtml } from '../shared/render.js';
 import { PROFILE_COOKIE } from './auth.js';
 import { isLoopbackHost } from './config.js';
@@ -31,7 +32,12 @@ button[name=decision][value=deny]{background:#39302d}:focus-visible{outline:2px 
 
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-export function createMcpOAuth(db: DatabaseSync, origin: string, getProfile: (cookie: string | undefined) => Profile | null) {
+export function createMcpOAuth(
+  db: DatabaseSync,
+  origin: string,
+  getProfile: (cookie: string | undefined) => Profile | null,
+  clientDocuments?: ClientMetadataDocumentOptions,
+) {
   const configured = new URL(origin);
   if (
     (configured.protocol !== 'https:' && !(configured.protocol === 'http:' && isLoopbackHost(configured.hostname))) ||
@@ -56,6 +62,8 @@ export function createMcpOAuth(db: DatabaseSync, origin: string, getProfile: (co
     tokenPrefix: 'dym',
     resourceName: '등용문',
     store: sqliteStore(db),
+    // client_id가 HTTPS 주소인 클라이언트(OAuth Client ID Metadata Documents, MCP 2025-11-25)는 등록 없이 그 문서로 확인한다.
+    clientIdMetadataDocuments: clientDocuments ?? true,
   });
 
   const clientAddress = (c: Context) => {
@@ -92,10 +100,13 @@ export function createMcpOAuth(db: DatabaseSync, origin: string, getProfile: (co
     setCookie(c, nonceCookie, nonce, { ...cookieOptions, maxAge: 600 });
     // form-action은 걸지 않는다: 브라우저가 승인 뒤 클라이언트로 가는 리디렉트에도 적용해 막는다.
     c.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'");
-    const who = request.platform === 'grok' ? 'Grok Bot' : (request.clientName ?? request.redirectLabel);
+    const who = request.platform === 'grok' ? 'Grok Bot' : request.platform === 'muse' ? 'Meta Muse' : (request.clientName ?? request.redirectLabel);
+    // Muse는 웹훅을 받지 못하고 MCP instructions도 읽지 않는다. 이름만 Muse인 앱에도 안내는 보이되, 제목에는 쓰지 않는다.
+    const muse = request.platform === 'muse' || /\bmuse\b/i.test(request.clientName ?? '');
     return c.html(
       page(`
-<dl><dt>클라이언트</dt><dd>${escapeHtml(who)}</dd><dt>연결할 프로필</dt><dd>${escapeHtml(profile.name)}</dd><dt>응답을 받을 곳</dt><dd>${escapeHtml(request.redirectLabel)}</dd></dl>
+<dl><dt>클라이언트</dt><dd>${escapeHtml(who)}</dd>${request.clientIdHost ? `<dt>앱 정보를 올린 곳</dt><dd>${escapeHtml(request.clientIdHost)}</dd>` : ''}<dt>연결할 프로필</dt><dd>${escapeHtml(profile.name)}</dd><dt>응답을 받을 곳</dt><dd>${escapeHtml(request.redirectLabel)}</dd></dl>
+${muse ? `<p>Meta Muse는 알림을 받지 못하고 정해 둔 때마다 확인합니다. 승인한 뒤 Muse에게 이렇게 말하세요: 「${escapeHtml(MUSE_REQUEST)}」</p>` : ''}
 ${request.redirectKind === 'loopback' ? '<p>이 컴퓨터에서 연결을 시작한 앱인지 확인하세요.</p>' : ''}
 <p>이 앱에 문서와 경력 등 선택한 프로필의 MCP 도구 접근을 허용합니다. 설정에서 나중에 해제할 수 있습니다.</p>
 <form method="post" action="/oauth/consent">

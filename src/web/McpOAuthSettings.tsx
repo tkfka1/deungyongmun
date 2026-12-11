@@ -3,8 +3,10 @@ import { api, type McpOAuthGrant, type McpOAuthStatus } from './api';
 import { CopyField } from './ui/CopyField';
 import { useDialogs } from './ui/dialogs';
 import { toast } from './ui/hk';
+import { MUSE_REQUEST } from '../shared/integrations.js';
 
 const date = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium' });
+const dateTime = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short' });
 
 export function McpOAuthSettings() {
   const dialogs = useDialogs();
@@ -73,6 +75,7 @@ export function McpOAuthSettings() {
           <ol className="hk-text-ui hk-text-muted dym-connection-steps">
             <li>OpenAI dots에서는 ChatGPT 맞춤 MCP 앱에, Meta Muse에서는 맞춤 커넥터에 서버 주소를 등록합니다.</li>
             <li>OAuth 인증을 선택하고 등용문 승인 화면에서 프로필을 확인한 뒤 승인합니다.</li>
+            <li>Meta Muse는 알림을 받지 못합니다. 연결한 뒤 Muse에게 이렇게 말하세요: 「{MUSE_REQUEST}」</li>
           </ol>
           <p className="hk-text-ui hk-text-muted">클라이언트가 내부 서버 주소에 접속할 수 있어야 합니다.</p>
           {status.grants.length > 0 ? (
@@ -83,6 +86,12 @@ export function McpOAuthSettings() {
                     <span className="hk-list__title dym-connection-wrap">{grant.name}</span>
                     <span className="hk-list__meta">
                       승인일 <time dateTime={grant.createdAt}>{date.format(new Date(grant.createdAt))}</time>
+                      {grant.lastPoll && (
+                        <>
+                          {' · 정기 확인 '}
+                          <time dateTime={grant.lastPoll}>{dateTime.format(new Date(grant.lastPoll))}</time>
+                        </>
+                      )}
                     </span>
                   </div>
                   <button

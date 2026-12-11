@@ -31,7 +31,18 @@ export function mcpRoutes(db: DatabaseSync, storeFor: (id: string) => Store, not
       created_at TEXT NOT NULL,
       UNIQUE(profile_id, name)
     );
+    CREATE TABLE IF NOT EXISTS mcp_polls (
+      subscriber TEXT PRIMARY KEY,
+      profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+      polled_at TEXT NOT NULL
+    );
   `);
+  // Meta Muse처럼 웹훅이 없는 앱이 정기적으로 list_unread_activity를 부른 때. 설정 화면에 「정기 확인」으로 보인다.
+  const notePoll = db.prepare(
+    'INSERT INTO mcp_polls (subscriber, profile_id, polled_at) VALUES (?, ?, ?) ON CONFLICT(subscriber) DO UPDATE SET polled_at = excluded.polled_at',
+  );
+  const pollOf = db.prepare('SELECT polled_at FROM mcp_polls WHERE subscriber = ? AND profile_id = ?');
+  const lastPoll = (profileId: string, subscriber: string) => (pollOf.get(subscriber, profileId) as { polled_at: string } | undefined)?.polled_at ?? null;
 
   const remote = new Hono();
   remote.use('*', authMiddleware({ bindHost, account: null }));
@@ -117,7 +128,12 @@ export function mcpRoutes(db: DatabaseSync, storeFor: (id: string) => Store, not
       return record ? output(record) : missing('지원 기록을 찾을 수 없습니다.');
     });
     // 알림 도구(kongroo-dot·hkwallet과 같은 이름)와 MCP 이벤트 구독(OpenAI dots). 프로필이 소유자, 연결이 구독자다.
-    registerNotificationTools(server, notifier, { owner: profile.profile_id, subscriber: `${profile.kind}:${profile.id}` });
+    const subscriber = `${profile.kind}:${profile.id}`;
+    registerNotificationTools(server, notifier, {
+      owner: profile.profile_id,
+      subscriber,
+      onPoll: () => notePoll.run(subscriber, profile.profile_id, new Date().toISOString()),
+    });
     const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true });
     try {
       await server.connect(transport);
@@ -146,13 +162,14 @@ export function mcpRoutes(db: DatabaseSync, storeFor: (id: string) => Store, not
     return !!change.changes;
   }
   function list(profileId: string): McpKeySummary[] {
-    return db
+    const rows = db
       .prepare(`
       SELECT id, name, created_at AS createdAt FROM mcp_connections WHERE profile_id = ?
       UNION ALL SELECT 'legacy', '기존 연결 키', created_at FROM mcp_keys WHERE profile_id = ?
       ORDER BY createdAt DESC
     `)
       .all(profileId, profileId) as unknown as McpKeySummary[];
+    return rows.map((row) => ({ ...row, lastPoll: lastPoll(profileId, `key:${row.id}`) }));
   }
   function issueNamed(profileId: string, name: string) {
     const id = randomUUID();
@@ -167,5 +184,5 @@ export function mcpRoutes(db: DatabaseSync, storeFor: (id: string) => Store, not
     );
     return { id, key, createdAt, name };
   }
-  return { remote, status, issue, revoke, list, issueNamed };
+  return { remote, status, issue, revoke, list, issueNamed, lastPoll };
 }
