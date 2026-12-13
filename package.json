@@ -52,7 +52,7 @@
     "job-search"
   ],
   "dependencies": {
-    "@fontsource/noto-sans-kr": "^5.3.1",
+    "@fontsource/noto-sans-kr": "^5.3.2",
     "@hono/node-server": "^2.1.11",
     "@ladybugdb/core": "0.23.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
