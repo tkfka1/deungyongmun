@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync } from 'node:fs';
-import { Connection, Database, type QueryResult } from '@ladybugdb/core';
+import { Connection, Database, type LbugValue, type QueryResult } from '@ladybugdb/core';
 import { DEFAULT_CAREER_CATEGORIES, type CareerCategory, type CareerDraft, type CareerGraph } from '../../shared/career.js';
 
 const schema = [
@@ -15,13 +15,13 @@ const key = (value: string) => createHash('sha256').update(value).digest('hex');
 const itemId = (item: Pick<CareerDraft['items'][number], 'kind' | 'name'>) =>
   key(item.kind + ':' + item.name.normalize('NFKC').toLowerCase().replace(/\s+/g, ' '));
 
-function query(c: Connection, cypher: string, params?: Record<string, string>) {
+function query(c: Connection, cypher: string, params?: Record<string, LbugValue>) {
   const result = params ? c.executeSync(c.prepareSync(cypher), params) : c.querySync(cypher);
   if (Array.isArray(result)) throw new Error('Expected a single graph query');
   return result;
 }
 
-function write(c: Connection, cypher: string, params?: Record<string, string>) {
+function write(c: Connection, cypher: string, params?: Record<string, LbugValue>) {
   query(c, cypher, params).close();
 }
 
@@ -120,32 +120,48 @@ export function saveMemo(c: Connection, text: string, draft: CareerDraft): void 
     const key = itemId(item);
     return existing.get(key) ?? key;
   });
+  const entries = new Map<string, CareerDraft['items'][number] & { id: string }>();
+  for (const [index, item] of draft.items.entries()) {
+    const id = ids[index]!;
+    const previous = entries.get(id);
+    entries.set(id, previous ? { ...previous, detail: item.detail } : { id, ...item });
+  }
+  const links = new Map<string, { fromId: string; toId: string; label: string }>();
+  for (const { from, to, label } of draft.links) {
+    const fromId = ids[from]!;
+    const toId = ids[to]!;
+    if (fromId === toId) continue;
+    links.set(JSON.stringify([fromId, toId, label]), { fromId, toId, label });
+  }
   write(c, 'BEGIN TRANSACTION');
   try {
     write(c, 'MERGE (m:CareerMemo {id: $id}) ON CREATE SET m.text = $text', { id: memoId, text });
-    for (const [index, item] of draft.items.entries()) {
-      const id = ids[index]!;
+    write(
+      c,
+      `UNWIND CAST($entries AS STRUCT(id STRING, kind STRING, name STRING, detail STRING)[]) AS item
+       MERGE (i:CareerItem {id: item.id}) ON CREATE SET i.kind = item.kind, i.name = item.name
+       WITH i, item MATCH (m:CareerMemo {id: $memoId})
+       MERGE (m)-[d:Describes]->(i) SET d.detail = item.detail`,
+      { entries: Array.from(entries.values()), memoId },
+    );
+    if (links.size) {
       write(
         c,
-        `MERGE (i:CareerItem {id: $id}) ON CREATE SET i.kind = $kind, i.name = $name
-         WITH i MATCH (m:CareerMemo {id: $memoId})
-         MERGE (m)-[d:Describes]->(i) SET d.detail = $detail`,
-        { id, memoId, ...item },
+        `UNWIND CAST($links AS STRUCT(fromId STRING, toId STRING, label STRING)[]) AS link
+         MATCH (a:CareerItem {id: link.fromId}), (b:CareerItem {id: link.toId})
+         MERGE (a)-[:CareerLink {label: link.label}]->(b)`,
+        { links: Array.from(links.values()) },
       );
-    }
-    for (const link of draft.links) {
-      const from = ids[link.from]!;
-      const to = ids[link.to]!;
-      if (from === to) continue;
-      write(c, 'MATCH (a:CareerItem {id: $from}), (b:CareerItem {id: $to}) MERGE (a)-[:CareerLink {label: $label}]->(b)', {
-        from,
-        to,
-        label: link.label,
-      });
     }
     write(c, 'COMMIT');
   } catch (err) {
-    write(c, 'ROLLBACK');
+    try {
+      write(c, 'ROLLBACK');
+    } catch (rollbackError) {
+      if (!(rollbackError instanceof Error) || !rollbackError.message.includes('No active transaction')) {
+        throw new AggregateError([err, rollbackError], 'Failed to save and roll back career records');
+      }
+    }
     throw err;
   }
 }

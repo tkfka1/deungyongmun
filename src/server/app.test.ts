@@ -142,6 +142,26 @@ describe('http: loopback', () => {
     assert.equal(res.status, 415);
   });
 
+  test('saves a full career draft with its relationships and accepts a retry', async () => {
+    const items = Array.from({ length: 30 }, (_, i) => ({ kind: 'projects', name: `프로젝트 ${i + 1}`, detail: `자료 ${i + 1}` }));
+    const links = items.flatMap((_, from) => [
+      { from, to: (from + 1) % items.length, label: '같은 기술 사용' },
+      { from, to: (from + 2) % items.length, label: '같은 환경 사용' },
+    ]);
+    const write = () =>
+      req('/api/career/memos', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ text: '내 경력 일괄 정리', draft: { items, links } }),
+      });
+    const first = await write();
+    assert.equal(first.status, 201);
+    const graph = await first.json();
+    assert.equal(graph.items.length, items.length);
+    assert.equal(graph.links.length, links.length);
+    assert.deepEqual(await (await write()).json(), graph);
+  });
+
   test('annotation round trip', async () => {
     const put = await req(`/api/resumes/${id}/annotations/b-paynote-1`, {
       method: 'PUT',
