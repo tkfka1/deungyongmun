@@ -1,5 +1,8 @@
 // 채용공고 데이터 모델. 공고 대시보드(jobs)가 채우고, AI 맞춤 작성이 읽는다.
 
+export const APPLICATION_STATUSES = ['지원 예정', '서류 제출', '과제', '1차 면접', '2차 면접', '최종 합격', '불합격', '보류', '보관'] as const;
+export type ApplicationStatus = (typeof APPLICATION_STATUSES)[number];
+
 export interface JobPosting {
   id: string;
   /** 'wanted' | 'manual' 등 수집처 */

@@ -1,11 +1,10 @@
 // jobs, applications 테이블 접근.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
-import type { JobPosting } from '../../shared/job.js';
+import type { ApplicationStatus, JobPosting } from '../../shared/job.js';
 import type { ResumeRecord } from '../../shared/resume.js';
 
-export const APPLICATION_STATUSES = ['지원 예정', '서류 제출', '과제', '1차 면접', '2차 면접', '최종 합격', '불합격', '보류'] as const;
-export type ApplicationStatus = (typeof APPLICATION_STATUSES)[number];
+export { APPLICATION_STATUSES, type ApplicationStatus } from '../../shared/job.js';
 
 export interface Application {
   id: string;

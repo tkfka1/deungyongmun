@@ -14,11 +14,26 @@ test('경력 메모가 프로필별 그래프에 저장되고 이력서로 이�
   const graph = await (await page.request.get('/api/career')).json();
   expect(graph.items).toHaveLength(2);
   expect(graph.links).toHaveLength(1);
+  const saved = page.getByRole('region', { name: '저장한 기록' });
+  await saved.getByLabel('기록 검색').fill('장애');
+  await expect(saved.getByRole('button', { name: '정산 배치' })).toBeVisible();
+  await expect(saved.getByRole('button', { name: 'Kotlin' })).toHaveCount(0);
+  await saved.getByLabel('분류').selectOption('skills');
+  await expect(saved.getByText('검색 조건에 맞는 기록이 없습니다.')).toBeVisible();
+  await saved.getByLabel('기록 검색').clear();
+  await expect(saved.getByRole('button', { name: 'Kotlin' })).toBeVisible();
+
+  await page.getByRole('button', { name: '기본 정보 편집' }).click();
+  const basics = page.getByRole('dialog', { name: '기본 정보 편집' });
+  await basics.getByLabel('이름', { exact: true }).fill('테스트 이름');
+  await basics.getByRole('button', { name: '저장', exact: true }).click();
+  await expect(basics).toBeHidden();
 
   await page.getByRole('button', { name: '이력서 초안 만들기' }).click();
   await expect(page.getByRole('heading', { name: '경력 기록으로 만든 이력서' })).toBeVisible();
   const id = new URL(page.url()).hash.split('/').at(-1);
   const resume = await (await page.request.get(`/api/resumes/${id}`)).json();
+  expect(resume.data.basics.name).toBe('테스트 이름');
   expect(JSON.stringify(resume.data.sections)).toContain('Kotlin');
   expect(resume.data.sections.find((section: { kind: string }) => section.kind === 'projects').entries[0].bullets[0].text).toBe('장애 대응');
 
@@ -91,7 +106,8 @@ test('분류를 만들고 이름을 바꾸며 기록마다 코멘트를 저장�
   await dialog.getByLabel('편집할 분류').selectOption('projects');
   await dialog.getByLabel('분류 이름').fill('프로젝트 경험');
   await dialog.getByRole('button', { name: '저장', exact: true }).click();
-  await expect(page.getByText('프로젝트 경험', { exact: true })).toBeVisible();
+  const saved = page.getByRole('region', { name: '저장한 기록' }).getByRole('list');
+  await expect(saved.getByText('프로젝트 경험', { exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: '분류 관리' }).click();
   dialog = page.getByRole('dialog', { name: '분류 관리' });
@@ -104,7 +120,7 @@ test('분류를 만들고 이름을 바꾸며 기록마다 코멘트를 저장�
   await dialog.getByLabel('코멘트', { exact: true }).fill('장애 시간은 다시 확인');
   await dialog.getByRole('button', { name: '저장', exact: true }).click();
   await page.reload();
-  const item = page.getByText('운영 경험', { exact: true });
+  const item = saved.getByText('운영 경험', { exact: true });
   await expect(item).toBeVisible();
   await expect(page.getByText('코멘트 · 장애 시간은 다시 확인')).toBeVisible();
   await page.getByRole('button', { name: '이력서 초안 만들기' }).click();

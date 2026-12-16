@@ -15,8 +15,8 @@ export interface OnboardingState {
   hasOwnResume: boolean;
 }
 
-async function call<T>(method: string, body?: unknown): Promise<T> {
-  const res = await fetch('/api/onboarding', {
+async function call<T>(method: string, body?: unknown, path = ''): Promise<T> {
+  const res = await fetch(`/api/onboarding${path}`, {
     method,
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -32,6 +32,7 @@ async function call<T>(method: string, body?: unknown): Promise<T> {
 
 export const onboardingApi = {
   get: () => call<OnboardingState>('GET'),
+  saveProfile: (basics: Basics) => call<Basics>('PUT', basics, '/profile'),
   finish: (body: { start: Start; removeSample: boolean; basics?: Basics }) =>
     call<{ resume: { id: string; title: string } | null; removedSample: boolean }>('POST', body),
   reset: () => call<void>('DELETE'),

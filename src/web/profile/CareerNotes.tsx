@@ -3,6 +3,7 @@ import { DEFAULT_CAREER_CATEGORIES, type CareerDraft, type CareerGraph } from '.
 import { FormDialog } from '../ui/FormDialog';
 import { ErrorBanner } from '../ui/parts';
 import { go, href } from '../ui/route';
+import { CareerProfile } from './CareerProfile';
 
 async function request<T>(path = '', body?: unknown): Promise<T> {
   const response = await fetch(
@@ -33,8 +34,18 @@ export function CareerNotes() {
   const [edit, setEdit] = useState<Edit | null>(null);
   const [editing, setEditing] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
   const categories = graph?.categories ?? DEFAULT_CAREER_CATEGORIES;
   const editedItem = edit?.type === 'item' ? graph?.items.find((item) => item.id === edit.id) : null;
+  const searchWords = search.trim().normalize('NFKC').toLowerCase().split(/\s+/).filter(Boolean);
+  const items = graph?.items ?? [];
+  const visibleItems = items.filter((item) => {
+    if (categoryFilter && item.categoryId !== categoryFilter) return false;
+    if (!searchWords.length) return true;
+    const searchable = [item.name, item.categoryName, item.detail, item.comment].join(' ').normalize('NFKC').toLowerCase();
+    return searchWords.every((word) => searchable.includes(word));
+  });
 
   function openEdit(value: Edit) {
     setEditError(null);
@@ -87,6 +98,7 @@ export function CareerNotes() {
           <p className="hk-page-header__desc">회사, 프로젝트, 기술, 자격증처럼 기억나는 내용을 자유롭게 적으세요.</p>
         </div>
         <div className="hk-page-header__actions">
+          <CareerProfile />
           <a className="hk-btn" href={href('resume', 'list')}>
             이력서 목록
           </a>
@@ -240,8 +252,34 @@ export function CareerNotes() {
         {graph && graph.items.length > 0 && (
           <>
             <p className="hk-text-ui hk-text-muted">이력서 초안을 만들 때 저장한 경력 기록을 자동으로 가져옵니다.</p>
+            <div className="dym-two">
+              <div className="hk-field">
+                <label className="hk-label" htmlFor="career-search">
+                  기록 검색
+                </label>
+                <input id="career-search" className="hk-input" type="search" value={search} onChange={(event) => setSearch(event.target.value)} />
+              </div>
+              <div className="hk-field">
+                <label className="hk-label" htmlFor="career-category-filter">
+                  분류
+                </label>
+                <div className="hk-select">
+                  <select id="career-category-filter" value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)}>
+                    <option value="">모든 분류</option>
+                    {categories.map((category) => (
+                      <option key={category.id} value={category.id}>
+                        {category.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
+            <p className="hk-text-ui hk-text-muted" aria-live="polite">
+              {visibleItems.length ? `기록 ${visibleItems.length}건` : '검색 조건에 맞는 기록이 없습니다.'}
+            </p>
             <ul className="dym-career-items">
-              {graph.items.map((item) => (
+              {visibleItems.map((item) => (
                 <li key={item.id}>
                   <div className="hk-cluster">
                     <button

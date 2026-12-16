@@ -80,6 +80,21 @@ describe('onboarding', () => {
     assert.equal(res.status, 400);
   });
 
+  test('edits reusable profile basics without creating or rewriting resumes', async () => {
+    const { call, store } = setup();
+    const before = store.listResumes();
+    const basics = { name: '새 프로필', email: 'test@example.com', links: ['https://example.com'] };
+    const result = await call('PUT', '/api/onboarding/profile', basics);
+    assert.equal(result.status, 200);
+    assert.deepEqual(await result.json(), basics);
+    assert.deepEqual(store.listResumes(), before);
+    assert.deepEqual((await (await call('GET', '/api/onboarding')).json()).profile, basics);
+    const created = await (await call('POST', '/api/editor/resumes', { title: '기본 정보로 새 이력서' })).json();
+    assert.deepEqual(created.data.basics, basics);
+    assert.equal((await call('PUT', '/api/onboarding/profile', { name: ' ' })).status, 400);
+    assert.deepEqual((await (await call('GET', '/api/onboarding')).json()).profile, basics);
+  });
+
   test('edited sample is kept even when asked to remove it', async () => {
     const { call, store } = setup();
     const sample = store.listResumes()[0]!;

@@ -8,8 +8,9 @@ import { ErrorBanner } from '../ui/parts';
 import { href } from '../ui/route';
 import { APPLICATION_STATUSES, errorMessage, jobsApi, type Application, type ApplicationStatus } from '../jobs/api';
 
-const DONE: ApplicationStatus[] = ['최종 합격', '불합격', '보류'];
+const DONE: ApplicationStatus[] = ['최종 합격', '불합격', '보류', '보관'];
 const INTERVIEW: ApplicationStatus[] = ['1차 면접', '2차 면접'];
+const STAGES = APPLICATION_STATUSES.filter((status) => status !== '보관');
 
 function StatusBadge({ status }: { status: ApplicationStatus }) {
   const tone = status === '최종 합격' ? ' hk-badge--success' : status === '불합격' ? ' hk-badge--danger' : status === '보류' ? ' hk-badge--warning' : '';
@@ -61,7 +62,7 @@ export function TrackerView() {
         <dl className="dym-stats">
           <div>
             <dt>전체 지원</dt>
-            <dd>{items.length}</dd>
+            <dd>{items.length - (counts.get('보관') ?? 0)}</dd>
           </div>
           <div>
             <dt>진행 중</dt>
@@ -110,15 +111,17 @@ export function TrackerView() {
                       <span className="dym-card__brand">{app.company}</span>
                       <span className="dym-card__sub">{app.title}</span>
                     </div>
-                    <div className="dym-progress" aria-hidden="true">
-                      <span style={{ inlineSize: `${((APPLICATION_STATUSES.indexOf(app.status) + 1) / APPLICATION_STATUSES.length) * 100}%` }} />
-                    </div>
+                    {st !== '보관' && (
+                      <div className="dym-progress" aria-hidden="true">
+                        <span style={{ inlineSize: `${((STAGES.indexOf(st) + 1) / STAGES.length) * 100}%` }} />
+                      </div>
+                    )}
                     <div className="dym-card__info">
                       <span className="dym-card__meta">
                         <StatusBadge status={app.status} />
                         {app.appliedAt && <span>지원일 {app.appliedAt}</span>}
                       </span>
-                      <span className="dym-card__meta">{app.nextStep ? `다음: ${app.nextStep}` : '다음 할 일 없음'}</span>
+                      {st !== '보관' && <span className="dym-card__meta">{app.nextStep ? `다음: ${app.nextStep}` : '다음 할 일 없음'}</span>}
                     </div>
                   </button>
                 </li>

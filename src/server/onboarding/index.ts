@@ -112,6 +112,13 @@ export const onboardingModule: FeatureModule = {
       });
     });
 
+    app.put('/profile', async (c) => {
+      const basics = cleanBasics(await c.req.json().catch(() => null));
+      if (!basics) return c.json({ error: '이름을 입력해 주세요.' }, 400);
+      setSetting(db, PROFILE_KEY, JSON.stringify(basics));
+      return c.json(basics);
+    });
+
     app.post('/', async (c) => {
       const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
       const start = body?.start;

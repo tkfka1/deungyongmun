@@ -399,6 +399,9 @@ describe('http: /api/jobs', () => {
     assert.equal(list.length, 2);
     assert.equal(list.find((x: { id: string }) => x.id === a.id).jobId, null, 'ON DELETE SET NULL');
 
+    const archived = await (await req(`/applications/${standalone.id}`, { method: 'PATCH', body: { status: '보관' } })).json();
+    assert.equal(archived.status, '보관');
+    assert.equal(archived.appliedAt, null);
     assert.equal((await req(`/applications/${standalone.id}`, { method: 'DELETE' })).status, 204);
     assert.equal((await req(`/applications/${standalone.id}`, { method: 'DELETE' })).status, 404);
   });

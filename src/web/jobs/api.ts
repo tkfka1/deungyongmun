@@ -1,10 +1,9 @@
 // 공고·지원 현황 화면이 쓰는 API. 401이면 로그인으로 보낸다.
 import type { CareerRecommendation, CareerResumeSelection } from '../../shared/career.js';
-import type { JobPosting } from '../../shared/job.js';
+import type { ApplicationStatus, JobPosting } from '../../shared/job.js';
 import type { ResumeSummary } from '../api';
 
-export const APPLICATION_STATUSES = ['지원 예정', '서류 제출', '과제', '1차 면접', '2차 면접', '최종 합격', '불합격', '보류'] as const;
-export type ApplicationStatus = (typeof APPLICATION_STATUSES)[number];
+export { APPLICATION_STATUSES, type ApplicationStatus } from '../../shared/job.js';
 
 export interface Application {
   id: string;
