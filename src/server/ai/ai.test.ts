@@ -261,3 +261,44 @@ describe('diff', async () => {
     );
   });
 });
+
+test('일반 이력서 채팅과 초안은 수정한 경력 본문과 지정한 기간을 사용한다', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'dym-career-chat-'));
+  dirs.push(dataDir);
+  const store = Store.open(dataDir);
+  let prompt = '';
+  const ai: AiService = {
+    complete: async (req: CompletionRequest) => {
+      prompt = req.prompt;
+      return { text: JSON.stringify({ message: '확인했습니다.', proposals: [], questions: [] }), providerId: 'fake', model: null };
+    },
+  };
+  try {
+    const app = createApp({ config: { host: '127.0.0.1', account: null, dataDir }, store, pdf: { render: async () => Buffer.from('') }, ai });
+    const post = (path: string, body: unknown) =>
+      app.request(`http://127.0.0.1:4747/api/${path}`, {
+        method: 'POST',
+        headers: { host: '127.0.0.1:4747', 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    const base = { name: '가상 회사', categoryId: 'experience', comment: '개인 코멘트' };
+    const created = await (await post('career/items', { ...base, detail: '교체 전 내용' })).json();
+    const id = created.items[0].id;
+    const edit = await post(`career/items/${id}`, { ...base, detail: '주문 처리 자동화', period: { start: '2020-02', end: '2021-03', ongoing: false } });
+    assert.equal(edit.status, 200);
+    store.seedIfEmpty();
+    const res = await post(`ai/resumes/${store.listResumes()[0]!.id}/chat`, { message: '자동화 경험을 활용해줘' });
+    assert.equal(res.status, 200);
+    assert.match(prompt, /<source_material>/);
+    assert.match(prompt, /주문 처리 자동화/);
+    assert.match(prompt, /2020.02 ~ 2021.03/);
+    assert.doesNotMatch(prompt, /개인 코멘트|교체 전 내용/);
+    const resume = await (await post('career/resume', {})).json();
+    const entry = resume.data.sections[0].entries[0];
+    assert.equal(entry.period, '2020.02 ~ 2021.03');
+    assert.equal(entry.bullets[0].text, '주문 처리 자동화');
+    assert.doesNotMatch(JSON.stringify(resume.data), /개인 코멘트|교체 전 내용/);
+  } finally {
+    store.close();
+  }
+});

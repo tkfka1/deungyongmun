@@ -47,11 +47,30 @@ export const DEFAULT_CAREER_CATEGORIES: CareerCategory[] = (Object.keys(CAREER_K
   kind,
 }));
 
+export interface CareerPeriod {
+  /** 알고 있는 자리까지만 입력한다. 예: 2024, 2024-03, 2024-03-15. 모르는 날짜는 빈 문자열이다. */
+  start: string;
+  end: string;
+  ongoing: boolean;
+}
+
+export interface CareerItemPayload {
+  categoryId: string;
+  name: string;
+  comment: string;
+  detail?: string | null;
+  period?: CareerPeriod | null;
+  links?: Array<{ to: string; label: string }>;
+}
+
 export interface SavedCareerItem extends CareerItem {
   id: string;
   categoryId: string;
   categoryName: string;
   comment: string;
+  period?: CareerPeriod;
+  /** 세부 내용을 수정한 경우에만 메모에서 모은 원문을 함께 돌려준다. */
+  originalDetail?: string;
 }
 
 export interface CareerResumeSelection {

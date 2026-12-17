@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { CareerGraph } from '../../shared/career.js';
+import { periodLabel } from '../../shared/careerDates.js';
 import type { Resume } from '../../shared/resume.js';
 
 export function addCareerItems(resume: Resume, items: CareerGraph['items']): Resume {
@@ -17,6 +18,11 @@ export function addCareerItems(resume: Resume, items: CareerGraph['items']): Res
     if (!entry) {
       entry = { id: entryId, title: item.name, bullets: [] };
       section.entries.push(entry);
+    }
+    // 자동 추정 날짜는 본문에만 남기고, 사용자가 지정한 기간만 별도 필드에 반영한다.
+    if (item.period && !entry.period) {
+      const label = periodLabel(item.period);
+      if (label) entry.period = label;
     }
     for (const text of item.detail
       .split('\n')

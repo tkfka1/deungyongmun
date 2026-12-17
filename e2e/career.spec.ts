@@ -16,12 +16,12 @@ test('경력 메모가 프로필별 그래프에 저장되고 이력서로 이�
   expect(graph.links).toHaveLength(1);
   const saved = page.getByRole('region', { name: '저장한 기록' });
   await saved.getByLabel('기록 검색').fill('장애');
-  await expect(saved.getByRole('button', { name: '정산 배치' })).toBeVisible();
-  await expect(saved.getByRole('button', { name: 'Kotlin' })).toHaveCount(0);
+  await expect(saved.getByRole('button', { name: '정산 배치', exact: true })).toBeVisible();
+  await expect(saved.getByRole('button', { name: 'Kotlin', exact: true })).toHaveCount(0);
   await saved.getByLabel('분류').selectOption('skills');
   await expect(saved.getByText('검색 조건에 맞는 기록이 없습니다.')).toBeVisible();
   await saved.getByLabel('기록 검색').clear();
-  await expect(saved.getByRole('button', { name: 'Kotlin' })).toBeVisible();
+  await expect(saved.getByRole('button', { name: 'Kotlin', exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: '기본 정보 편집' }).click();
   const basics = page.getByRole('dialog', { name: '기본 정보 편집' });
@@ -129,4 +129,49 @@ test('분류를 만들고 이름을 바꾸며 기록마다 코멘트를 저장�
   const resume = await (await page.request.get(`/api/resumes/${resumeId}`)).json();
   expect(resume.data.sections[0].title).toBe('운영 경험');
   expect(JSON.stringify(resume.data)).not.toContain('장애 시간은 다시 확인');
+});
+
+test('경력 합계, 연도별 기록, 양방향 관계 및 자격 갱신 확인', async ({ app, page }) => {
+  const result = await page.request.post('/api/career/memos', {
+    data: {
+      text: '예시 경력 묶음',
+      draft: {
+        items: [
+          { kind: 'experience', name: '첫 번째 회사', detail: '2019.11 ~ 2020.03 인턴' },
+          { kind: 'experience', name: '두 번째 회사', detail: '2020.03 ~ 2020.12' },
+          { kind: 'projects', name: '도서 검색', detail: '2020.04 ~ 2020.08 검색 개선' },
+          { kind: 'skills', name: 'Kotlin', detail: '서버 개발' },
+          { kind: 'certifications', name: '가상 자격', detail: '2020.03.21 취득. 만료일 2022.03.20.' },
+          { kind: 'certifications', name: '별도 자격', detail: '2019.01 취득.' },
+        ],
+        links: [
+          { from: 1, to: 2, label: '수행' },
+          { from: 2, to: 3, label: '사용 기술' },
+        ],
+      },
+    },
+  });
+  await expect(result).toBeOK();
+  await app.open('#/profile');
+  const region = page.getByRole('region', { name: '저장한 기록' });
+  await expect(page.getByText('근무 기간 1년 2개월')).toBeVisible();
+  await region.getByRole('button', { name: '타임라인' }).click();
+  await expect(region.getByRole('heading', { level: 3 })).toHaveText(['2020년', '2019년', '날짜 미입력']);
+  await expect(region.getByRole('listitem').first()).toContainText('도서 검색');
+  await region.getByRole('button', { name: '두 번째 회사 연결 기록 1건' }).click();
+  await expect(region.getByRole('listitem')).toHaveCount(1);
+  await expect(region.getByText('두 번째 회사 → 수행 → 도서 검색')).toBeVisible();
+  await region.getByRole('button', { name: '도서 검색 연결 기록 2건' }).click();
+  await expect(region.getByRole('listitem')).toHaveCount(2);
+  await expect(region.getByText('도서 검색 → 사용 기술 → Kotlin')).toBeVisible();
+  await region.getByRole('button', { name: '이전', exact: true }).click();
+  await expect(region.getByText('두 번째 회사에 연결된 기록')).toBeVisible();
+  await region.getByRole('button', { name: '전체 보기' }).click();
+  await region.getByRole('button', { name: '갱신 확인 1건' }).click();
+  await expect(region.getByRole('listitem')).toHaveCount(1);
+  await expect(region.getByText('만료일 경과')).toBeVisible();
+  await expect(region.getByText('가상 자격')).toBeVisible();
+  await region.getByRole('button', { name: '조건 지우기' }).click();
+  await expect(region.getByRole('listitem')).toHaveCount(6);
+  await app.expectAccessible();
 });
