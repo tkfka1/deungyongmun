@@ -123,9 +123,13 @@ export function mcpRoutes(db: DatabaseSync, storeFor: (id: string) => Store, not
       const job = jobs.get(id);
       return job ? output(job) : missing('공고를 찾을 수 없습니다.');
     });
-    server.registerTool('get_career', { description: '현재 프로필의 경력 기록과 항목 간 관계를 조회합니다.', annotations }, () => {
-      const graph = profileGraph(store.path);
-      return output({ ...graph, items: graph.items.map(({ originalDetail: _original, ...item }) => item) });
+    server.registerTool('get_career', { description: '현재 프로필의 경력 기록과 관계를 조회합니다. 코멘트와 수정 전 원문은 제외합니다.', annotations }, () => {
+      const { categories, links, items } = profileGraph(store.path);
+      return output({
+        categories,
+        links,
+        items: items.map(({ id, categoryId, categoryName, kind, name, detail, period }) => ({ id, categoryId, categoryName, kind, name, detail, period })),
+      });
     });
 
     server.registerTool('list_applications', { description: '현재 프로필의 지원 현황을 조회합니다.', inputSchema: page, annotations }, ({ offset, limit }) =>

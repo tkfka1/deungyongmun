@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
+import { sqliteStore } from 'hkaimcp/oauth';
 import { AiManager } from './ai/manager.js';
 import { createApp } from './app.js';
 import { Store } from './db.js';
@@ -45,6 +46,56 @@ function setup() {
 }
 
 describe('profiles', () => {
+  test('profile copies exclude shared notification, OAuth, MCP and provider data', async (t) => {
+    const { hub, call } = setup();
+    const source = hub.storeFor(DEFAULT_PROFILE);
+    t.after(() => {
+      hub.close();
+      source.close();
+    });
+    hub.appFor(DEFAULT_PROFILE);
+    sqliteStore(source.db);
+    source.db.exec(`
+      INSERT INTO notify_targets (id, owner, kind, verified, data) VALUES ('hook', 'other', 'webhook', 0, '{"secret":"sample-hook-secret"}');
+      INSERT INTO oauth_clients (id, data) VALUES ('client', '{"name":"sample-client"}');
+      INSERT INTO mcp_polls VALUES ('subscriber', 'default', '2025-01-01');
+      INSERT INTO app_settings VALUES ('profile.basics', '{"name":"테스트"}');
+    `);
+    const response = await call('POST', '/api/profiles/default/copy', { name: '복사본' });
+    assert.equal(response.status, 201);
+    const copy = hub.storeFor((await response.json()).id);
+    const sharedTables = copy.db
+      .prepare(`
+      SELECT name FROM sqlite_schema WHERE type = 'table'
+        AND (name GLOB 'notify_*' OR name GLOB 'oauth_*' OR name GLOB 'mcp_*' OR name GLOB 'webhook_*' OR name IN ('profiles', 'ai_providers'))
+    `)
+      .all();
+    assert.deepEqual(sharedTables, []);
+    assert.equal(readFileSync(copy.path).includes('sample-hook-secret'), false);
+    assert.deepEqual(
+      copy.db
+        .prepare('SELECT key, value FROM app_settings')
+        .all()
+        .map((row) => [row.key, row.value]),
+      [['profile.basics', '{"name":"테스트"}']],
+    );
+    assert.deepEqual(copy.listResumes(), source.listResumes());
+    assert.ok(source.db.prepare("SELECT 1 FROM notify_targets WHERE id = 'hook'").get());
+    assert.ok(source.db.prepare("SELECT 1 FROM oauth_clients WHERE id = 'client'").get());
+    assert.ok(source.db.prepare("SELECT 1 FROM mcp_polls WHERE subscriber = 'subscriber'").get());
+  });
+
+  test('the profile hub disables storage of profile lists, integration settings and nested app responses', async (t) => {
+    const { hub, call } = setup();
+    t.after(() => hub.close());
+    await call('POST', '/api/profiles/default/select', {});
+    for (const path of ['/api/profiles', '/api/mcp/keys', '/api/mcp/oauth', '/api/resumes', '/api/career']) {
+      const response = await call('GET', path);
+      assert.equal(response.status, 200, path);
+      assert.equal(response.headers.get('cache-control'), 'private, no-store', path);
+    }
+  });
+
   test('copying a locked profile requires its PIN and the copy stays locked', async () => {
     const { hub, call } = setup();
     const source = await (await call('POST', '/api/profiles', { name: '잠금 원본', pin: '1234' })).json();

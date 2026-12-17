@@ -119,6 +119,14 @@ describe('http: loopback', () => {
     assert.equal((await res.json()).length, 1);
   });
 
+  test('profile JSON, exports and PDF downloads are never cached', async () => {
+    for (const path of ['/api/resumes', `/api/resumes/${id}`, `/api/editor/resumes/${id}/export`, `/api/resumes/${id}/pdf`]) {
+      const res = await req(path);
+      assert.equal(res.status, 200, path);
+      assert.equal(res.headers.get('cache-control'), 'private, no-store', path);
+    }
+  });
+
   test('foreign Host header is rejected (DNS rebinding)', async () => {
     const res = await req('/api/resumes', {}, 'evil.example:4747');
     assert.equal(res.status, 403);
@@ -242,6 +250,7 @@ describe('http: loopback', () => {
   test('fonts are served and path traversal is blocked', async () => {
     const ok = await req('/fonts/400.css');
     assert.equal(ok.status, 200);
+    assert.equal(ok.headers.get('cache-control'), 'public, max-age=31536000, immutable');
     assert.match(await ok.text(), /Noto Sans KR/);
     const bad = await req('/fonts/..%2F..%2Fpackage.json');
     assert.equal(bad.status, 404);

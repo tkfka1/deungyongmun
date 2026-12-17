@@ -17,15 +17,16 @@ npm run dev        # 화면 http://127.0.0.1:4747 (Vite), API 4748
 
 ## 확인 명령
 
-| 명령                 | 하는 일                                                                  | CI                                        |
-| -------------------- | ------------------------------------------------------------------------ | ----------------------------------------- |
-| `npm run check`      | 아래 다섯 가지를 한 번에                                                 |                                           |
-| `npm run lint`       | Biome 린트와 포맷 검사. 고치려면 `npm run format`                        | ✓                                         |
-| `npm run check:ui`   | 화면 코드가 hkaiservice 규칙을 지키는지 (색 토큰, 이모지, 기본 대화상자) | ✓                                         |
-| `npm run typecheck`  | 화면, 서버, 테스트 코드 타입 검사                                        | ✓                                         |
-| `npm test`           | 서버와 공용 코드 단위 테스트 (`src/**/*.test.ts`)                        | Ubuntu · macOS · Windows, Node 22.13 · 24 |
-| `npm run test:e2e`   | 브라우저 E2E: 데스크톱, 모바일, 접근성(axe), 라이트·다크                 | ✓                                         |
-| `npm run test:smoke` | npm 패키지로 묶어 설치하고 실행되는지                                    | ✓                                         |
+| 명령                    | 하는 일                                                                  | CI                                        |
+| ----------------------- | ------------------------------------------------------------------------ | ----------------------------------------- |
+| `npm run check`         | 개인정보 검사부터 빌드까지 한 번에                                       |                                           |
+| `npm run check:privacy` | Git에 추가한 파일의 경로, 원본 문서, 연락처, 인증 키 검사                | ✓                                         |
+| `npm run lint`          | Biome 린트와 포맷 검사. 고치려면 `npm run format`                        | ✓                                         |
+| `npm run check:ui`      | 화면 코드가 hkaiservice 규칙을 지키는지 (색 토큰, 이모지, 기본 대화상자) | ✓                                         |
+| `npm run typecheck`     | 화면, 서버, 테스트 코드 타입 검사                                        | ✓                                         |
+| `npm test`              | 서버와 공용 코드 단위 테스트 (`src/**/*.test.ts`)                        | Ubuntu · macOS · Windows, Node 22.13 · 24 |
+| `npm run test:e2e`      | 브라우저 E2E: 데스크톱, 모바일, 접근성(axe), 라이트·다크                 | ✓                                         |
+| `npm run test:smoke`    | npm 패키지로 묶어 설치하고 실행되는지                                    | ✓                                         |
 
 E2E는 처음 한 번 `npx playwright install chromium`이 필요하고, 실행 전에 `npm run build`를 해 둡니다. E2E 서버(`e2e/server.ts`)는 실제 서버 코드에 **가짜 AI**만 끼워 넣으므로 AI 계정 없이 제안·수락 흐름까지 시험합니다. 테스트마다 데이터가 초기화됩니다.
 
@@ -78,3 +79,9 @@ scripts/        개발용 스크립트
 ## 개인정보
 
 이력서는 개인정보입니다. 이슈, PR, 스크린샷, 테스트 픽스처에는 예시 이력서(`src/shared/sample.ts`의 가상 인물)만 써 주세요.
+
+`git add` 후 `npm run check:privacy`로 스테이징한 내용을 확인합니다. 실패하면 파일명과 본문 대신 Git 객체 ID가 표시됩니다. 로컬에서 `git ls-files --stage` 또는 `git log --oneline`으로 해당 ID를 찾을 수 있습니다. 예시 연락처에는 `example.com`과 `010-0000-0000`을 쓰세요. 이미지, 임의의 실명과 문서 내용은 직접 검토해야 합니다.
+
+커밋 전 검사는 Git의 `pre-commit` 훅에서 `node scripts/check-privacy.mjs`를 실행합니다. 푸시할 커밋 전체를 확인하려면 `pre-push` 훅에서 `node scripts/check-privacy.mjs --pre-push`를 실행하고 Git의 표준 입력을 그대로 넘깁니다. 중간 커밋에서 삭제한 파일도 검사합니다. CI는 푸시 후에 실행되므로 공개 전에는 로컬 검사를 권장합니다.
+
+추가로 보호할 이름이나 문구는 저장소 밖의 비공개 파일에 한 줄씩 적고 로컬에서만 `DYM_PRIVACY_FILE` 환경 변수에 해당 경로를 지정할 수 있습니다. 이 파일과 실제 사용자 데이터를 CI에 넣지 마세요.

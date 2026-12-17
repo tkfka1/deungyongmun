@@ -14,6 +14,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { McpError } from '@modelcontextprotocol/sdk/types.js';
 import { generateWebhookSecret, nodeTransport, pollRequest, verifyGrokWebhook, verifyStandardWebhook } from 'hkaimcp';
+import type { CareerGraph } from '../shared/career.js';
 import { MUSE_REQUEST } from '../shared/integrations.js';
 import { z } from 'zod';
 import { AiManager } from './ai/manager.js';
@@ -162,6 +163,28 @@ const text = (result: unknown) => (result as { content: { text: string }[] }).co
 const json = (result: unknown) => JSON.parse(text(result));
 
 describe('MCP connections and notifications', () => {
+  test('get_career shares the edited details without the original text or private comments', async (t) => {
+    const hooks = await receiver();
+    const app = await start(hooks);
+    const { client } = await keyClient(app);
+    t.after(async () => {
+      await client.close();
+      await app.close();
+      await hooks.close();
+    });
+    const item = { categoryId: 'projects', name: '정산 개선', comment: '내부 코멘트' };
+    const saved = await app.call('POST', '/api/career/items', { ...item, detail: '이전 세부 내용' });
+    assert.equal(saved.status, 201);
+    const { id } = ((await saved.json()) as CareerGraph).items[0]!;
+    const edited = await app.call('POST', `/api/career/items/${id}`, { ...item, detail: '현재 세부 내용' });
+    assert.equal(edited.status, 200);
+    const graph = (await edited.json()) as CareerGraph;
+    const { originalDetail, comment, ...shared } = graph.items[0]!;
+    assert.equal(originalDetail, '이전 세부 내용');
+    assert.equal(comment, item.comment);
+    assert.deepEqual(json(await client.callTool({ name: 'get_career', arguments: {} })), { ...graph, items: [shared] });
+  });
+
   test('a connection key gets the profile tools and the shared notification tool names', async () => {
     const hooks = await receiver();
     const app = await start(hooks);

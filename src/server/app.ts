@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Hono } from 'hono';
+import { Hono, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { renderResumeHtml } from '../shared/render.js';
 import { collectItems, validateResume, type Resume } from '../shared/resume.js';
@@ -74,6 +74,12 @@ export interface AppDeps {
 
 export const FEATURES: FeatureModule[] = [aiModule, jobsModule, profileModule, onboardingModule, careerModule];
 
+// 같은 URL도 세션과 선택한 프로필에 따라 내용이 달라진다. JSON과 내려받는 문서 모두 캐시하지 않는다.
+export const privateApiResponses: MiddlewareHandler = async (c, next) => {
+  await next();
+  c.header('Cache-Control', 'private, no-store');
+};
+
 function pdfFileName(name: string): string {
   const safe = name.replace(/[\\/:*?"<>|\r\n]/g, '').trim() || 'resume';
   return `${safe}_이력서.pdf`;
@@ -109,6 +115,7 @@ export function createApp({ config, store, pdf, ai, publish, webDir = join(packa
     c.header('Referrer-Policy', 'same-origin');
     c.header('Content-Security-Policy', CSP);
   });
+  app.use('/api/*', privateApiResponses);
   app.use('*', authMiddleware({ bindHost: config.host, account: config.account }));
 
   const login = loginRoutes(config.account);
@@ -192,7 +199,6 @@ export function createApp({ config, store, pdf, ai, publish, webDir = join(packa
     const file = store.getSubmissionPdf(c.req.param('id'));
     if (!file) return c.json({ error: '저장한 제출용 PDF가 없습니다.' }, 404);
     return c.body(file.content, 200, {
-      'Cache-Control': 'private, no-store',
       'Content-Disposition': pdfAttachment(file.filename),
       'Content-Type': 'application/pdf',
     });

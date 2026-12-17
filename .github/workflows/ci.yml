@@ -24,6 +24,8 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - name: 개인정보 및 원본 파일 검사
+        run: npm run check:privacy
       - run: npm ci
       - name: Biome (린트·포맷)
         run: npx biome ci --reporter=github .

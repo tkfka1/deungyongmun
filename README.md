@@ -105,14 +105,18 @@ MCP에서 `events/list`로 이벤트를 확인한 뒤 `events/subscribe`에 이�
 
 ## 데이터
 
-모든 데이터는 `--data-dir` 폴더의 SQLite 파일(`deungyongmun.db`)에 저장됩니다. 프로그램을 다시 설치하거나 업데이트해도 데이터는 남습니다. 서비스를 중지하고 프로필별 DB가 있는 `profiles/`를 포함해 데이터 폴더 전체를 복사한 뒤 서비스를 다시 시작하세요. 내 경력 → 경력 기록에 저장한 메모와 관계는 각 프로필의 `deungyongmun.db.career.lbug`에 보관합니다.
+이력서와 제출용 PDF는 `--data-dir` 폴더의 프로필별 SQLite 파일(`deungyongmun.db`)에 저장됩니다. 프로그램을 다시 설치하거나 업데이트해도 데이터는 남습니다. 서비스를 중지하고 프로필별 DB가 있는 `profiles/`를 포함해 데이터 폴더 전체를 복사한 뒤 서비스를 다시 시작하세요. 내 경력 → 경력 기록에 저장한 메모와 관계는 각 프로필의 `deungyongmun.db.career.lbug`에 보관합니다.
+
+프로필을 복사할 때 이력서와 경력은 복제하고 MCP 키, OAuth 승인, 웹훅 연결 정보는 제외합니다. 승인한 MCP 클라이언트는 이력서의 기본 정보와 본문을 조회할 수 있습니다. `get_career`에는 경력 코멘트와 수정 전 원문을 보내지 않습니다.
+
+AI 제공자에 따라 요청 내용이 외부로 전송될 수 있습니다. 이력서 채팅에는 문서 내용과 관련 경력, 대화와 선택한 문장의 메모가 포함됩니다. AI로 메모나 공고를 정리하면 입력한 자료가 전달됩니다.
 
 ## 개발
 
 ```bash
 npm install
 npm run dev        # 웹 http://127.0.0.1:4747 (Vite), API 4748
-npm run check      # 린트, 디자인 규칙, 타입, 단위 테스트, 빌드
+npm run check      # 개인정보 검사, 린트, 디자인 규칙, 타입, 단위 테스트, 빌드
 npm run test:e2e   # 브라우저 E2E (처음 한 번 npx playwright install chromium)
 ```
 

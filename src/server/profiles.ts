@@ -10,6 +10,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { Hono, type Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import type { AiService } from './ai/types.js';
+import { privateApiResponses } from './app.js';
 import { authMiddleware, PROFILE_COOKIE } from './auth.js';
 import { copyCareerGraph } from './career/graph.js';
 import type { PublishEvent } from './context.js';
@@ -296,11 +297,22 @@ export class ProfileHub {
         sourceStore.db.prepare('VACUUM INTO ?').run(targetPath);
         const snapshot = new DatabaseSync(targetPath);
         try {
+          // 기본 DB에는 모든 프로필의 연결 정보가 있다. hkaimcp 표와 이전 버전의 표를 모두 제외한다.
           snapshot.exec(`
             PRAGMA secure_delete = ON;
+            DROP TABLE IF EXISTS notify_deliveries;
+            DROP TABLE IF EXISTS notify_events;
+            DROP TABLE IF EXISTS notify_grok_pending;
+            DROP TABLE IF EXISTS notify_read_positions;
+            DROP TABLE IF EXISTS notify_readers;
+            DROP TABLE IF EXISTS notify_targets;
+            DROP TABLE IF EXISTS oauth_grants;
+            DROP TABLE IF EXISTS oauth_pending;
+            DROP TABLE IF EXISTS oauth_clients;
             DROP TABLE IF EXISTS webhook_grok_setups;
             DROP TABLE IF EXISTS webhook_deliveries;
             DROP TABLE IF EXISTS webhook_targets;
+            DROP TABLE IF EXISTS mcp_polls;
             DROP TABLE IF EXISTS mcp_connections;
             DROP TABLE IF EXISTS mcp_keys;
             DROP TABLE IF EXISTS mcp_oauth_refresh_seen;
@@ -391,6 +403,7 @@ export class ProfileHub {
       return c.body(null, 204);
     });
 
+    app.use('/api/*', privateApiResponses);
     app.use('*', authMiddleware({ bindHost: config.host, account: config.account, oauthLogin: !!oauth }));
     if (oauth) app.route('/', oauth.consentRoutes);
     app.route('/api/profiles', api);
@@ -398,7 +411,6 @@ export class ProfileHub {
     app.get('/api/mcp/oauth', async (c) => {
       const id = this.verify(getCookie(c, PROFILE_COOKIE));
       if (!id) return c.json({ error: '프로필을 먼저 골라 주세요.', code: 'profile_required' }, 409);
-      c.header('Cache-Control', 'no-store');
       const grants = oauth ? await oauth.grants(id) : [];
       return c.json({ issuer: oauth ? config.mcpOrigin : null, grants: grants.map((g) => ({ ...g, lastPoll: mcp.lastPoll(id, `grant:${g.id}`) })) });
     });
@@ -430,13 +442,11 @@ export class ProfileHub {
     app.get('/api/mcp/keys', (c) => {
       const id = this.verify(getCookie(c, PROFILE_COOKIE));
       if (!id) return c.json({ error: '프로필을 먼저 골라 주세요.', code: 'profile_required' }, 409);
-      c.header('Cache-Control', 'no-store');
       return c.json(mcp.list(id));
     });
     app.post('/api/mcp/keys', async (c) => {
       const id = this.verify(getCookie(c, PROFILE_COOKIE));
       if (!id) return c.json({ error: '프로필을 먼저 골라 주세요.', code: 'profile_required' }, 409);
-      c.header('Cache-Control', 'no-store');
       if (c.req.header('Content-Type')?.split(';')[0] !== 'application/json') return c.json({ error: 'JSON 요청이 필요합니다.' }, 415);
       const body = await c.req.json().catch(() => null);
       const name = typeof body?.name === 'string' ? body.name.trim() : '';
@@ -463,7 +473,6 @@ export class ProfileHub {
         return c.json({ error: '프로필을 먼저 골라 주세요.', code: 'profile_required' }, 409);
       }
       if (path === '/api/mcp/key') {
-        c.header('Cache-Control', 'no-store');
         if (c.req.method === 'GET') return c.json(mcp.status(id));
         if (c.req.method === 'POST') {
           if (c.req.header('Content-Type')?.split(';')[0] !== 'application/json') return c.json({ error: 'JSON 요청이 필요합니다.' }, 415);
