@@ -11,9 +11,12 @@ const compact = (s) => normalize(s).replace(/[\s.-]+/gu, '');
 function localMarkers() {
   const filename = process.env.DYM_PRIVACY_FILE;
   if (!filename) return [];
-  const rel = relative(realpathSync(git('rev-parse', '--show-toplevel').trim()), realpathSync(filename));
+  // Windows에서 Git의 긴 경로와 임시 폴더의 8.3 별칭이 같은 디렉터리를 가리킬 수 있다.
+  const root = realpathSync.native(git('rev-parse', '--show-toplevel').trim());
+  const file = realpathSync.native(filename);
+  const rel = relative(root, file);
   if (!isAbsolute(rel) && !rel.startsWith(`..${sep}`)) throw new Error();
-  const markers = readFileSync(filename, 'utf8').split(/\r?\n/).map(compact).filter(Boolean);
+  const markers = readFileSync(file, 'utf8').split(/\r?\n/).map(compact).filter(Boolean);
   if (!markers.length) throw new Error();
   return markers;
 }

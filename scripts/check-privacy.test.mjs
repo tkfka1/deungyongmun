@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -27,7 +27,7 @@ function setup(t) {
   git('config', 'user.email', 'demo@example.com');
   git('config', 'commit.gpgsign', 'false');
   writeFileSync(env.DYM_PRIVACY_FILE, '테스트전용문구');
-  return { git, write, stage, check, env };
+  return { git, write, stage, check, env, root, cwd };
 }
 
 test('checks staged content, disguised exports and file names without logging private text', (t) => {
@@ -73,10 +73,14 @@ test('pre-push inspects intermediate commits, commit messages and renames even i
 });
 
 test('a missing marker file or a file in the repository fails closed', (t) => {
-  const { write, check, env } = setup(t);
+  const { write, check, env, root, cwd } = setup(t);
   rmSync(env.DYM_PRIVACY_FILE);
   assert.equal(check().status, 1);
   write('private', 'sample');
-  env.DYM_PRIVACY_FILE = join(env.DYM_PRIVACY_FILE, '..', 'repo', 'private');
+  env.DYM_PRIVACY_FILE = join(cwd, 'private');
+  assert.equal(check().status, 1);
+  const alias = join(root, 'alias');
+  symlinkSync(cwd, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  env.DYM_PRIVACY_FILE = join(alias, 'private');
   assert.equal(check().status, 1);
 });
