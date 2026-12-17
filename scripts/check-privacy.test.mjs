@@ -42,9 +42,10 @@ test('checks staged content, disguised exports and file names without logging pr
   stage('three.txt', 'demo@' + 'private.invalid');
   stage('four.txt', ['010', '0000', '0001'].join('-'));
   stage('five.txt', '-----BEGIN ' + 'PRIVATE KEY-----');
+  stage('six.txt', `<html><style>url(data:application/octet-stream;base64,${'a'.repeat(4200)})</style></html>`);
   const result = check();
   assert.equal(result.status, 1);
-  for (const reason of ['개인 파일 경로', '로컬 보호 문구', 'DB 또는 문서', '이력서 내보내기', '이메일 주소', '휴대전화 번호', '인증 키']) {
+  for (const reason of ['개인 파일 경로', '로컬 보호 문구', 'DB 또는 문서', '이력서 내보내기', '이메일 주소', '휴대전화 번호', '인증 키', '내보낸 HTML 문서']) {
     assert.ok(result.stderr.includes(reason), reason);
   }
   assert.doesNotMatch(result.stdout + result.stderr, /테스트|private\.invalid|0000-0001|\.db-wal|PRIVATE KEY/);
@@ -57,7 +58,7 @@ test('pre-push inspects intermediate commits, commit messages and renames even i
   const base = git('rev-parse', 'HEAD');
   const push = () => check(`refs/heads/main ${git('rev-parse', 'HEAD')} refs/heads/main ${base}\n`);
   stage('next', 'safe');
-  git('commit', '-qm', 'next');
+  git('commit', '-qm', 'next\n\nSigned-off-by: dependabot[bot] <support@github.com>');
   assert.equal(push().status, 0);
   git('mv', 'base', 'auth-session-key');
   git('commit', '-qm', '테스트 전용 문구');

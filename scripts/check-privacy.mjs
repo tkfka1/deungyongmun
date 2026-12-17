@@ -24,7 +24,7 @@ const key = /-----BEGIN (?:[\w]+ )?PRIVATE KEY-----|\b(?:gh[pousr]_[\w]{32,}|git
 const phone = /(?<!\d)(?:0|\+82[ .-]?)1[016789][ .-]?\d{3,4}[ .-]?\d{4}(?!\d)/g;
 const email = /[\w.+-]{1,80}@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b/g;
 const example =
-  /@(?:example\.(?:com|net|org|test)|users\.noreply\.github\.com|deungyongmun\.local)$|^(?:git@github\.com|noreply@(?:github\.com|anthropic\.com))$/;
+  /@(?:example\.(?:com|net|org|test)|users\.noreply\.github\.com|deungyongmun\.local)$|^(?:(?:git|support)@github\.com|noreply@(?:github\.com|anthropic\.com))$/;
 
 function sensitive(text, markers) {
   if (markers.length) {
@@ -32,6 +32,7 @@ function sensitive(text, markers) {
     if (markers.some((marker) => value.includes(marker))) return '로컬 보호 문구';
   }
   if (/^\s*\{/.test(text) && /"basics"\s*:\s*\{/.test(text) && /"sections"\s*:\s*\[/.test(text)) return '이력서 내보내기';
+  if (/<html[\s>]/i.test(text) && /(?:base64,[a-z0-9+/]{4096}|<meta[^>]+content=["']Notion["'])/i.test(text)) return '내보낸 HTML 문서';
   if (key.test(text)) return '인증 키';
   const normalized = normalize(text);
   if (normalized.match(phone)?.some((s) => s !== '010-0000-0000')) return '휴대전화 번호';
