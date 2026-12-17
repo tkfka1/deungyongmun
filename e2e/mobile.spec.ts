@@ -30,6 +30,34 @@ test.describe('모바일', () => {
     await expect(app.item('b-paynote-1')).toBeVisible();
   });
 
+  test('긴 경력 이름과 분류를 줄바꿈하고 검색 후에도 편집할 수 있다', async ({ app, page }) => {
+    const category = 'CloudInfrastructure'.repeat(3);
+    const name = 'Cloud Platform Infrastructure Operations and Reliability Specialist';
+    const created = await page.request.post('/api/career/categories', { data: { name: category } });
+    await expect(created).toBeOK();
+    const { categories } = await created.json();
+    const kind = categories.find((entry: { name: string }) => entry.name === category).id;
+    const saved = await page.request.post('/api/career/memos', {
+      data: { text: name, draft: { items: [{ kind, name, detail: '운영 경험' }], links: [] } },
+    });
+    await expect(saved).toBeOK();
+    await app.open('#/profile');
+    const records = page.getByRole('region', { name: '저장한 기록' });
+    const item = records.getByRole('button', { name, exact: true });
+    await expect(item).toBeVisible();
+    await records.getByLabel('기록 검색').fill('Reliability');
+    await expect(records.getByText('기록 1건')).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    for (const element of [item, records.getByRole('list').getByText(category, { exact: true })]) {
+      await expect(element).toBeVisible();
+      expect(await element.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+      expect(await element.evaluate((el) => el.getBoundingClientRect().right)).toBeLessThanOrEqual(page.viewportSize()!.width);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+    await item.click();
+    await expect(page.getByRole('dialog', { name: '경력 기록 수정' })).toBeVisible();
+  });
+
   test('공고와 연결 서류가 모바일 폭 안에 표시된다', async ({ app, page }) => {
     const job = await page.request.post('/api/jobs', {
       data: {
