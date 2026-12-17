@@ -253,9 +253,13 @@ describe('MCP connections and notifications', () => {
         { method: 'events/subscribe', params: { name: 'document.created', delivery: { mode: 'webhook', url: hooks.url('/dots'), secret } } },
         any,
       );
-      await app.call('POST', '/api/editor/resumes', { title: 'dots 확인' });
+      const made = (await (await app.call('POST', '/api/editor/resumes', { title: 'dots 확인' })).json()) as { id: string };
       await app.deliver();
-      assert.equal((hooks.at('/dots').at(-1) as Hit).headers['x-mcp-subscription-id'], sub.id);
+      const dots = hooks.at('/dots').at(-1) as Hit;
+      assert.equal(dots.headers['x-mcp-subscription-id'], sub.id);
+      const occurrence = JSON.parse(dots.body);
+      assert.deepEqual(Object.keys(occurrence).sort(), ['cursor', 'data', 'eventId', 'name', 'timestamp'], 'MCP event occurrence');
+      assert.deepEqual([occurrence.name, occurrence.data.id], ['document.created', made.id]);
 
       hooks.reply(() => ({ status: 200, body: '{"challenge":"wrong"}' }));
       const refused = await client
