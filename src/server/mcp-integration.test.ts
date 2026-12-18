@@ -441,6 +441,14 @@ describe('MCP connections and notifications', () => {
       const authorize = await fetch(state.authUrl as URL, { redirect: 'manual' });
       assert.equal(authorize.status, 303);
       const consentPath = new URL(authorize.headers.get('location') ?? '').pathname + new URL(authorize.headers.get('location') ?? '').search;
+      // Not signed in yet (or coming from another site, where the Strict session cookie is not sent): the login page must
+      // remember the request, or the connection ends on the home page.
+      const signedOut = await fetch(app.base + consentPath, { redirect: 'manual' });
+      const loginUrl = new URL(signedOut.headers.get('location') ?? '', app.base);
+      assert.deepEqual([loginUrl.pathname, loginUrl.searchParams.get('next')], ['/login', consentPath]);
+      assert.ok((await (await fetch(loginUrl)).text()).includes(`name="next" value="${consentPath}"`));
+      for (const next of ['//evil.example/oauth/consent?x', 'https://evil.example/oauth/consent?x', '/oauth/consent/../../api?x', '/settings'])
+        assert.doesNotMatch(await (await fetch(`${app.base}/login?${new URLSearchParams({ next })}`)).text(), /name="next"/, next);
       const page = await app.call('GET', consentPath);
       const html = await page.text();
       assert.match(html, /테스트 연결/);

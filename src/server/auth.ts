@@ -101,7 +101,7 @@ export function authMiddleware({ bindHost, account, oauthLogin }: AuthOptions): 
     if (isAuthenticated(c, account)) return next();
 
     if (path.startsWith('/api/')) return c.json({ error: '로그인이 필요합니다.' }, 401);
-    if (oauthLogin && path === '/oauth/authorize' && c.req.method === 'GET') {
+    if (oauthLogin && path === '/oauth/consent' && c.req.method === 'GET') {
       const next = oauthReturn(path + new URL(c.req.url).search);
       if (next) return c.redirect('/login?' + new URLSearchParams({ next }));
     }
@@ -110,9 +110,9 @@ export function authMiddleware({ bindHost, account, oauthLogin }: AuthOptions): 
 }
 
 function oauthReturn(value: unknown): string {
-  if (typeof value !== 'string' || value.length > 2600 || /\p{Cc}/u.test(value) || !value.startsWith('/oauth/authorize?')) return '';
+  if (typeof value !== 'string' || value.length > 2600 || /\p{Cc}/u.test(value) || !value.startsWith('/oauth/consent?')) return '';
   const url = new URL(value, 'https://local.invalid');
-  return url.pathname === '/oauth/authorize' && !url.hash ? url.pathname + url.search : '';
+  return url.pathname === '/oauth/consent' && !url.hash ? url.pathname + url.search : '';
 }
 
 const LOGIN_PAGE = (message: string, next: string) => `<!doctype html>
