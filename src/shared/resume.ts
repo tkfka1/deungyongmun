@@ -16,6 +16,8 @@ export interface Entry {
   period?: string;
   /** 문단 하나로 된 설명 */
   text?: Bullet;
+  /** 기록에서 확인된 프로젝트 관계. 화살표 방향은 저장한 관계 그대로 유지한다. */
+  connections?: { from: string; label: string; to: string }[];
   bullets: Bullet[];
 }
 
@@ -106,6 +108,16 @@ export function validateResume(value: unknown): string | null {
     for (const e of s.entries) {
       if (!e || typeof e.id !== 'string' || typeof e.title !== 'string' || !Array.isArray(e.bullets)) {
         return `섹션 "${s.title}"의 항목 형식이 올바르지 않습니다.`;
+      }
+      if (
+        e.connections !== undefined &&
+        (!Array.isArray(e.connections) ||
+          e.connections.length > 16 ||
+          e.connections.some(
+            (c: unknown) => !c || typeof c !== 'object' || !['from', 'label', 'to'].every((k) => typeof (c as Record<string, unknown>)[k] === 'string'),
+          ))
+      ) {
+        return '프로젝트 연결 형식이 올바르지 않습니다.';
       }
       const bullets = e.text ? [e.text, ...e.bullets] : e.bullets;
       for (const b of bullets) {

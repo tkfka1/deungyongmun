@@ -135,8 +135,21 @@ export function createAiRoutes(ctx: AppContext): Hono {
 
   const listMessages = (resumeId: string) =>
     (db.prepare('SELECT * FROM ai_messages WHERE resume_id = ? ORDER BY created_at').all(resumeId) as any[]).map(toMessage);
-  const listProposals = (resumeId: string) =>
-    (db.prepare('SELECT * FROM ai_proposals WHERE resume_id = ? ORDER BY created_at').all(resumeId) as any[]).map(toProposal);
+  const listProposals = (resumeId: string): ProposalView[] => {
+    const all = db.prepare('SELECT * FROM ai_proposals WHERE resume_id = ? ORDER BY created_at').all(resumeId).map(toProposal);
+    const pending = all.filter((p) => p.status === 'pending');
+    if (!pending.length) return all;
+    // 이전 버전의 제안과 이후에 인용 문장이 바뀐 제안도 조회·일괄 수락 시점에 다시 검사한다.
+    const resume = store.getResume(resumeId)?.data;
+    const checked = resume ? checkProposals(resume, pending, [], []).accepted : [];
+    const byItem = new Map(checked.map((p) => [p.itemId, p]));
+    return all.map((p) => {
+      if (p.status !== 'pending') return p;
+      const current = byItem.get(p.itemId);
+      if (!current || current.before !== p.before || current.after !== p.after) return { ...p, status: 'stale' };
+      return { ...p, evidence: current.evidence, addsClaims: current.addsClaims, newNumbers: current.newNumbers, newTerms: current.newTerms };
+    });
+  };
   const getProposal = (id: string) => {
     const r = db.prepare('SELECT * FROM ai_proposals WHERE id = ?').get(id);
     return r ? toProposal(r) : null;
@@ -277,12 +290,11 @@ export function createAiRoutes(ctx: AppContext): Hono {
       const prompt = buildPrompt({ resume: record.data, documentType: record.documentType, sourceMaterial, job, checked, history, message });
       const result = await ctx.ai.complete({ system: SYSTEM_PROMPT, prompt, providerId, model });
       const reply = parseReply(result.text);
-      const userTurns = [...history.filter((h) => h.role === 'user').map((h) => h.content), message];
       const { accepted, dropped } = checkProposals(
         record.data,
         reply.proposals,
-        // 이력서에 없던 숫자와 용어는 자동 참고 자료에 있어도 사용자가 검토할 수 있게 둔다.
-        !isResume && sourceMaterial ? [...userTurns, sourceMaterial] : userTurns,
+        // 대화와 프로필 전체는 초안 작성에만 참고한다. 다른 항목의 사실을 자동 수락하지 않는다.
+        [],
         checked.map((x) => x.itemId),
       );
       let content = reply.message || (accepted.length ? `수정안 ${accepted.length}건을 표시했습니다.` : '수정할 내용을 찾지 못했습니다.');

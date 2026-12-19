@@ -1,7 +1,8 @@
 // 수정 제안: 프롬프트 만들기, 응답 해석, 사실 검증.
 import type { Coverage } from '../../shared/coverage.js';
 import type { JobPosting } from '../../shared/job.js';
-import { collectItems, type Resume } from '../../shared/resume.js';
+import { collectItems, type Entry, type Resume } from '../../shared/resume.js';
+import { unsupportedClaims } from './claims.js';
 
 export interface ChatTurn {
   role: 'user' | 'assistant';
@@ -37,9 +38,9 @@ export interface ParsedReply {
 
 export interface CheckedProposal extends RawProposal {
   before: string;
-  /** 이력서와 대화에 없는 숫자 */
+  /** 해당 항목에서 확인되지 않은 수치, 단위와 날짜 */
   newNumbers: string[];
-  /** 이력서와 대화에 없는 영문 용어 (기술명 등) */
+  /** 해당 항목에서 확인되지 않은 기술명, 역할 및 성과 표현 */
   newTerms: string[];
 }
 
@@ -57,6 +58,7 @@ export const SYSTEM_PROMPT = `너는 한국어 지원 문서 작성 도우미다
 8. message와 question에는 문장 id(예: b-xxx)를 쓰지 않는다. 문장을 가리킬 때는 "Kafka 도입 문장"처럼 내용으로 부른다.
 
 9. <source_material>의 career는 [분류, 이름, 직접 입력한 기간, 세부 내용, 연결 관계] 순서다. 기간이 있으면 세부 내용에 적힌 과거 날짜보다 우선한다. 자격 취득을 현재 유효하다는 뜻으로 해석하지 않는다. 메모의 출처와 확인 상태는 검토용이며 제출 문장에 쓰지 않는다.
+10. 각 수정안의 evidence에는 같은 회사·프로젝트 항목에서 해당 사실을 뒷받침하는 문장 id만 쓴다. 다른 경력의 성과나 기술을 옮기지 않는다. 수치의 단위와 기간을 유지하고, 참여를 주도로 바꾸지 않는다.
 
 출력은 아래 형식의 JSON 객체 하나만. 설명이나 코드 블록 표시 없이 JSON만 출력한다.
 {
@@ -224,24 +226,37 @@ export function latinTermsIn(text: string): string[] {
   return out;
 }
 
-/** 제안을 이력서와 맞춰 보고, 근거 없는 숫자·용어를 표시한다. 고칠 수 없는 제안은 버린다. */
+function claimTerms(text: string): string[] {
+  const assertions =
+    text.match(
+      /주도|총괄|단독|전담|리딩|리더|(?<!브)리드(?!\s*타임)|팀장|책임자|이끌|이끈|최초|유일|무중단|무장애|무결점|(?:두|세|네|다섯|열)\s*배(?!포)|전사(?=적|\s|$)/gu,
+    ) ?? [];
+  return [...latinTermsIn(text), ...assertions];
+}
+
+export function unsupportedTerms(text: string, source: string): string[] {
+  const known = new Set(claimTerms(source));
+  return [...new Set(claimTerms(text).filter((term) => !known.has(term)))];
+}
+
+/** 원문, 같은 항목에서 인용한 문장, 해당 문장에 직접 답한 내용만 근거로 쓴다. */
 export function checkProposals(
   resume: Resume,
   proposals: RawProposal[],
-  userTurns: string[],
+  directAnswers: string[],
   checkedIds: string[],
 ): {
   accepted: CheckedProposal[];
   dropped: { itemId: string; reason: string }[];
 } {
   const items = collectItems(resume);
-  const corpus = [
-    ...[...items.values()].map((b) => b.text),
-    ...resume.sections.flatMap((s) => s.entries.flatMap((e) => [e.title, e.subtitle ?? '', e.period ?? ''])),
-    ...userTurns,
-  ].join('\n');
-  const knownNumbers = new Set(numbersIn(corpus));
-  const knownTerms = new Set(latinTermsIn(corpus));
+  const owners = new Map<string, Entry>();
+  for (const section of resume.sections) {
+    for (const entry of section.entries) {
+      if (entry.text) owners.set(entry.text.id, entry);
+      for (const bullet of entry.bullets) owners.set(bullet.id, entry);
+    }
+  }
   const accepted: CheckedProposal[] = [];
   const dropped: { itemId: string; reason: string }[] = [];
   const seen = new Set<string>();
@@ -266,15 +281,27 @@ export function checkProposals(
       continue;
     }
     seen.add(p.itemId);
-    const newNumbers = [...new Set(numbersIn(p.after).filter((n) => !knownNumbers.has(n)))];
-    const newTerms = [...new Set(latinTermsIn(p.after).filter((t) => !knownTerms.has(t)))];
+    const owner = owners.get(p.itemId)!;
+    const citations = [...new Set(p.evidence.filter((id) => items.has(id)))];
+    const evidence = citations.filter((id) => owners.get(id) === owner);
+    const invalidEvidence = citations.length > evidence.length || (p.evidence.length > 0 && !evidence.length);
+    const source = [
+      item.text,
+      owner.title,
+      owner.subtitle,
+      owner.period,
+      ...evidence.map((id) => items.get(id)!.text),
+      ...(proposals.length === 1 ? directAnswers : []),
+    ].join('\n');
+    const newNumbers = unsupportedClaims(p.after, source);
+    const newTerms = unsupportedTerms(p.after, source);
     accepted.push({
       ...p,
-      evidence: p.evidence.filter((e) => items.has(e)),
+      evidence,
       before: item.text,
       newNumbers,
       newTerms,
-      addsClaims: p.addsClaims || newNumbers.length > 0 || newTerms.length > 0,
+      addsClaims: p.addsClaims || invalidEvidence || newNumbers.length > 0 || newTerms.length > 0,
     });
   }
   return { accepted, dropped };

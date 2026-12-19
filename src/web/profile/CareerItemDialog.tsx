@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import type { CareerGraph, CareerItemPayload, CareerKind, CareerPeriod, SavedCareerItem } from '../../shared/career.js';
 import { careerPeriod } from '../../shared/careerDates.js';
 import { FormDialog } from '../ui/FormDialog';
+import { CareerInterview } from './CareerInterview';
 import { Icon } from '../ui/Icon';
 
 interface DialogProps {
@@ -200,6 +201,7 @@ function RecordLinks({ graph, itemId, rows, onChange }: { graph: CareerGraph; it
 }
 
 export function CareerItemDialog({ graph, item, onClose, onSave }: DialogProps) {
+  const [interview, setInterview] = useState(false);
   const [name, setName] = useState(item?.name ?? '');
   const [categoryId, setCategory] = useState(item?.categoryId ?? graph.categories[0]!.id);
   const [comment, setComment] = useState(item?.comment ?? '');
@@ -235,6 +237,23 @@ export function CareerItemDialog({ graph, item, onClose, onSave }: DialogProps) 
     } finally {
       setBusy(false);
     }
+  }
+
+  if (interview) {
+    return (
+      <CareerInterview
+        name={name}
+        kind={category.kind}
+        detail={detail}
+        comment={comment}
+        onClose={() => setInterview(false)}
+        onApply={(draft) => {
+          setDetail(draft.detail);
+          setComment(draft.comment);
+          setInterview(false);
+        }}
+      />
+    );
   }
 
   return (
@@ -281,6 +300,9 @@ export function CareerItemDialog({ graph, item, onClose, onSave }: DialogProps) 
           <label className="hk-label" htmlFor="career-edit-detail">
             세부 내용
           </label>
+          <button className="hk-btn hk-btn--ghost hk-btn--sm" type="button" disabled={busy} onClick={() => setInterview(true)}>
+            <Icon name="message" small /> 경력 인터뷰
+          </button>
           {item?.originalDetail !== undefined && (
             <button
               type="button"

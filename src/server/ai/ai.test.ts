@@ -8,6 +8,7 @@ import { sampleResume } from '../../shared/sample.js';
 import { createApp } from '../app.js';
 import { Store } from '../db.js';
 import { buildCliArgs, findPreset, PRESETS } from './catalog.js';
+import { unsupportedClaims } from './claims.js';
 import { AiManager, migrateAi } from './manager.js';
 import { buildPrompt, checkProposals, extractJson, latinTermsIn, numbersIn, parseReply } from './proposals.js';
 import type { AiService, CompletionRequest } from './types.js';
@@ -118,8 +119,33 @@ describe('proposals', () => {
     assert.deepEqual(safe!.evidence, ['b-paynote-2']);
     assert.equal(risky!.addsClaims, true);
     assert.deepEqual(risky!.newTerms, ['kubernetes']);
-    assert.ok(risky!.newNumbers.includes('3') === false, '3 exists in resume (월 3건)');
+    assert.deepEqual(risky!.newNumbers, ['3배'], '장애 3건은 처리량 3배의 근거가 아니다');
     assert.deepEqual(dropped.map((d) => d.reason).sort(), ['원문과 같음', '이력서에 없는 문장 id', '체크하지 않은 문장'].sort());
+  });
+
+  test('수치의 단위, 부호, 자릿수와 날짜 정밀도를 보존하고 같은 값의 표기 차이는 허용한다', () => {
+    assert.deepEqual(unsupportedClaims('30만 건 · 1.2억 원 · 200ms · 5%', '300,000건 120,000,000원 200 밀리초 5퍼센트'), []);
+    assert.deepEqual(unsupportedClaims('8초 30만 건 -5% 25%p v1.30', '8분 30건 +5% 25% v1.3'), ['8초', '30만 건', '-5%', '25%p', '1.30']);
+    assert.deepEqual(unsupportedClaims('일 30만 건, 월 2회', '월 30만 건, 주 2회'), ['일 30만 건', '월 2회']);
+    assert.deepEqual(unsupportedClaims('Kubernetes 1.30 배포', 'Kubernetes 1.3 배포'), ['1.30']);
+    assert.deepEqual(unsupportedClaims('2019.03-2020.12 · 2021년 3월 5개', '2019년 3월 ~ 2020-12 · 2021/03/11 5개'), []);
+    assert.deepEqual(unsupportedClaims('2024.03.05 · 2025.04', '2024년 3월 · 2025년 5월 · 2024.04'), ['2024.03.05', '2025.04']);
+  });
+
+  test('다른 회사나 프로젝트, 인용하지 않은 성과, 새 역할은 일괄 수락하지 않는다', () => {
+    const proposal = { itemId: 'b-paynote-1', after: '정산 시스템 개발', reason: '', requirement: null, evidence: [] as string[], addsClaims: false };
+    const check = (after: string, evidence: string[] = []) => checkProposals(sampleResume, [{ ...proposal, after, evidence }], [], []).accepted[0]!;
+    assert.equal(check('Spring Boot·Kotlin 정산 시스템 운영 (2022년 3월부터)').addsClaims, false);
+    assert.equal(check('정산 시스템 개발', ['없는 문장']).addsClaims, true);
+    assert.equal(check('정산 시스템 개발', ['b-shopmate-1']).addsClaims, true);
+    assert.deepEqual(check('정산 시스템 개발, 일 30만 건 운영').newNumbers, ['일 30만 건']);
+    const mixed = check('Java 정산 시스템 개발 및 무중단 전환 주도, 사용자 120명', ['b-shopmate-1', 'b-bookmark-1']);
+    assert.equal(mixed.addsClaims, true);
+    assert.deepEqual(mixed.evidence, []);
+    assert.deepEqual(mixed.newNumbers, ['120명']);
+    assert.deepEqual(mixed.newTerms, ['java', '무중단', '주도']);
+    const warning = checkProposals(sampleResume, [{ ...proposal, addsClaims: true }], [], []).accepted[0]!;
+    assert.equal(warning.addsClaims, true);
   });
 
   test('user answers count as evidence', () => {
@@ -235,6 +261,30 @@ describe('ai routes', () => {
     store.updateResume(id, rec.title, changed);
     const res = await req(`/api/ai/proposals/${p.id}/accept`, {});
     assert.equal(res.status, 409);
+  });
+
+  test('대화나 수정 전 인용문 속 수치로 자동 승인하지 않으며 개별 확인 후 수락할 수 있다', async () => {
+    const doc = await (await req('/api/editor/resumes', { title: '근거 확인', data: sampleResume })).json();
+    const path = `/api/ai/resumes/${doc.id}`;
+    reply = JSON.stringify({
+      message: '두 문장을 제안합니다.',
+      proposals: [
+        { itemId: 'b-paynote-1', after: '일 30만 건 정산 시스템 운영', evidence: ['b-paynote-2'] },
+        { itemId: 'b-paynote-5', after: '배포 시간 30분 → 8초' },
+      ],
+    });
+    const proposed = await (await req(`${path}/chat`, { message: '다른 프로젝트에서는 8초였어. 여기에도 적용되는지 확인해 줘.' })).json();
+    assert.equal(proposed.proposals[0].addsClaims, false);
+    assert.deepEqual(proposed.proposals[1].newNumbers, ['8초']);
+    const record = store.getResume(doc.id)!;
+    record.data.sections[0]!.entries[0]!.bullets[1]!.text = '정산 배치 재작성';
+    store.updateResume(doc.id, record.title, record.data);
+    const current = await (await req(`${path}/thread`)).json();
+    assert.deepEqual(current.proposals[0].newNumbers, ['일 30만 건']);
+    assert.equal((await (await req(`${path}/proposals/accept-safe`, {})).json()).accepted, 0);
+    const accepted = await req(`/api/ai/proposals/${current.proposals[0].id}/accept`, { text: '정산 시스템 운영' });
+    assert.equal(accepted.status, 200);
+    assert.equal(store.getResume(doc.id)!.data.sections[0]!.entries[0]!.bullets[0]!.text, '정산 시스템 운영');
   });
 
   test('thread lists messages', async () => {

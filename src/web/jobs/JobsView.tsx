@@ -11,6 +11,7 @@ import { go, href } from '../ui/route';
 import { errorMessage, JobsApiError, jobsApi, type JobDetail, type JobListFilter, type JobListItem } from './api';
 import { CareerRecommendations } from './CareerRecommendations';
 import { encodeJobCapture } from './jobCapture';
+import { JobRequirements } from './JobRequirements';
 import { JobDocuments } from './JobDocuments';
 import { jobDraft, JobFields, type JobDraft } from './JobFields';
 
@@ -363,7 +364,7 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
     if (!showing) return;
     const ok = await dialogs.confirm({
       title: '공고를 삭제할까요?',
-      body: `「${showing.company}」 ${showing.title} 공고를 삭제합니다. 삭제한 뒤에는 되돌릴 수 없습니다.`,
+      body: `「${showing.company}」 ${showing.title} 공고와 이 공고에 보관한 제출본을 삭제합니다. 삭제한 뒤에는 되돌릴 수 없습니다.`,
       action: '삭제',
       danger: true,
     });
@@ -604,6 +605,7 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
                 </div>
               )}
               <JobDocuments
+                position={showing.title}
                 key={showing.id}
                 jobId={showing.id}
                 documents={showing.documents}
@@ -616,6 +618,7 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
                   setListTick((n) => n + 1);
                 }}
               />
+              <JobRequirements key={`${showing.id}:${showing.updatedAt}:${showing.fit?.resumeId}`} jobId={showing.id} />
               <section className="hk-stack" aria-labelledby="job-description-title">
                 <div className="hk-cluster dym-job-section-header">
                   <h3 id="job-description-title">공고 본문</h3>

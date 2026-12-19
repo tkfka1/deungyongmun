@@ -14,6 +14,9 @@ import type { AppContext, FeatureModule, PublishEvent } from './context.js';
 import type { Store } from './db.js';
 import { aiModule } from './ai/routes.js';
 import { jobsModule } from './jobs/index.js';
+import { preparationModule } from './preparation/index.js';
+import { reviewModule } from './preparation/review.js';
+import { archiveModule } from './preparation/archive.js';
 import { careerModule } from './career/index.js';
 import { onboardingModule } from './onboarding/index.js';
 import { profileModule } from './profile/index.js';
@@ -72,7 +75,7 @@ export interface AppDeps {
   features?: FeatureModule[];
 }
 
-export const FEATURES: FeatureModule[] = [aiModule, jobsModule, profileModule, onboardingModule, careerModule];
+export const FEATURES: FeatureModule[] = [aiModule, jobsModule, preparationModule, reviewModule, archiveModule, profileModule, onboardingModule, careerModule];
 
 // 같은 URL도 세션과 선택한 프로필에 따라 내용이 달라진다. JSON과 내려받는 문서 모두 캐시하지 않는다.
 export const privateApiResponses: MiddlewareHandler = async (c, next) => {
@@ -106,7 +109,7 @@ function pdfAttachment(filename: string): string {
 export function createApp({ config, store, pdf, ai, publish, webDir = join(packageRoot(), 'dist', 'web'), features = FEATURES }: AppDeps): Hono {
   const app = new Hono();
   const fonts = fontDir();
-  const ctx: AppContext = { config, store, db: store.db, ai, publish };
+  const ctx: AppContext = { config, store, db: store.db, ai, pdf, publish };
   for (const f of features) f.migrate(store.db);
 
   app.use('*', async (c, next) => {

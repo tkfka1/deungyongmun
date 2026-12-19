@@ -29,7 +29,7 @@ type WebhookInput = { name: string; url: string; events: WebhookEventName[]; pro
 const webhooks = '/api/integrations/webhooks';
 const webhookPath = (id: string) => `${webhooks}/${encodeURIComponent(id)}`;
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
     headers: init?.body ? { 'Content-Type': 'application/json', ...init.headers } : init?.headers,

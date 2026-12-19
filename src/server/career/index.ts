@@ -8,6 +8,7 @@ import type { FeatureModule } from '../context.js';
 import { savedProfile } from '../onboarding/index.js';
 import { emptyResume, extractJsonObject } from '../profile/importer.js';
 import { careerGraph, profileGraph, readCategories, readGraph, saveCategory, saveItem, saveMemo } from './graph.js';
+import { interviewInput, interviewPrompts } from './interview.js';
 import { addCareerItems } from './resume.js';
 
 function string(value: unknown, max: number): string {
@@ -67,6 +68,13 @@ export const careerModule: FeatureModule = {
     });
 
     app.get('/', (c) => c.json(graph()));
+    app.post('/interview', async (c) => {
+      const input = interviewInput.safeParse(await c.req.json().catch(() => null));
+      if (!input.success) return c.json({ error: '인터뷰 항목을 확인해 주세요.' }, 400);
+      const questions = await interviewPrompts(ai, input.data, c.req.raw.signal);
+      return c.json({ questions });
+    });
+
     app.post('/organize', async (c) => {
       const body = await c.req.json().catch(() => null);
       const text = string(body?.text, 8001);

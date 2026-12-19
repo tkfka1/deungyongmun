@@ -364,6 +364,10 @@ export class JobsRepo {
   }
 
   update(id: string, patch: JobPatch): JobPosting | null {
+    if (patch.fitScore !== undefined && Object.keys(patch).length === 1) {
+      this.setScore(id, patch.fitScore);
+      return this.get(id);
+    }
     const sets: string[] = [];
     const args: SQLInputValue[] = [];
     for (const [key, column] of Object.entries({
@@ -397,6 +401,17 @@ export class JobsRepo {
     args.push(new Date().toISOString(), id);
     const res = this.db.prepare(`UPDATE jobs SET ${sets.join(', ')} WHERE id = ?`).run(...args);
     return res.changes ? this.get(id) : null;
+  }
+
+  /** 점수에 쓰는 대표 이력서의 변경과 연결·해제를 감지한다. 부속 문서의 수정은 제외한다. */
+  scoreInputs() {
+    return this.db
+      .prepare(`
+      SELECT job_resumes.job_id, job_resumes.resume_id, resumes.updated_at
+      FROM job_resumes JOIN resumes ON resumes.id = job_resumes.resume_id
+      ORDER BY job_resumes.job_id
+    `)
+      .all();
   }
 
   /** 점수만 바꾼다 (updated_at은 그대로). */

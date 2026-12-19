@@ -1,0 +1,18 @@
+.dym-practice {
+  min-width: 0;
+  width: 100%;
+  overflow-wrap: anywhere;
+  padding-block: var(--hk-space-3);
+  border-block-start: 1px solid var(--hk-color-border-default);
+}
+
+.dym-practice-quote {
+  margin: 0;
+  padding-inline-start: var(--hk-space-3);
+  border-inline-start: 2px solid var(--dym-gold-deep);
+}
+
+.dym-practice-tips {
+  margin: 0;
+  padding-inline-start: var(--hk-space-4);
+}

@@ -23,3 +23,21 @@ export interface JobPosting {
   createdAt: string;
   updatedAt: string;
 }
+
+export type RequirementKind = 'required' | 'preferred' | 'responsibility' | 'other';
+export type RequirementStatus = 'resume' | 'career' | 'review';
+
+export interface JobRequirement {
+  kind: RequirementKind;
+  text: string;
+  status: RequirementStatus;
+  evidence: { source: 'resume' | 'career'; title: string; excerpt: string }[];
+  missing: string[];
+}
+
+export interface RequirementReview {
+  source: 'local' | 'ai' | 'fallback';
+  resumeTitle: string | null;
+  requirements: JobRequirement[];
+  truncated: boolean;
+}

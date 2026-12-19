@@ -1,5 +1,6 @@
 import type { CareerGraph, CareerRecommendation, SavedCareerItem } from '../../shared/career.js';
 import { BASE_TERMS, matchesCareerName, matchingTerms, type FitInput } from './fit.js';
+import { postingLines } from './posting.js';
 
 function recommendation(item: SavedCareerItem, keywords: string[], related: CareerRecommendation['related']): CareerRecommendation {
   const { id, kind, name, detail, categoryName } = item;
@@ -7,8 +8,11 @@ function recommendation(item: SavedCareerItem, keywords: string[], related: Care
 }
 
 export function recommendCareer(job: FitInput, graph: CareerGraph): CareerRecommendation[] {
-  const jobText = [job.title, job.experience, job.description].filter(Boolean).join('\n');
-  const terms = matchingTerms(job.description || jobText, BASE_TERMS);
+  const description = postingLines(job.description)
+    .map((line) => line.text)
+    .join('\n');
+  const jobText = [job.title, job.experience, description].filter(Boolean).join('\n');
+  const terms = matchingTerms(description || jobText, BASE_TERMS);
   const matches = new Map<string, string[]>();
   const items = new Map(graph.items.map((item) => [item.id, item]));
   for (const item of graph.items) {

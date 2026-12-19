@@ -1,0 +1,36 @@
+.dym-requirements {
+  overflow-wrap: anywhere;
+}
+.dym-requirements__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-block-size: 19rem;
+  overflow: auto;
+  font: var(--hk-text-ui);
+}
+.dym-requirements__list li {
+  border-block-start: 1px solid var(--hk-color-border-default);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--hk-space-2);
+  padding-block: var(--hk-space-3);
+}
+.dym-requirements__list p {
+  margin: var(--hk-space-1) 0 0;
+}
+.dym-requirements button[aria-pressed="true"] {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}
+@media (max-width: 42rem) {
+  .dym-requirements__list li {
+    grid-template-columns: auto 1fr;
+    justify-items: start;
+  }
+  .dym-requirements__list li > div {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}

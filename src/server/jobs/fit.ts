@@ -1,8 +1,9 @@
 // 공고와 이력서가 맞는 정도 (LLM 없이 코드로 계산).
 // 경력 연차 판별은 based on chaeyong-ops (experience-band.mjs), MIT.
 import type { Resume } from '../../shared/resume.js';
+import { postingLines } from './posting.js';
 
-interface Term {
+export interface Term {
   /** 화면에 보일 이름 */
   name: string;
   /** 'latin': 대소문자 무시 + 단어 경계, 'exact': 대소문자까지 맞아야 함, 'ko': 공백 무시 부분 문자열 */
@@ -79,15 +80,26 @@ export const BASE_TERMS: Term[] = [
   latin('GCP'),
   latin('Azure'),
   latin('Docker'),
-  latin('Kubernetes', 'k8s'),
-  latin('Terraform'),
+  latin('Kubernetes', 'k8s', '쿠버네티스'),
+  latin('Helm'),
+  latin('CKA'),
+  latin('CKAD'),
+  latin('CKS'),
+  latin('Istio'),
+  latin('Vault'),
+  latin('GitOps'),
+  latin('IaC', 'Infrastructure as Code'),
+  latin('OpenTelemetry'),
+  latin('Loki'),
+  latin('Kustomize'),
+  latin('Terraform', '테라폼'),
   latin('Ansible'),
   latin('Linux'),
   latin('Nginx'),
   latin('Jenkins'),
   latin('GitHub Actions'),
   latin('ArgoCD', 'Argo CD'),
-  latin('CI/CD'),
+  latin('CI/CD', 'CI / CD'),
   latin('Prometheus'),
   latin('Grafana'),
   latin('Datadog'),
@@ -142,6 +154,7 @@ export const BASE_TERMS: Term[] = [
   latin('Unity'),
   latin('Unreal'),
   // 한국어 용어
+  ko('정보처리기사'),
   ko('백엔드'),
   ko('프론트엔드'),
   ko('풀스택'),
@@ -210,6 +223,13 @@ function termRegex(pattern: string, caseSensitive: boolean): RegExp {
 }
 
 function matcher(term: Term): (text: string, squashed: string) => boolean {
+  // 단어 사이의 공백을 지우면 ‘줄인 사례’도 인사가 된다. 채용 공지 역시 직무가 아니다.
+  if (term.name === '인사') return (text) => /인사(?!례|업|이[트드])/.test(text);
+  if (term.name === '채용')
+    return (text) =>
+      /채용(?!\s*(?:공고|페이지|안내|절차|과정|일정|전형|정보|사이트|문의|링크|중|합니다|하고\s*있|시(?:\s|$))(?!\s*(?:운영|개발|기획|담당|구축|설계|관리|개선)))/.test(
+        text,
+      );
   if (term.kind === 'ko') {
     const keys = term.patterns.map(squash);
     return (_t, sq) => keys.some((k) => sq.includes(k));
@@ -221,6 +241,14 @@ function matcher(term: Term): (text: string, squashed: string) => boolean {
 export function matchingTerms(text: string, terms: readonly Term[]): Term[] {
   const squashed = squash(text);
   return terms.filter((term) => matcher(term)(text, squashed));
+}
+
+// 명시적으로 하나를 고르는 기술 목록만 묶는다. 'AWS, GCP' 같은 단순 나열은 각각 비교한다.
+export function alternativeGroups(text: string, terms: Term[]): Term[][] {
+  if (!/(?:또는|혹은|\bor\b|중\s*(?:한|하나|1))/i.test(text)) return [];
+  const choices =
+    /\b[A-Za-z][\w+#.-]{0,30}(?:\s*(?:또는|혹은|\bor\b)\s*[A-Za-z][\w+#.-]{0,30})+|\b[A-Za-z][\w+#.-]{0,30}(?:\s*[,/·]\s*[A-Za-z][\w+#.-]{0,30}){1,12}\s*중\s*(?:한|하나|1)/gi;
+  return [...text.matchAll(choices)].map(([group]) => matchingTerms(group, terms)).filter((group) => group.length > 1);
 }
 
 export function matchesCareerName(text: string, name: string): boolean {
@@ -236,6 +264,7 @@ export function resumeText(resume: Resume): string {
     for (const e of s.entries) {
       parts.push(e.title, e.subtitle ?? '');
       if (e.text) parts.push(e.text.text);
+      for (const link of e.connections ?? []) parts.push(link.from, link.label, link.to);
       for (const b of e.bullets) parts.push(b.text);
     }
   }
@@ -246,13 +275,13 @@ export function resumeText(resume: Resume): string {
 export function resumeSkillTerms(resume: Resume): Term[] {
   const out: Term[] = [];
   for (const s of resume.sections) {
-    if (s.kind !== 'skills') continue;
+    if (s.kind !== 'skills' && s.kind !== 'certifications') continue;
     for (const e of s.entries) {
-      const texts = [e.text?.text ?? '', ...e.bullets.map((b) => b.text)];
+      const texts = s.kind === 'certifications' ? [e.title] : [e.title, e.text?.text ?? '', ...e.bullets.map((b) => b.text)];
       for (const t of texts) {
         for (const raw of t.split(/[,/·|()[\]\n;:]+/)) {
           const token = raw.trim().replace(/^[-•*]\s*/, '');
-          if (token.length < 2 || token.length > 30) continue;
+          if (token.length < 2 || token.length > 30 || /^(?:CI|CD)$/i.test(token)) continue;
           out.push(HANGUL.test(token) ? ko(token) : latin(token));
         }
       }
@@ -261,7 +290,7 @@ export function resumeSkillTerms(resume: Resume): Term[] {
   return out;
 }
 
-function vocabulary(resume: Resume): Term[] {
+export function vocabulary(resume: Resume): Term[] {
   const seen = new Set<string>();
   const out: Term[] = [];
   for (const t of [...BASE_TERMS, ...resumeSkillTerms(resume)]) {
@@ -347,21 +376,39 @@ export interface FitResult {
 }
 
 export function scoreFit(job: FitInput, resume: Resume, now = new Date()): FitResult {
-  const jobText = [job.title, job.experience ?? '', job.description].join('\n');
+  const lines = postingLines(job.description);
+  const jobText = [job.title, job.experience ?? '', ...lines.map(({ text }) => text)].join('\n');
   const jobSq = squash(jobText);
   const resText = resumeText(resume);
   const resSq = squash(resText);
   const matched: string[] = [];
   const missing: string[] = [];
-  for (const term of vocabulary(resume)) {
+  const terms = vocabulary(resume);
+  for (const term of terms) {
     const has = matcher(term);
     if (!has(jobText, jobSq)) continue;
     (has(resText, resSq) ? matched : missing).push(term.name);
   }
   // 긴 용어가 짧은 용어를 품으면 짧은 쪽은 빼서 중복 계산을 막는다 (Spring Boot ⊃ Spring).
-  const prune = (list: string[]) => list.filter((n) => !list.some((o) => o !== n && o.toLowerCase().startsWith(n.toLowerCase() + ' ')));
+  const prune = (list: string[]) => list.filter((n) => !list.some((o) => o !== n && o.toLowerCase().startsWith(`${n.toLowerCase()} `)));
   const m = prune(matched);
-  const x = prune(missing).filter((n) => !m.some((o) => o.toLowerCase().startsWith(n.toLowerCase() + ' ')));
+  const mentioned = terms.filter((t) => matched.includes(t.name) || missing.includes(t.name));
+  const alternatives = alternativeGroups(jobText, mentioned)
+    .filter((group) => group.some((t) => matched.includes(t.name)))
+    .flat();
+  const x = prune(missing).filter((name) => {
+    if (m.some((o) => o.toLowerCase().startsWith(`${name.toLowerCase()} `))) return false;
+    const term = alternatives.find((t) => t.name === name);
+    if (!term) return true;
+    // 같은 기술이 다른 요건에서 별도로 요구되면 과소 평가하지 않는다.
+    return jobText
+      .split('\n')
+      .some(
+        (line) =>
+          matchingTerms(line, [term]).length &&
+          !alternativeGroups(line, mentioned).some((group) => group.includes(term) && group.some((t) => matched.includes(t.name))),
+      );
+  });
   const notes: string[] = [];
   const total = m.length + x.length;
   let score = total === 0 ? 50 : Math.round((m.length / total) * 100);
@@ -369,7 +416,9 @@ export function scoreFit(job: FitInput, resume: Resume, now = new Date()): FitRe
   else if (total < 3) score = Math.round(score * 0.8 + 10); // 용어가 너무 적으면 극단값을 누그러뜨린다
 
   const years = resumeYears(resume, now);
-  const required = parseHardMinYears([job.experience ?? '', job.title, job.description].join('\n'));
+  const required = parseHardMinYears(
+    [job.experience ?? '', job.title, ...lines.filter((line) => line.kind !== 'preferred').map(({ text }) => text)].join('\n'),
+  );
   if (years !== null && required !== null && required > years + SKIP_TOLERANCE_YEARS) {
     score = Math.round(score * 0.5);
     notes.push(`요구 경력 ${required}년 이상, 내 경력 약 ${years}년이라 점수를 낮췄습니다.`);

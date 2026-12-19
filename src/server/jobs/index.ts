@@ -7,8 +7,10 @@ import { sampleResume } from '../../shared/sample.js';
 import { profileGraph } from '../career/graph.js';
 import { addCareerItems } from '../career/resume.js';
 import type { AppContext, FeatureModule } from '../context.js';
+import { cleanDetail } from '../preparation/clean.js';
 import { savedProfile, starterResume } from '../onboarding/index.js';
 import { emptyResume } from '../profile/importer.js';
+import { reviewRequirements } from './requirements.js';
 import { recommendCareer } from './career.js';
 import { importJob, JobImportError } from './import.js';
 import { scoreFit, type FitResult } from './fit.js';
@@ -93,6 +95,23 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
           fit: resume ? { ...scoreFit(job, resume.data, now()), resumeId: resume.id } : null,
         };
       };
+
+      let scoreStamp = '';
+      function refreshScores(force = false) {
+        const fallback = generalResume();
+        // 대표 문서만 교체해도 연결 관계가 바뀐다. 공고의 수정 시각은 점수 캐시 갱신에 사용하지 않는다.
+        const stamp = JSON.stringify([now().getFullYear(), now().getMonth(), fallback?.id, fallback?.updatedAt, repo.scoreInputs()]);
+        if (!force && scoreStamp === stamp) return null;
+        const jobs = repo.all();
+        let hasResume = !!fallback;
+        for (const job of jobs) {
+          const score = fitOf(job, resumeForFit(job.id, fallback))?.score ?? null;
+          if (score !== null) hasResume = true;
+          if (job.fitScore !== score) repo.setScore(job.id, score);
+        }
+        scoreStamp = stamp;
+        return hasResume ? { rescored: jobs.length, resumeId: fallback?.id ?? null } : null;
+      }
 
       const app = new Hono();
 
@@ -198,6 +217,7 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
         if (status && status !== 'all' && !STATUSES.includes(status as JobPosting['status'])) {
           return c.json({ error: 'status는 new, saved, hidden, all 중 하나여야 합니다.' }, 400);
         }
+        refreshScores();
         const sort = c.req.query('sort') === 'fit' ? 'fit' : 'recent';
         return c.json(repo.list({ status: status as JobPosting['status'] | 'all' | null, q: c.req.query('q')?.slice(0, 100), sort }));
       });
@@ -236,11 +256,8 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
       });
 
       app.post('/rescore', (c) => {
-        const fallback = generalResume();
-        const scores = repo.all().map((job) => ({ id: job.id, score: fitOf(job, resumeForFit(job.id, fallback))?.score ?? null }));
-        if (!fallback && scores.every((job) => job.score === null)) return c.json({ error: '비교할 이력서가 없습니다.' }, 400);
-        for (const { id, score } of scores) repo.setScore(id, score);
-        return c.json({ rescored: scores.length, resumeId: fallback?.id ?? null });
+        const result = refreshScores(true);
+        return result ? c.json(result) : c.json({ error: '비교할 이력서가 없습니다.' }, 400);
       });
 
       app.post('/import', async (c) => {
@@ -332,6 +349,20 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
         return c.json(documents);
       });
 
+      app.on(['GET', 'POST'], '/:id/requirements', async (c) => {
+        const job = repo.get(c.req.param('id'));
+        if (!job) return c.json({ error: '공고를 찾을 수 없습니다.' }, 404);
+        const analysis = c.req.method === 'POST' ? { ai: ctx.ai, signal: c.req.raw.signal } : undefined;
+        const review = await reviewRequirements(job, resumeForFit(job.id), profileGraph(ctx.store.path), now(), analysis);
+        if (analysis) {
+          const current = repo.get(job.id);
+          if (!current || current.description !== job.description || current.experience !== job.experience) {
+            return c.json({ error: '공고가 바뀌었습니다. 다시 열어 주세요.' }, 409);
+          }
+        }
+        return c.json(review);
+      });
+
       app.get('/:id/career-recommendations', (c) => {
         const job = repo.get(c.req.param('id'));
         if (!job) return c.json({ error: '공고를 찾을 수 없습니다.' }, 404);
@@ -392,7 +423,11 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
           const data = base ?? (profile ? starterResume(profile) : emptyResume());
           const title = `${job.company.slice(0, 80)} · ${job.title.slice(0, 110)} 이력서`;
           const graph = body?.careerIds === undefined ? profileGraph(store.path) : null;
-          const records = graph ? recommendCareer(job, graph).flatMap(({ id }) => graph.items.filter((item) => item.id === id)) : reviewedItems;
+          const records = graph
+            ? recommendCareer(job, graph)
+                .flatMap(({ id }) => graph.items.filter((item) => item.id === id))
+                .map((item) => ({ ...item, detail: cleanDetail(item.detail) }))
+            : reviewedItems;
           const resume = store.createResume(title, records.length ? addCareerItems(data, records) : data);
           repo.linkResume(jobId, resume.id);
           repo.setScore(jobId, scoreFit(job, resume.data, now()).score);
@@ -421,7 +456,7 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
         const patch: JobPatch = {};
         if (body.status !== undefined) {
           if (!STATUSES.includes(body.status as JobPosting['status'])) return c.json({ error: 'status는 new, saved, hidden 중 하나여야 합니다.' }, 400);
-          patch.status = body.status as JobPosting['status'];
+          if (body.status !== job.status) patch.status = body.status as JobPosting['status'];
         }
         for (const [key, label] of [
           ['company', '회사명'],

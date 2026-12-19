@@ -3,6 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { AiService } from './ai/types.js';
 import type { Config } from './config.js';
 import type { Store } from './db.js';
+import type { PdfRenderer } from './pdf.js';
 
 export type PublishEvent = (event: WebhookEventName, resource: { id?: string }) => void;
 
@@ -13,6 +14,7 @@ export interface AppContext {
   /** 기능 모듈이 자기 테이블을 만들고 쓰는 DB 연결 */
   db: DatabaseSync;
   ai: AiService;
+  pdf?: Pick<PdfRenderer, 'render'>;
   publish?: PublishEvent;
 }
 

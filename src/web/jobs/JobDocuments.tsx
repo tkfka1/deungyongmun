@@ -1,5 +1,8 @@
-import { useId, useState, type FormEvent } from 'react';
-import { api, type ResumeSummary } from '../api';
+import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
+import type { ArchiveSummary, SourceChange } from '../../shared/preparation';
+import { Drafts } from '../preparation/Drafts';
+import { Archives, Review } from '../preparation/Review';
+import { api, request, type ResumeSummary } from '../api';
 import { useDialogs } from '../ui/dialogs';
 import { toast } from '../ui/hk';
 import { Icon } from '../ui/Icon';
@@ -9,11 +12,12 @@ import { errorMessage, jobsApi, type JobDocumentsState } from './api';
 
 interface Props extends Pick<JobDocumentsState, 'documents' | 'tailoredResumeId'> {
   jobId: string;
+  position: string;
   onOpen: (documentId: string) => void;
   onChange: (state: JobDocumentsState) => void;
 }
 
-export function JobDocuments({ jobId, documents, tailoredResumeId, onOpen, onChange }: Props) {
+export function JobDocuments({ jobId, position, documents, tailoredResumeId, onOpen, onChange }: Props) {
   const dialogs = useDialogs();
   const titleId = useId();
   const selectId = useId();
@@ -23,6 +27,24 @@ export function JobDocuments({ jobId, documents, tailoredResumeId, onOpen, onCha
   const [primary, setPrimary] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [preparing, setPreparing] = useState<{ initial?: SourceChange }>();
+  const [reviewId, setReviewId] = useState('');
+  const [archives, setArchives] = useState<ArchiveSummary[]>([]);
+  const [changes, setChanges] = useState<SourceChange[]>([]);
+  const refresh = useCallback(async () => setArchives(await request<ArchiveSummary[]>(`/api/archives/${encodeURIComponent(jobId)}`)), [jobId]);
+  useEffect(() => {
+    void refresh().catch((e) => setError(errorMessage(e)));
+  }, [refresh]);
+  useEffect(() => {
+    const ctrl = new AbortController();
+    if (documents.length)
+      request<SourceChange[]>(`/api/preparation/${encodeURIComponent(jobId)}/changes`, { signal: ctrl.signal })
+        .then(setChanges)
+        .catch((e) => {
+          if (!ctrl.signal.aborted) setError(errorMessage(e));
+        });
+    return () => ctrl.abort();
+  }, [jobId, documents]);
   const selected = available?.find((item) => item.id === selectedId);
   const choices = available?.filter((item) => !documents.some((document) => document.id === item.id));
 
@@ -75,14 +97,24 @@ export function JobDocuments({ jobId, documents, tailoredResumeId, onOpen, onCha
     <section className="hk-stack dym-job-documents dym-job-detail__full" aria-labelledby={titleId}>
       <div className="hk-cluster dym-job-section-header dym-job-documents__header">
         <h3 id={titleId}>지원 서류</h3>
-        {!choosing && (
+        {!choosing && !preparing && (
+          <button className="hk-btn hk-btn--primary hk-btn--sm" type="button" onClick={() => setPreparing({})}>
+            서류 준비
+          </button>
+        )}
+        {!choosing && !preparing && (
           <button className="hk-btn hk-btn--sm" type="button" onClick={() => void openPicker()} disabled={busy}>
             <Icon name="plus" small /> 문서 연결
           </button>
         )}
       </div>
+      {preparing && (
+        <Drafts jobId={jobId} initial={preparing.initial} onSaved={async () => onChange(await jobsApi.get(jobId))} onClose={() => setPreparing(undefined)} />
+      )}
       {error && <ErrorBanner message={error} onClose={() => setError(null)} />}
-      {documents.length === 0 && !choosing && <p className="hk-text-ui hk-text-muted dym-job-detail__description">아직 연결된 지원 서류가 없습니다.</p>}
+      {documents.length === 0 && !choosing && !preparing && (
+        <p className="hk-text-ui hk-text-muted dym-job-detail__description">아직 연결된 지원 서류가 없습니다.</p>
+      )}
       {documents.length > 0 && (
         <ul className="hk-list" aria-label="연결된 지원 서류">
           {documents.map((document) => (
@@ -105,6 +137,14 @@ export function JobDocuments({ jobId, documents, tailoredResumeId, onOpen, onCha
                 </a>
               </div>
               <div className="hk-cluster dym-job-documents__actions">
+                <button
+                  type="button"
+                  className="hk-btn hk-btn--sm"
+                  aria-expanded={reviewId === document.id}
+                  onClick={() => setReviewId(reviewId === document.id ? '' : document.id)}
+                >
+                  {reviewId === document.id ? '검사 닫기' : '제출 전 검사'}
+                </button>
                 <a
                   className="hk-btn hk-btn--sm"
                   href={`/api/resumes/${encodeURIComponent(document.id)}/${document.hasSubmissionPdf ? 'submission-pdf' : 'pdf'}`}
@@ -123,10 +163,22 @@ export function JobDocuments({ jobId, documents, tailoredResumeId, onOpen, onCha
                   연결 해제
                 </button>
               </div>
+              {changes
+                .filter((change) => change.id === document.id)
+                .map((change) => (
+                  <div key={change.id} className="hk-cluster hk-text-ui hk-text-warning">
+                    근거 변경 · {change.changes.join(', ')}
+                    <button type="button" className="hk-btn hk-btn--sm" disabled={!!preparing || choosing} onClick={() => setPreparing({ initial: change })}>
+                      최신 기록으로 새 초안
+                    </button>
+                  </div>
+                ))}
+              {reviewId === document.id && <Review jobId={jobId} document={document} archives={archives} refresh={refresh} position={position} />}
             </li>
           ))}
         </ul>
       )}
+      <Archives jobId={jobId} archives={archives} refresh={refresh} position={position} />
       {choosing && (
         <form className="hk-stack" onSubmit={(event) => void link(event)}>
           {!choices ? (

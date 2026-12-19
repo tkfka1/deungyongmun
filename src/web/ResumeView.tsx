@@ -40,16 +40,26 @@ const PREVIEW_STYLE = `
 .dym-acts button:focus-visible { outline: 2px solid var(--hk-color-border-focus); outline-offset: 1px; }
 `;
 
-function proposalHtml(p: Proposal): string {
+function proposalHtml(p: Proposal, items: Workspace['items']): string {
   const diff = wordDiff(p.before, p.after)
     .map((d) => (d.kind === 'same' ? escapeHtml(d.text) : d.kind === 'del' ? `<del>${escapeHtml(d.text)}</del>` : `<ins>${escapeHtml(d.text)}</ins>`))
     .join('');
+  const missing = [
+    p.newNumbers.length ? `수치·단위·날짜 ${p.newNumbers.join(', ')}` : '',
+    p.newTerms.length ? `기술·역할·성과 ${p.newTerms.join(', ')}` : '',
+  ].filter(Boolean);
   const warn = p.addsClaims
-    ? `<span class="dym-warn">확인 필요${p.newTerms.length ? `: ${escapeHtml(p.newTerms.join(', '))}` : ''}${p.newNumbers.length ? ` 숫자 ${escapeHtml(p.newNumbers.join(', '))}` : ''}</span>`
-    : '<span>새 사실 없음</span>';
+    ? `<span class="dym-warn">확인 필요 · ${escapeHtml(missing.join(' · ') || '이 항목의 근거와 업무 범위를 확인하세요.')}</span>`
+    : '<span>자동 검사 통과</span>';
+  const evidence = p.evidence
+    .filter((id) => id !== p.itemId)
+    .map((id) => items.get(id)?.text)
+    .filter((text): text is string => !!text)
+    .map((text) => `<div>${escapeHtml(text)}</div>`)
+    .join('');
   return `${diff}<div class="dym-acts">${p.requirement ? `<span class="dym-tag">공고: ${escapeHtml(p.requirement)}</span>` : ''}${warn}<span class="dym-sp"></span>
 <button type="button" class="dym-ok" data-act="accept" data-pid="${escapeHtml(p.id)}">수락</button><button type="button" data-act="reject" data-pid="${escapeHtml(p.id)}">거절</button><button type="button" data-act="edit" data-pid="${escapeHtml(p.id)}">고쳐서 수락</button></div>
-<div class="dym-acts"><span>${escapeHtml(p.reason)}</span></div>`;
+<div class="dym-acts"><span>${escapeHtml(p.reason)}</span>${evidence ? `<details><summary>같은 항목에서 인용한 문장</summary>${evidence}</details>` : ''}</div>`;
 }
 
 function NoteRow({
@@ -135,7 +145,7 @@ export function ResumeView({ ws, onClearJob }: { ws: Workspace; onClearJob: () =
       const p = pendingByItem.get(id);
       if (p) {
         if (el.dataset.pid !== p.id) {
-          el.innerHTML = proposalHtml(p);
+          el.innerHTML = proposalHtml(p, items);
           el.dataset.pid = p.id;
         }
       } else if (el.dataset.pid) {

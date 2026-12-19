@@ -37,7 +37,10 @@ h2 { margin: 0 0 6pt; padding-bottom: 2pt; font-size: 11pt; font-weight: 700; bo
 .period { color: #6b7280; font-size: 9pt; white-space: nowrap; }
 ul { margin: 2pt 0 0; padding-left: 12pt; }
 li { margin: 1pt 0; }
-p { margin: 2pt 0 0; }
+p { margin: 2pt 0 0; white-space: pre-line; }
+.connection { display:grid; grid-template-columns: 1fr auto 1fr; align-items:center; gap:6pt; margin:4pt 0; font-size:9pt; text-align:center; break-inside:avoid; }
+.connection span { border:1px solid currentColor; border-radius:3pt; padding:2pt 6pt; }
+.connection small { font-size:8pt; }
 `;
 
 const THEMES: Record<TemplateId, string> = {
@@ -105,7 +108,10 @@ function renderEntry(entry: Entry): string {
       : '';
   const text = entry.text ? `<p data-item="${escapeHtml(entry.text.id)}">${escapeHtml(entry.text.text)}</p>` : '';
   const bullets = entry.bullets.length ? `<ul>${entry.bullets.map((b) => `<li data-item="${escapeHtml(b.id)}">${escapeHtml(b.text)}</li>`).join('')}</ul>` : '';
-  return `<div class="entry" data-entry="${escapeHtml(entry.id)}">${head}${text}${bullets}</div>`;
+  const connections = (entry.connections ?? [])
+    .map((c) => `<div class="connection"><span>${escapeHtml(c.from)}</span><small>${escapeHtml(c.label)} →</small><span>${escapeHtml(c.to)}</span></div>`)
+    .join('');
+  return `<div class="entry" data-entry="${escapeHtml(entry.id)}">${head}${text}${bullets}${connections}</div>`;
 }
 
 function renderSection(section: Section): string {
