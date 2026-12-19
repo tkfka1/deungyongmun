@@ -249,8 +249,10 @@ export function ResumeEditor({ data, onChange, head }: Props) {
                       label={`「${entryName}」 항목`}
                       onMove={(dir) => edit((d) => move(sectionAt(d, si).entries, ei, dir))}
                       onRemove={() =>
-                        void confirmRemove(`「${entryName}」 항목`, entry.bullets.some((b) => b.text.trim()) || !!entry.text?.text.trim(), () =>
-                          edit((d) => void sectionAt(d, si).entries.splice(ei, 1)),
+                        void confirmRemove(
+                          `「${entryName}」 항목`,
+                          entry.bullets.some((b) => b.text.trim()) || !!entry.text?.text.trim() || !!entry.connections?.length,
+                          () => edit((d) => void sectionAt(d, si).entries.splice(ei, 1)),
                         )
                       }
                     />
@@ -322,6 +324,57 @@ export function ResumeEditor({ data, onChange, head }: Props) {
                     </div>
                   )}
 
+                  {(section.kind === 'projects' || entry.connections !== undefined) && (
+                    <details className="hk-stack hk-gap-2">
+                      <summary className="hk-label">프로젝트 연결도 · {entry.connections?.length ?? 0}건</summary>
+                      <p className="hk-text-ui hk-text-muted">이 문서에서만 바뀝니다. 실제 구성이나 관계를 화살표 방향에 맞춰 입력하세요.</p>
+                      {entry.connections?.map((link, index) => (
+                        <div className="hk-stack hk-gap-2" key={`${eid}-edge-${index}`}>
+                          <div className="dym-label-row">
+                            <span className="hk-label">연결 {index + 1}</span>
+                            <Tools
+                              index={index}
+                              length={entry.connections!.length}
+                              label={`연결 ${index + 1}`}
+                              onMove={(dir) => edit((d) => move(entryAt(d, si, ei).connections!, index, dir))}
+                              onRemove={() => edit((d) => void entryAt(d, si, ei).connections!.splice(index, 1))}
+                            />
+                          </div>
+                          {(['from', 'label', 'to'] as const).map((key) => {
+                            const label = { from: '시작', label: '관계', to: '도착' }[key];
+                            const id = `${eid}-edge-${index}-${key}`;
+                            return (
+                              <Field key={key} id={id} label={label}>
+                                <input
+                                  id={id}
+                                  className="hk-input"
+                                  required
+                                  maxLength={160}
+                                  value={link[key]}
+                                  onChange={(e) => edit((d) => void (entryAt(d, si, ei).connections![index]![key] = e.target.value))}
+                                />
+                              </Field>
+                            );
+                          })}
+                        </div>
+                      ))}
+                      <div>
+                        <button
+                          type="button"
+                          className="hk-btn hk-btn--sm"
+                          disabled={(entry.connections?.length ?? 0) >= 16}
+                          onClick={() =>
+                            edit((d) => {
+                              const en = entryAt(d, si, ei);
+                              (en.connections ??= []).push({ from: en.title, label: '', to: '' });
+                            })
+                          }
+                        >
+                          연결선 추가
+                        </button>
+                      </div>
+                    </details>
+                  )}
                   {entry.bullets.length > 0 && (
                     <div className="hk-stack hk-gap-2">
                       <h4 className="hk-label">문장</h4>

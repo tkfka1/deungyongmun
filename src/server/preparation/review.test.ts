@@ -157,3 +157,13 @@ test('빈 쪽, 글자 깨짐, 자격증 날짜와 연락처 불일치를 구분�
   assert.match(issues.join(' '), /자격증 날짜/);
   assert.deepEqual(pdfWarnings(example, ['Sample sample@example.com ABC 2024년 3월']), []);
 });
+
+test('부속 문서에 생략한 연락처와 실제로 잘못 기재한 연락처를 구분한다', () => {
+  for (const documentType of ['지원용 경력기술서', '포트폴리오', '자기소개서', 'Cover Letter']) {
+    const doc = { ...example, documentType };
+    assert.deepEqual(pdfWarnings(doc, ['Sample ABC 2024-03-01']), []);
+    assert.match(pdfWarnings(doc, ['Sample other@example.com ABC 2024-03-01']).join(' '), /이메일/);
+    assert.match(pdfWarnings(doc, ['Sample ABC 2023-10-01']).join(' '), /자격증/);
+  }
+  assert.match(pdfWarnings({ ...example, documentType: '지원용 이력서' }, ['Sample ABC 2024-03-01']).join(' '), /이메일/);
+});

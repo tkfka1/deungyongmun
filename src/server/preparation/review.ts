@@ -105,11 +105,14 @@ export function pdfWarnings(record: ResumeRecord, pages: string[]): string[] {
   const { name, email, phone } = record.data.basics;
   if (!name.trim()) issues.push('편집본에 이름이 없습니다.');
   else if (!text.includes(joined(name))) issues.push('편집본에 적힌 이름을 PDF에서 찾지 못했습니다.');
-  if (email?.trim() && !text.includes(joined(email))) issues.push('편집본에 적힌 이메일을 PDF에서 찾지 못했습니다.');
-  if (phone?.trim() && !digits(text).includes(digits(phone))) issues.push('편집본에 적힌 전화번호를 PDF에서 찾지 못했습니다.');
-  if (!/[\w.+-]{1,80}@[\w.-]+\.[a-z]{2,}/i.test(text) && !/(?:\+82|0)\d{1,2}[-.]?\d{3,4}[-.]?\d{4}/.test(text)) {
-    issues.push('PDF에서 이메일이나 전화번호를 찾지 못했습니다.');
-  }
+  // 부속 문서에는 연락처가 생략될 수 있다. 기재된 연락처가 편집본과 다르면 유형에 관계없이 알린다.
+  const type = joined(record.documentType);
+  const attachment = /경력기술서|자기소개서|자소서|포트폴리오|coverletter|portfolio/u.test(type) && !/이력서|resume/u.test(type);
+  const hasEmail = /[\w.+-]{1,80}@[\w.-]+\.[a-z]{2,}/i.test(text);
+  const hasPhone = /(?:\+82|0)\d{1,2}[-.]?\d{3,4}[-.]?\d{4}/.test(text);
+  if ((!attachment || hasEmail) && email?.trim() && !text.includes(joined(email))) issues.push('편집본에 적힌 이메일을 PDF에서 찾지 못했습니다.');
+  if ((!attachment || hasPhone) && phone?.trim() && !digits(text).includes(digits(phone))) issues.push('편집본에 적힌 전화번호를 PDF에서 찾지 못했습니다.');
+  if (!attachment && !hasEmail && !hasPhone && !email?.trim() && !phone?.trim()) issues.push('PDF에서 이메일이나 전화번호를 찾지 못했습니다.');
   // 같은 자격증 바로 뒤의 날짜를 대조한다. 연도만 적은 경우 월·일을 임의로 추정하지 않는다.
   let missing = 0;
   let dates = 0;

@@ -140,3 +140,27 @@ test('문항 초과, 중복, 바뀐 원문을 저장하지 않는다', async (t)
   assert.deepEqual(changes, []);
   assert.equal(repo.documentsForJob(id).length, 0);
 });
+
+test('리포트는 기간, 연결된 경력과 작업을 표시하고 기술 목록을 프로젝트 끝에 둔다', async (t) => {
+  const { store, preview } = setup(t);
+  careerGraph(`${store.path}.career.lbug`, (c) => {
+    const to = saveItem(c, undefined, { categoryId: 'experience', name: '가상 기술원', comment: '' });
+    saveItem(c, undefined, {
+      categoryId: 'projects',
+      name: '배포 개선',
+      detail: '2022.03 ~ 2023.04 버전 관리 절차 개선. 기술 도구 A; 도구 B. 변경 이력 확인 자동화.',
+      comment: '',
+      links: [{ to, label: '수행' }],
+    });
+  });
+  const { documents } = await preview({ kinds: ['career'] });
+  const { data } = documents[0];
+  assert.equal(data.template, 'report');
+  const project = data.sections.find((s) => s.kind === 'projects')!.entries[0];
+  assert.equal(project.period, '2022.03 ~ 2023.04');
+  assert.equal(project.subtitle, '가상 기술원');
+  assert.deepEqual(
+    project.bullets.map((b) => b.text),
+    ['버전 관리 절차 개선.', '변경 이력 확인 자동화.', '기술 도구 A · 도구 B.'],
+  );
+});

@@ -55,3 +55,46 @@ test('공고에서 서류 네 종류를 검토하고 보관본 비교, 면접, �
   await click('초안 버리기');
   await expect(panel.getByRole('button', { name: '제출 전 검사' })).toHaveCount(4);
 });
+
+test('포트폴리오의 구성 요소와 연결을 문서 안에서 수정하고 미리본다', async ({ page, app }) => {
+  const saved = await page.request.post('/api/editor/resumes', {
+    data: {
+      title: '가상 구성도',
+      data: {
+        version: 1,
+        basics: { name: '김예시', links: [] },
+        sections: [{ id: 'projects', kind: 'projects', title: '주요 작업', entries: [{ id: 'p', title: '정산 서비스', bullets: [] }] }],
+      },
+    },
+  });
+  await expect(saved).toBeOK();
+  const { id } = await saved.json();
+  await app.open(`#/resume/edit/${id}`);
+  await page.getByText('프로젝트 연결도 · 0건').click();
+  await page.getByRole('button', { name: '연결선 추가' }).click();
+  await page.getByLabel('시작', { exact: true }).fill('요청 대기열');
+  await page.getByLabel('관계', { exact: true }).fill('비동기 처리');
+  await page.getByLabel('도착', { exact: true }).fill('정산 작업자');
+  await page.getByRole('button', { name: '변경 사항 저장' }).click();
+  await app.toast('변경 사항을 저장했습니다.');
+  await page.getByRole('link', { name: '다듬기', exact: true }).click();
+  await expect(app.paper.locator('.connection')).toContainText('요청 대기열비동기 처리 →정산 작업자');
+});
+
+test('지원 서류 초안에 선택한 제공자와 모델을 보내고 잘못된 응답은 경력 원문으로 대체한다', async ({ app, page }) => {
+  await expect(
+    await page.request.post('/api/career/items', { data: { categoryId: 'experience', name: '가상 기업', detail: '배포 자동화 운영', comment: '' } }),
+  ).toBeOK();
+  const job = await (await page.request.post('/api/jobs', { data: { company: '가상 회사', title: '개발자', description: '배포 자동화' } })).json();
+  await app.open(`#/jobs/${job.id}`);
+  const panel = page.getByRole('region', { name: '지원 서류', exact: true });
+  await panel.getByRole('button', { name: '서류 준비' }).click();
+  await panel.getByLabel('작성 방식').selectOption('claude');
+  await panel.getByLabel('AI 모델').selectOption('sonnet');
+  const [req] = await Promise.all([page.waitForRequest((r) => r.url().endsWith('/preview')), panel.getByRole('button', { name: '초안 만들기' }).click()]);
+  expect(req.postDataJSON()).toMatchObject({ providerId: 'claude', model: 'sonnet' });
+  await expect(panel.getByText(/AI 응답을 사용할 수 없어/)).toBeVisible();
+  await expect(panel.getByLabel('가상 기업 문장 1')).toHaveValue('배포 자동화 운영');
+  await panel.getByRole('button', { name: '초안 버리기' }).click();
+  await expect(panel.getByText('아직 연결된 지원 서류가 없습니다.')).toBeVisible();
+});

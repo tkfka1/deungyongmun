@@ -12,6 +12,9 @@ const contact =
   /@[\p{L}\p{N}.-]+\.[\p{L}]{2,}|(?<!\d)(?:(?:\+?82[ ().-]*(?:\(0\))?|0)(?:1[016789]|2|[3-6]\d|70)[ ).-]*\d{3,4}[ .-]*\d{4}|\d{6}[ -]?[1-8]\d{6})(?!\d)/iu;
 const privatePath =
   /(?:https?|file|ssh|s3):\/\/|www\.|(?:^|[\s(])(?:\/(?:root|home|Users|mnt|var|tmp)\/|[A-Z]:\\|(?:(?:10|127)\.\d{1,3}\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)\d{1,3}\.\d{1,3}\b)|(?:^|[\s.])(?:notion\.so|notion\.site|localhost)\b/iu;
+// 이력 정리 과정에서 붙은 자료 설명은 제출 문장으로 옮기지 않는다.
+const provenance =
+  /(?:이력서|경력\s*기술서|자격증\s*표|자격\s*이력|원본|원문|첨부(?:본)?|등록\s*기록).*(?:기준|검증|작성\s*당시)|(?:자료|문서)(?:에서|에|가|는|로).*(?:확인했|기록한다|기재됨)|^(?:첨부|증빙)\s*(?:파일|PDF)/iu;
 const publicHeading =
   /^(?:[-*•]\s*)?(?:(?:19|20)\d\d(?:년|[./~-])|(?:역할|기간|담당\s*업무|기여|문제|과제|목표|내용|해결|조치|결과|성과|기술(?:\s*스택)?|프로젝트|경력)\s*:)/u;
 
@@ -39,8 +42,9 @@ export function cleanDetail(text: string): string {
     block = !!marker && !/[\p{L}\p{N}]/u.test(line.slice(marker.index + marker[0].length));
 
     const safe = visible
+      .replace(/(?:첨부(?:본)?|원본|문서)(?:에|에서)\s*(?:표시|기재|명시)된\s*(?=(?:취득|발급|만료)일)/gu, '')
       .split(/(?<=[.!?。])\s+/u)
-      .filter((sentence) => !uncertain.test(sentence) && !contact.test(sentence) && !privatePath.test(sentence))
+      .filter((sentence) => !provenance.test(sentence) && !uncertain.test(sentence) && !contact.test(sentence) && !privatePath.test(sentence))
       .join(' ')
       .trim();
     if (safe && /[\p{L}\p{N}]/u.test(safe)) result.push(safe);

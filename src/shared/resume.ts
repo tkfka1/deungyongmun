@@ -44,6 +44,7 @@ export const TEMPLATES = [
   { id: 'modern', name: '모던', desc: '주홍 강조색과 왼쪽 선' },
   { id: 'sidebar', name: '사이드바', desc: '기술·학력을 왼쪽 칸에 따로' },
   { id: 'minimal', name: '미니멀', desc: '선 없이 여백으로 나눔' },
+  { id: 'report', name: '리포트', desc: '경력과 프로젝트를 구분하고 쪽 번호를 표시' },
   { id: 'compact', name: '컴팩트', desc: '작은 글씨로 한 장에 많이' },
 ] as const;
 
@@ -114,10 +115,18 @@ export function validateResume(value: unknown): string | null {
         (!Array.isArray(e.connections) ||
           e.connections.length > 16 ||
           e.connections.some(
-            (c: unknown) => !c || typeof c !== 'object' || !['from', 'label', 'to'].every((k) => typeof (c as Record<string, unknown>)[k] === 'string'),
+            (c: unknown) =>
+              !c ||
+              typeof c !== 'object' ||
+              !['from', 'label', 'to'].every(
+                (k) =>
+                  typeof (c as Record<string, unknown>)[k] === 'string' &&
+                  !!(c as Record<string, string>)[k].trim() &&
+                  (c as Record<string, string>)[k].length <= 300,
+              ),
           ))
       ) {
-        return '프로젝트 연결 형식이 올바르지 않습니다.';
+        return '프로젝트 연결은 시작, 관계, 도착을 모두 입력하세요. 항목당 최대 16건입니다.';
       }
       const bullets = e.text ? [e.text, ...e.bullets] : e.bullets;
       for (const b of bullets) {

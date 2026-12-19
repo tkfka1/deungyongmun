@@ -97,8 +97,8 @@ export interface DraftBundle {
 }
 
 const groups: Record<DraftKind, Partial<Record<CareerKind, number>>> = {
-  resume: { experience: 10, projects: 5, skills: 10, education: 5, certifications: 6 },
-  career: { experience: 12, projects: 18 },
+  resume: { experience: 10, projects: 7, skills: 10, education: 5, certifications: 6 },
+  career: { experience: 12, projects: 28, skills: 10 },
   essay: { projects: 12, experience: 10 },
   portfolio: { projects: 8 },
 };
@@ -145,7 +145,7 @@ export function makeDrafts(job: JobPosting, input: z.infer<typeof draftRequest>,
       kind,
       title: `${job.company} · ${job.title} · ${documentType}`,
       documentType,
-      data: { version: 1, basics, sections: [] },
+      data: { version: 1, basics, sections: [], template: kind === 'essay' ? 'classic' : 'report' },
       sources: {},
     };
     const refs = new Map<string, string>([
@@ -164,7 +164,8 @@ export function makeDrafts(job: JobPosting, input: z.infer<typeof draftRequest>,
         section = { id: randomUUID(), title: sectionTitle, kind: question ? 'custom' : item.kind, entries: [] };
         doc.data.sections.push(section);
       }
-      const period = item.period && periodLabel(item.period);
+      const dates = item.period ?? (item.kind === 'projects' || item.kind === 'experience' ? careerPeriod(item) : undefined);
+      const period = dates && periodLabel(dates);
       const entry: Entry = { id: randomUUID(), title: question?.question ?? item.name, period: question ? undefined : period, bullets: [] };
       const detail = item.detail.split('\n').filter(Boolean);
       if (!question && period && detail[0]?.startsWith(period) && !/^[0-9./-]/.test(detail[0].slice(period.length))) {
@@ -173,16 +174,28 @@ export function makeDrafts(job: JobPosting, input: z.infer<typeof draftRequest>,
       }
       if (question) entry.text = { id: randomUUID(), text: detail.join(' ') };
       else {
+        const sentences = item.kind === 'projects' ? detail.flatMap((line) => line.split(/(?<=[.!?])\s+/u)) : detail;
+        const notes = [...new Set(sentences.map((line) => line.trim()).filter(Boolean))];
+        const tools = notes.filter((line) => /^기술\s/.test(line) && line.includes(';'));
+        const work = notes.filter((line) => !tools.includes(line));
         const lines =
-          kind === 'resume' && item.kind === 'projects'
-            ? detail
-                .join(' ')
-                .split(/(?<=[.!?])\s+/u)
-                .slice(0, 3)
-            : detail;
+          kind === 'resume' && item.kind === 'projects' && work.length ? work.slice(0, 3) : [...work, ...tools.map((line) => line.replace(/;\s*/g, ' · '))];
         entry.bullets = lines.map((text) => ({ id: randomUUID(), text }));
       }
       refs.set(item.id, item.name);
+      if ((kind === 'resume' || kind === 'career') && item.kind === 'projects') {
+        // 회사명을 추측하지 않고 실제로 연결된 경력만 표시한다.
+        const related = graph.links
+          .filter((l) => l.from === item.id || l.to === item.id)
+          .flatMap((l) => {
+            const other = names.get(l.from === item.id ? l.to : l.from);
+            if (other?.kind !== 'experience') return [];
+            refs.set(other.id, other.name);
+            return [other.name];
+          });
+        if (related.length) entry.subtitle = [...new Set(related)].join(' · ');
+        refs.set(`links-${item.id}`, `${item.name} 연결`);
+      }
       if (kind === 'portfolio') {
         refs.set(`links-${item.id}`, `${item.name} 연결`);
         entry.connections = graph.links

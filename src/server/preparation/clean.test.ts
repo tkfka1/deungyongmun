@@ -84,3 +84,8 @@ test('AI가 관리 메모, 답변 안내, 지시문 또는 다른 경험을 덧�
   ])
     assert.equal(plausibleRewrite(text, source), false, text);
 });
+
+test('사실을 유지하고 문서 대조용 주석을 제출본에서 제외한다', () => {
+  assert.equal(cleanDetail('자격 취득. 첨부본에 기재된 만료일 2030.04. 카드 원본 기준.'), '자격 취득. 만료일 2030.04.');
+  assert.equal(cleanDetail('API 응답 개선. 문서에서 확인했다.'), 'API 응답 개선.');
+});

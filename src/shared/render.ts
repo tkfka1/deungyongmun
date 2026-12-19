@@ -38,7 +38,7 @@ h2 { margin: 0 0 6pt; padding-bottom: 2pt; font-size: 11pt; font-weight: 700; bo
 ul { margin: 2pt 0 0; padding-left: 12pt; }
 li { margin: 1pt 0; }
 p { margin: 2pt 0 0; white-space: pre-line; }
-.connection { display:grid; grid-template-columns: 1fr auto 1fr; align-items:center; gap:6pt; margin:4pt 0; font-size:9pt; text-align:center; break-inside:avoid; }
+.connection { display:grid; grid-template-columns: minmax(0,1fr) fit-content(32%) minmax(0,1fr); align-items:center; gap:6pt; margin:4pt 0; font-size:9pt; text-align:center; break-inside:avoid; }
 .connection span { border:1px solid currentColor; border-radius:3pt; padding:2pt 6pt; }
 .connection small { font-size:8pt; }
 `;
@@ -82,6 +82,21 @@ section > .entry { grid-column: 2; }
 section > h2 { grid-column: 1; grid-row: 1 / span 20; }
 ul { padding-left: 10pt; }
 `,
+  report: `
+body { font-size: 10.5pt; line-height: 1.65; }
+header { border-bottom: 2pt solid currentColor; padding-bottom: 9pt; }
+h2 { font-size: 12pt; margin-bottom: 5pt; border: 0; break-after: avoid; }
+.entry { margin-top: 8pt; }
+.entry + .entry { border-top: .5pt solid currentColor; padding-top: 8pt; }
+.entry-title { font-size: 11pt; }
+.period { font-variant-numeric: tabular-nums; }
+li { margin: 2pt 0; }
+@media print {
+  @page { margin: 15mm 17mm 17mm; @bottom-right { content: counter(page) " / " counter(pages); font: 9pt 'Noto Sans KR', sans-serif; } }
+  section[data-kind="skills"]:last-child { break-inside: avoid; }
+  .page { width: auto; min-height: 0; padding: 0; }
+}
+`,
   compact: `
 body { font-size: 9pt; line-height: 1.45; }
 .page { padding: 11mm 12mm; }
@@ -109,6 +124,7 @@ function renderEntry(entry: Entry): string {
   const text = entry.text ? `<p data-item="${escapeHtml(entry.text.id)}">${escapeHtml(entry.text.text)}</p>` : '';
   const bullets = entry.bullets.length ? `<ul>${entry.bullets.map((b) => `<li data-item="${escapeHtml(b.id)}">${escapeHtml(b.text)}</li>`).join('')}</ul>` : '';
   const connections = (entry.connections ?? [])
+    .filter((c) => c.from.trim() && c.label.trim() && c.to.trim())
     .map((c) => `<div class="connection"><span>${escapeHtml(c.from)}</span><small>${escapeHtml(c.label)} →</small><span>${escapeHtml(c.to)}</span></div>`)
     .join('');
   return `<div class="entry" data-entry="${escapeHtml(entry.id)}">${head}${text}${bullets}${connections}</div>`;
@@ -116,7 +132,7 @@ function renderEntry(entry: Entry): string {
 
 function renderSection(section: Section): string {
   if (section.entries.length === 0) return '';
-  return `<section data-section="${escapeHtml(section.id)}"><h2>${escapeHtml(section.title)}</h2>${section.entries.map(renderEntry).join('')}</section>`;
+  return `<section data-section="${escapeHtml(section.id)}" data-kind="${escapeHtml(String(section.kind))}"><h2>${escapeHtml(section.title)}</h2>${section.entries.map(renderEntry).join('')}</section>`;
 }
 
 export function renderResumeHtml(resume: Resume, options: RenderOptions): string {

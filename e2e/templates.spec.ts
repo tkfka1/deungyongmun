@@ -6,7 +6,7 @@ test.describe('이력서 레이아웃', () => {
     await expect(app.paper.locator('body')).toHaveAttribute('data-template', 'classic');
     await page.getByRole('button', { name: '레이아웃' }).click();
     const dialog = page.locator('dialog.dym-templates[open]');
-    await expect(dialog.getByRole('button')).toHaveCount(6); // 닫기 + 5종
+    await expect(dialog.getByRole('button')).toHaveCount(7); // 닫기 + 6종
     await expect(dialog.getByRole('button', { name: /클래식/ })).toHaveAttribute('aria-pressed', 'true');
     await dialog.getByRole('button', { name: /사이드바/ }).click();
     await app.toast('사이드바 레이아웃으로 바꿨습니다.');
