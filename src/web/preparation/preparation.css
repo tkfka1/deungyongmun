@@ -55,3 +55,58 @@
 .dym-preparation__target {
   inline-size: 6rem;
 }
+.dym-draft-heading strong,
+.dym-checkpoint > div {
+  flex: 1 1 10rem;
+  min-inline-size: 0;
+}
+.dym-checkpoint {
+  padding-block: var(--hk-space-3);
+  border-block: 1px solid var(--hk-color-border-default);
+  overflow-wrap: anywhere;
+}
+.dym-draft-pdf__types {
+  padding-block-end: var(--hk-space-3);
+  border-block-end: 1px solid var(--hk-color-border-default);
+}
+.dym-draft-pdf__types .hk-btn[aria-pressed="true"] {
+  color: var(--dym-gold);
+  border-color: currentColor;
+}
+.dym-draft-pdf__types span {
+  font-variant-numeric: tabular-nums;
+}
+.dym-preparation__document legend {
+  font: var(--hk-text-label);
+  max-inline-size: 100%;
+  padding: 0;
+}
+.dym-preparation__document .hk-textarea {
+  min-block-size: 4rem;
+  max-block-size: 22rem;
+  field-sizing: content;
+}
+.dym-draft-actions {
+  position: sticky;
+  inset-block-end: 0;
+  padding-block: var(--hk-space-3);
+  border-block-start: 1px solid var(--hk-color-border-default);
+  background: var(--dym-ink-2);
+  z-index: 1;
+}
+@media (max-width: 42rem) {
+  .dym-draft-pdf__types {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dym-draft-pdf__types .hk-btn {
+    white-space: normal;
+    min-inline-size: 0;
+    block-size: auto;
+    padding-block: var(--hk-space-2);
+    flex-wrap: wrap;
+  }
+  .dym-draft-actions {
+    position: static;
+  }
+}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
-import type { ArchiveSummary, SourceChange } from '../../shared/preparation';
+import { DRAFT_NAMES, type DraftCheckpoint, type RestoredDraft, type ArchiveSummary, type SourceChange } from '../../shared/preparation';
 import { Drafts } from '../preparation/Drafts';
 import { Archives, Review } from '../preparation/Review';
 import { api, request, type ResumeSummary } from '../api';
@@ -14,10 +14,12 @@ interface Props extends Pick<JobDocumentsState, 'documents' | 'tailoredResumeId'
   jobId: string;
   position: string;
   onOpen: (documentId: string) => void;
+  onDirty: (dirty: boolean) => void;
+  onDraftChange: (hasDraft: boolean) => void;
   onChange: (state: JobDocumentsState) => void;
 }
 
-export function JobDocuments({ jobId, position, documents, tailoredResumeId, onOpen, onChange }: Props) {
+export function JobDocuments({ jobId, position, documents, tailoredResumeId, onOpen, onChange, onDirty, onDraftChange }: Props) {
   const dialogs = useDialogs();
   const titleId = useId();
   const selectId = useId();
@@ -27,7 +29,59 @@ export function JobDocuments({ jobId, position, documents, tailoredResumeId, onO
   const [primary, setPrimary] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [preparing, setPreparing] = useState<{ initial?: SourceChange }>();
+  const [preparing, setPreparing] = useState<{ initial?: SourceChange; restored?: RestoredDraft }>();
+  const url = `/api/preparation/${encodeURIComponent(jobId)}`;
+  const [checkpoint, setCheckpoint] = useState<DraftCheckpoint | null>(null);
+  useEffect(() => {
+    const ctrl = new AbortController();
+    request<DraftCheckpoint | null>(`${url}/checkpoint`, { signal: ctrl.signal })
+      .then((value) => {
+        if (!ctrl.signal.aborted) setCheckpoint(value);
+      })
+      .catch((e) => {
+        if (!ctrl.signal.aborted) setError(errorMessage(e));
+      });
+    return () => ctrl.abort();
+  }, [url]);
+  function changeCheckpoint(next: DraftCheckpoint | null) {
+    setCheckpoint(next);
+    onDraftChange(!!next);
+  }
+  async function restore() {
+    setBusy(true);
+    setError(null);
+    try {
+      const restored = await request<RestoredDraft>(`${url}/restore`, { method: 'POST', body: '{}' });
+      setPreparing({ restored });
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function removeDraft() {
+    if (
+      !checkpoint ||
+      !(await dialogs.confirm({
+        title: '임시 초안을 삭제할까요?',
+        body: '이 공고에서 임시 저장한 내용만 삭제합니다. 저장이 끝난 문서는 그대로 유지됩니다.',
+        action: '임시 초안 삭제',
+        danger: true,
+      }))
+    )
+      return;
+    setBusy(true);
+    setError(null);
+    try {
+      await request(`${url}/checkpoint/${checkpoint.revision}`, { method: 'DELETE' });
+      changeCheckpoint(null);
+      toast('임시 초안을 삭제했습니다.');
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
   const [reviewId, setReviewId] = useState('');
   const [archives, setArchives] = useState<ArchiveSummary[]>([]);
   const [changes, setChanges] = useState<SourceChange[]>([]);
@@ -98,7 +152,7 @@ export function JobDocuments({ jobId, position, documents, tailoredResumeId, onO
       <div className="hk-cluster dym-job-section-header dym-job-documents__header">
         <h3 id={titleId}>지원 서류</h3>
         {!choosing && !preparing && (
-          <button className="hk-btn hk-btn--primary hk-btn--sm" type="button" onClick={() => setPreparing({})}>
+          <button className="hk-btn hk-btn--primary hk-btn--sm" type="button" disabled={busy} onClick={() => setPreparing({})}>
             서류 준비
           </button>
         )}
@@ -108,11 +162,36 @@ export function JobDocuments({ jobId, position, documents, tailoredResumeId, onO
           </button>
         )}
       </div>
+      {checkpoint && !preparing && !choosing && (
+        <div className="dym-checkpoint hk-cluster">
+          <div className="hk-stack hk-gap-1">
+            <strong>임시 초안 · {checkpoint.kinds.map((kind) => DRAFT_NAMES[kind]).join(', ')}</strong>
+            <span className="hk-text-ui hk-text-muted">{new Date(checkpoint.savedAt).toLocaleString('ko-KR')} 저장</span>
+            {checkpoint.stale && <span className="hk-text-ui hk-text-warning">공고나 경력이 변경되었습니다.</span>}
+          </div>
+          <button type="button" className="hk-btn hk-btn--sm" onClick={() => void restore()} disabled={busy}>
+            {checkpoint.stale ? '이전 초안 보기' : '이어서 작성'}
+          </button>
+          <button type="button" className="hk-btn hk-btn--sm hk-btn--ghost" aria-label="임시 초안 삭제" disabled={busy} onClick={() => void removeDraft()}>
+            <Icon name="trash" small />
+            삭제
+          </button>
+        </div>
+      )}
       {preparing && (
-        <Drafts jobId={jobId} initial={preparing.initial} onSaved={async () => onChange(await jobsApi.get(jobId))} onClose={() => setPreparing(undefined)} />
+        <Drafts
+          jobId={jobId}
+          onDirty={onDirty}
+          checkpoint={checkpoint}
+          onCheckpoint={changeCheckpoint}
+          restored={preparing.restored}
+          initial={preparing.initial}
+          onSaved={async () => onChange(await jobsApi.get(jobId))}
+          onClose={() => setPreparing(undefined)}
+        />
       )}
       {error && <ErrorBanner message={error} onClose={() => setError(null)} />}
-      {documents.length === 0 && !choosing && !preparing && (
+      {documents.length === 0 && !choosing && !preparing && !checkpoint && (
         <p className="hk-text-ui hk-text-muted dym-job-detail__description">아직 연결된 지원 서류가 없습니다.</p>
       )}
       {documents.length > 0 && (

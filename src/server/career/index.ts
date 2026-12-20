@@ -177,6 +177,7 @@ export const careerModule: FeatureModule = {
       if (!items.length) return c.json({ error: '먼저 경력 기록을 저장해 주세요.' }, 400);
       const base = emptyResume();
       const resume = addCareerItems({ ...base, basics: savedProfile(db) ?? base.basics, sections: [] }, items);
+      if (!resume.sections.length) return c.json({ error: '이력서에 표시할 항목이 없습니다. 경력 기록의 이름과 분류를 확인해 주세요.' }, 422);
       const record = store.createResume('경력 기록으로 만든 이력서', resume);
       publish?.('document.created', { id: record.id });
       return c.json(record, 201);

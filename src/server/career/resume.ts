@@ -2,11 +2,12 @@ import { createHash } from 'node:crypto';
 import type { CareerGraph } from '../../shared/career.js';
 import { periodLabel } from '../../shared/careerDates.js';
 import type { Resume } from '../../shared/resume.js';
+import { cleanCareerItems } from '../preparation/clean.js';
 
 export function addCareerItems(resume: Resume, items: CareerGraph['items']): Resume {
   const sections = structuredClone(resume.sections);
   const usedBulletIds = new Set(sections.flatMap((s) => s.entries.flatMap((e) => [...(e.text ? [e.text.id] : []), ...e.bullets.map((b) => b.id)])));
-  for (const item of items) {
+  for (const item of cleanCareerItems(items)) {
     const sectionId = `career-section-${item.categoryId}`;
     let section = sections.find((s) => s.id === sectionId || (item.categoryId === item.kind && item.kind !== 'custom' && s.kind === item.kind));
     if (!section) {

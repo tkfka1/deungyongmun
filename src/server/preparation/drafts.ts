@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { cleanDetail, plausibleRewrite } from './clean.js';
+import { cleanCareerGraph, cleanDetail, plausibleRewrite } from './clean.js';
 import { z } from 'zod';
 import type { CareerGraph, SavedCareerItem, CareerKind } from '../../shared/career.js';
 import { careerPeriod, periodLabel } from '../../shared/careerDates.js';
@@ -52,22 +52,12 @@ function fromGeneral(data: Resume): SavedCareerItem[] {
   );
 }
 export function materials(ctx: AppContext, job: JobPosting) {
-  const graph = profileGraph(ctx.store.path);
+  const rawGraph = profileGraph(ctx.store.path);
   const generalId = new JobsRepo(ctx.db).generalResumeId(ctx.store.defaultDocumentType(), JSON.stringify(sampleResume));
   const general = generalId && ctx.store.getResume(generalId)?.data;
-  const fallback = !graph.items.length && !!general;
-  if (fallback && general) graph.items = fromGeneral(general);
-  graph.items = graph.items
-    .map((item) => ({
-      ...item,
-      name: cleanDetail(item.name),
-      categoryName: cleanDetail(item.categoryName) || '기타',
-      detail: cleanDetail(item.detail),
-      comment: '',
-      originalDetail: undefined,
-    }))
-    .filter((item) => item.name);
-  graph.links = graph.links.map((link) => ({ ...link, label: cleanDetail(link.label) })).filter((link) => link.label);
+  const fallback = !rawGraph.items.length && !!general;
+  if (fallback && general) rawGraph.items = fromGeneral(general);
+  const graph = cleanCareerGraph(rawGraph);
   const basics = savedProfile(ctx.db) ?? (general ? general.basics : undefined) ?? { name: '', links: [] };
   const fingerprints = new Map<string, string>();
   fingerprints.set('posting', digest([job.company, job.title, job.experience, job.description]));

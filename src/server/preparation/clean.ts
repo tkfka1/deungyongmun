@@ -1,3 +1,5 @@
+import type { CareerGraph, SavedCareerItem } from '../../shared/career.js';
+
 // 메모의 관리 정보와 개인 연락처는 초안·AI 입력에서 모두 제외한다.
 // '메모리'나 '출처를 검증' 같은 업무 설명은 유지하고 독립된 표기만 찾는다.
 const privateLabel =
@@ -50,6 +52,27 @@ export function cleanDetail(text: string): string {
     if (safe && /[\p{L}\p{N}]/u.test(safe)) result.push(safe);
   }
   return result.join('\n');
+}
+
+/** 저장된 경력 원본과 별도로 이력서나 AI 참고 자료에 사용할 필드만 만든다. */
+export function cleanCareerItems(items: SavedCareerItem[]): SavedCareerItem[] {
+  return items.flatMap(({ id, kind, categoryId, categoryName, name, detail, period }) => {
+    const title = cleanDetail(name);
+    const category = cleanDetail(categoryName);
+    if (!title || !category) return [];
+    return [{ id, kind, categoryId, categoryName: category, name: title, detail: cleanDetail(detail), period, comment: '' }];
+  });
+}
+
+export function cleanCareerGraph(graph: CareerGraph): CareerGraph {
+  const items = cleanCareerItems(graph.items);
+  const ids = new Set(items.map((item) => item.id));
+  const links = graph.links.flatMap(({ from, to, label }) => {
+    if (!ids.has(from) || !ids.has(to)) return [];
+    const relation = cleanDetail(label);
+    return relation ? [{ from, to, label: relation }] : [];
+  });
+  return { items, links, categories: graph.categories.map((c) => ({ ...c, name: cleanDetail(c.name) })).filter((c) => c.name) };
 }
 
 const meta =

@@ -12,6 +12,7 @@ import { errorMessage, JobsApiError, jobsApi, type JobDetail, type JobListFilter
 import { CareerRecommendations } from './CareerRecommendations';
 import { encodeJobCapture } from './jobCapture';
 import { JobRequirements } from './JobRequirements';
+import { request } from '../api';
 import { JobDocuments } from './JobDocuments';
 import { jobDraft, JobFields, type JobDraft } from './JobFields';
 
@@ -58,6 +59,19 @@ function parseYears(raw: string): number | undefined {
 
 export function JobsView({ selectedId, onResume }: JobsViewProps) {
   const dialogs = useDialogs();
+  const [draftDirty, setDraftDirty] = useState(false);
+  const [inProgress, setInProgress] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    void request<string[]>('/api/preparation/checkpoints')
+      .then((ids) => {
+        if (live) setInProgress(ids);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
   const [keyword, setKeyword] = useState('');
   const [maxPages, setMaxPages] = useState(1);
   const [years, setYears] = useState('');
@@ -364,7 +378,7 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
     if (!showing) return;
     const ok = await dialogs.confirm({
       title: '공고를 삭제할까요?',
-      body: `「${showing.company}」 ${showing.title} 공고와 이 공고에 보관한 제출본을 삭제합니다. 삭제한 뒤에는 되돌릴 수 없습니다.`,
+      body: `「${showing.company}」 ${showing.title} 공고와 여기에 임시 저장한 초안, 보관한 제출본을 삭제합니다. 삭제한 뒤에는 되돌릴 수 없습니다.`,
       action: '삭제',
       danger: true,
     });
@@ -382,12 +396,23 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
     );
   }
 
-  function confirmDiscard() {
+  async function confirmDiscard(leaving = true) {
+    if (
+      leaving &&
+      draftDirty &&
+      !(await dialogs.confirm({
+        title: '저장하지 않은 서류 내용이 있습니다.',
+        body: '이어서 작성하려면 취소한 뒤 초안을 임시 저장하세요.',
+        action: '저장하지 않고 나가기',
+        danger: true,
+      }))
+    )
+      return false;
     return edits.length === 0 || dialogs.confirm({ title: '수정한 공고 내용을 버릴까요?', action: '수정 내용 버리기' });
   }
 
   async function cancelEdit() {
-    if (await confirmDiscard()) {
+    if (await confirmDiscard(false)) {
       setEditDraft(null);
       setDetailError(null);
     }
@@ -507,6 +532,7 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
                     </span>
                   </span>
                   <span className="hk-cluster dym-job-list__status">
+                    {inProgress.includes(job.id) && <span className="hk-badge">임시 초안</span>}
                     <span className="hk-text-ui hk-text-muted">{job.documentCount > 0 ? `서류 ${job.documentCount}개` : '서류 없음'}</span>
                     <Match score={job.fitScore} />
                     <span className="dym-tag">{STATUS_LABEL[job.status]}</span>
@@ -605,6 +631,8 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
                 </div>
               )}
               <JobDocuments
+                onDirty={setDraftDirty}
+                onDraftChange={(hasDraft) => setInProgress((ids) => (hasDraft ? [...new Set([...ids, showing.id])] : ids.filter((id) => id !== showing.id)))}
                 position={showing.title}
                 key={showing.id}
                 jobId={showing.id}

@@ -12,7 +12,7 @@ const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_PAGES = 100;
 const MAX_TEXT = 300_000;
 
-class ReviewLimit extends Error {
+export class ReviewLimit extends Error {
   constructor() {
     super('PDF 검사는 10MB, 100쪽, 추출한 글자 30만 자까지 지원합니다.');
   }
@@ -25,7 +25,7 @@ export function pdfFingerprint({ origin, content, text }: ParsedPdf): string {
     .digest('hex');
 }
 
-async function parse(content: Uint8Array): Promise<string[]> {
+export async function parse(content: Uint8Array): Promise<string[]> {
   if (content.byteLength > MAX_BYTES) throw new ReviewLimit();
   // PDF.js가 전달된 버퍼의 소유권을 가져갈 수 있어 원본은 보관용으로 따로 유지한다.
   const pdf = await getDocumentProxy(new Uint8Array(content), {
@@ -70,7 +70,7 @@ async function parse(content: Uint8Array): Promise<string[]> {
   }
 }
 
-async function render(ctx: AppContext, record: ResumeRecord, compact = false) {
+export async function render(ctx: AppContext, record: ResumeRecord, compact = false) {
   if (!ctx.pdf) throw new PdfUnavailableError('이 서버에서는 PDF 출력을 사용할 수 없습니다.');
   const html = renderResumeHtml(record.data, { fontBase: PDF_FONT_BASE, template: compact ? 'compact' : record.data.template });
   if (Buffer.byteLength(html) > MAX_BYTES) throw new ReviewLimit();

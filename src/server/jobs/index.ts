@@ -7,7 +7,7 @@ import { sampleResume } from '../../shared/sample.js';
 import { profileGraph } from '../career/graph.js';
 import { addCareerItems } from '../career/resume.js';
 import type { AppContext, FeatureModule } from '../context.js';
-import { cleanDetail } from '../preparation/clean.js';
+import { cleanCareerGraph } from '../preparation/clean.js';
 import { savedProfile, starterResume } from '../onboarding/index.js';
 import { emptyResume } from '../profile/importer.js';
 import { reviewRequirements } from './requirements.js';
@@ -353,7 +353,7 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
         const job = repo.get(c.req.param('id'));
         if (!job) return c.json({ error: '공고를 찾을 수 없습니다.' }, 404);
         const analysis = c.req.method === 'POST' ? { ai: ctx.ai, signal: c.req.raw.signal } : undefined;
-        const review = await reviewRequirements(job, resumeForFit(job.id), profileGraph(ctx.store.path), now(), analysis);
+        const review = await reviewRequirements(job, resumeForFit(job.id), cleanCareerGraph(profileGraph(ctx.store.path)), now(), analysis);
         if (analysis) {
           const current = repo.get(job.id);
           if (!current || current.description !== job.description || current.experience !== job.experience) {
@@ -366,7 +366,7 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
       app.get('/:id/career-recommendations', (c) => {
         const job = repo.get(c.req.param('id'));
         if (!job) return c.json({ error: '공고를 찾을 수 없습니다.' }, 404);
-        return c.json(recommendCareer(job, profileGraph(ctx.store.path)));
+        return c.json(recommendCareer(job, cleanCareerGraph(profileGraph(ctx.store.path))));
       });
 
       app.post('/:id/resume', async (c) => {
@@ -422,12 +422,8 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
           const profile = base ? null : savedProfile(db);
           const data = base ?? (profile ? starterResume(profile) : emptyResume());
           const title = `${job.company.slice(0, 80)} · ${job.title.slice(0, 110)} 이력서`;
-          const graph = body?.careerIds === undefined ? profileGraph(store.path) : null;
-          const records = graph
-            ? recommendCareer(job, graph)
-                .flatMap(({ id }) => graph.items.filter((item) => item.id === id))
-                .map((item) => ({ ...item, detail: cleanDetail(item.detail) }))
-            : reviewedItems;
+          const graph = body?.careerIds === undefined ? cleanCareerGraph(profileGraph(store.path)) : null;
+          const records = graph ? recommendCareer(job, graph).flatMap(({ id }) => graph.items.filter((item) => item.id === id)) : reviewedItems;
           const resume = store.createResume(title, records.length ? addCareerItems(data, records) : data);
           repo.linkResume(jobId, resume.id);
           repo.setScore(jobId, scoreFit(job, resume.data, now()).score);

@@ -1,16 +1,29 @@
 import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { essayIssues, type DraftKind, type EssayQuestion, type SourceChange } from '../../shared/preparation.js';
+import { essayIssues, type DraftCheckpoint, type DraftKind, type EssayQuestion, type RestoredDraft, type SourceChange } from '../../shared/preparation.js';
 import { collectItems, validateResume } from '../../shared/resume.js';
+import type { JobPosting } from '../../shared/job.js';
 import type { FeatureModule } from '../context.js';
 import { JobsRepo } from '../jobs/repo.js';
+import { registerPreviewPdf } from './previewPdf.js';
 import { draftRequest, makeDrafts, materials, rewrite, type DraftBundle, type Reference } from './drafts.js';
 
 interface Pending {
   jobId: string;
   signature: string;
   bundles: DraftBundle[];
+  warnings: string[];
+  revision?: string;
+  edits?: Record<string, string>;
+}
+interface StoredDraft {
+  revision: string;
+  savedAt: string;
+  signature: string;
+  bundles: string;
+  warnings: string;
+  edits: string;
 }
 interface StoredSource {
   id: string;
@@ -18,10 +31,18 @@ interface StoredSource {
   refs: string;
   questions: string;
 }
+const checkpointRequest = z.strictObject({
+  token: z.string().uuid(),
+  revision: z.string().uuid().optional(),
+  edits: z.record(z.string().uuid(), z.string().max(10000)),
+});
+const finalEdits = z.record(z.string().uuid(), z.string().trim().min(1).max(10000));
 const saveRequest = z.object({
   token: z.string().uuid(),
-  edits: z.record(z.string().uuid(), z.string().trim().min(1).max(10000)).default({}),
+  revision: z.string().uuid().optional(),
+  edits: finalEdits.optional(),
 });
+const conflict = { error: '임시 저장한 초안이 변경되었거나 삭제되었습니다. 최신 초안을 다시 확인해 주세요.' };
 
 export const preparationModule: FeatureModule = {
   name: 'preparation',
@@ -30,14 +51,105 @@ export const preparationModule: FeatureModule = {
       resume_id TEXT PRIMARY KEY REFERENCES resumes(id) ON DELETE CASCADE,
       job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
       kind TEXT NOT NULL, refs TEXT NOT NULL, questions TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS draft_checkpoints (
+      job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+      revision TEXT NOT NULL, saved_at TEXT NOT NULL, signature TEXT NOT NULL,
+      bundles TEXT NOT NULL, warnings TEXT NOT NULL, edits TEXT NOT NULL
     )`);
   },
   routes(ctx) {
     const app = new Hono();
+    // 파싱 오류에는 저장된 원문 일부가 포함될 수 있다.
+    app.onError((_err, c) => c.json({ error: '서류를 처리하지 못했습니다. 다시 시도해 주세요.' }, 500));
     const { db, store } = ctx;
     const repo = new JobsRepo(db);
-    // 프로필별 임시 미리보기. 미확정 초안은 디스크에 남기지 않는다.
+    // 미리보기는 메모리에만 두고, 명시적으로 임시 저장한 문서와 수정 내용만 DB에 보관한다.
     const pending = new Map<string, Pending>();
+    registerPreviewPdf(app, ctx, pending);
+
+    function preview(state: Pending) {
+      const token = randomUUID();
+      while (pending.size >= 10) pending.delete(pending.keys().next().value!);
+      pending.set(token, state);
+      setTimeout(() => pending.delete(token), 30 * 60 * 1000).unref();
+      return { token, documents: state.bundles.map((b) => b.doc), warnings: state.warnings };
+    }
+
+    function checkpoint(jobId: string): StoredDraft | undefined {
+      return db.prepare('SELECT revision,saved_at AS savedAt,signature,bundles,warnings,edits FROM draft_checkpoints WHERE job_id=?').get(jobId) as unknown as
+        | StoredDraft
+        | undefined;
+    }
+
+    function metadata(job: JobPosting, { revision, savedAt, signature }: StoredDraft, bundles: DraftBundle[]): DraftCheckpoint {
+      return { revision, savedAt, stale: materials(ctx, job).signature !== signature, kinds: bundles.map(({ doc }) => doc.kind) };
+    }
+
+    function discard(jobId: string, revision: string) {
+      return db.prepare('DELETE FROM draft_checkpoints WHERE job_id=? AND revision=?').run(jobId, revision).changes;
+    }
+
+    app.get('/checkpoints', (c) => {
+      const rows = db.prepare('SELECT job_id FROM draft_checkpoints ORDER BY saved_at DESC, job_id').all();
+      return c.json(rows.map((row) => row.job_id));
+    });
+    app.get('/:jobId/checkpoint', (c) => {
+      const job = repo.get(c.req.param('jobId'));
+      if (!job) return c.json({ error: '공고를 찾을 수 없습니다.' }, 404);
+      const row = checkpoint(job.id);
+      return c.json(row ? metadata(job, row, JSON.parse(row.bundles)) : null);
+    });
+    app.post('/:jobId/checkpoint', async (c) => {
+      const parsed = checkpointRequest.safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) return c.json({ error: '임시 저장할 문장과 초안을 확인해 주세요.' }, 400);
+      const { token, edits, revision } = parsed.data;
+      const state = pending.get(token);
+      const job = repo.get(c.req.param('jobId'));
+      if (!job || state?.jobId !== job.id) return c.json({ expired: true, error: '미리보기가 만료되었습니다. 초안을 다시 열어 주세요.' }, 409);
+      if (state.revision && state.revision !== revision) return c.json(conflict, 409);
+      const remaining = new Set(Object.keys(edits));
+      for (const { doc } of state.bundles) for (const id of collectItems(doc.data).keys()) remaining.delete(id);
+      if (remaining.size) return c.json({ error: '초안에 없는 문장입니다.' }, 400);
+      const row: StoredDraft = {
+        revision: randomUUID(),
+        savedAt: new Date().toISOString(),
+        signature: state.signature,
+        bundles: JSON.stringify(state.bundles),
+        warnings: JSON.stringify(state.warnings),
+        edits: JSON.stringify(edits),
+      };
+      const summary = metadata(job, row, state.bundles);
+      const args = [row.revision, row.savedAt, row.signature, row.bundles, row.warnings, row.edits, job.id];
+      // 이력이 없는 경우에만 생성한다. 삭제된 초안을 오래된 탭에서 다시 생성할 수 없다.
+      const result = revision
+        ? db
+            .prepare('UPDATE draft_checkpoints SET revision=?,saved_at=?,signature=?,bundles=?,warnings=?,edits=? WHERE job_id=? AND revision=?')
+            .run(...args, revision)
+        : db
+            .prepare(
+              'INSERT INTO draft_checkpoints(revision,saved_at,signature,bundles,warnings,edits,job_id) VALUES(?,?,?,?,?,?,?) ON CONFLICT(job_id) DO NOTHING',
+            )
+            .run(...args);
+      if (!result.changes) return c.json(conflict, 409);
+      state.revision = row.revision;
+      state.edits = edits;
+      return c.json(summary);
+    });
+    app.post('/:jobId/restore', (c) => {
+      const job = repo.get(c.req.param('jobId'));
+      const row = job && checkpoint(job.id);
+      if (!job || !row) return c.json({ error: '임시 저장한 초안이 없습니다.' }, 404);
+      const { revision, signature } = row;
+      const edits: Record<string, string> = JSON.parse(row.edits);
+      const restored = preview({ jobId: job.id, signature, revision, edits, bundles: JSON.parse(row.bundles), warnings: JSON.parse(row.warnings) });
+      return c.json({ preview: restored, edits, revision, stale: materials(ctx, job).signature !== signature } satisfies RestoredDraft);
+    });
+    app.delete('/:jobId/checkpoint/:revision', (c) => {
+      const { jobId, revision } = c.req.param();
+      if (!discard(jobId, revision)) return c.json(conflict, 409);
+      return c.body(null, 204);
+    });
     app.get('/:jobId/changes', (c) => {
       const job = repo.get(c.req.param('jobId'));
       if (!job) return c.json({ error: '공고를 찾을 수 없습니다.' }, 404);
@@ -70,11 +182,7 @@ export const preparationModule: FeatureModule = {
           warnings.push('AI 응답을 사용할 수 없어 경력 기록으로 초안을 구성했습니다.');
         }
       }
-      const token = randomUUID();
-      while (pending.size >= 10) pending.delete(pending.keys().next().value!);
-      pending.set(token, { jobId: job.id, signature: material.signature, bundles });
-      setTimeout(() => pending.delete(token), 30 * 60 * 1000).unref();
-      return c.json({ token, documents: bundles.map((b) => b.doc), warnings });
+      return c.json(preview({ jobId: job.id, signature: material.signature, bundles, warnings }));
     });
     app.delete('/:jobId/preview/:token', (c) => {
       const { jobId, token } = c.req.param();
@@ -84,10 +192,14 @@ export const preparationModule: FeatureModule = {
     app.post('/:jobId/save', async (c) => {
       const parsed = saveRequest.safeParse(await c.req.json().catch(() => null));
       if (!parsed.success) return c.json({ error: '수정 내용에 빈 문장이나 너무 긴 문장이 있습니다.' }, 400);
-      const { token, edits } = parsed.data;
+      const { token, revision } = parsed.data;
       const state = pending.get(token);
       const job = repo.get(c.req.param('jobId'));
-      if (!job || !state || state.jobId !== job.id) return c.json({ error: '만료되었거나 이미 저장한 초안입니다. 연결된 문서를 확인해 주세요.' }, 409);
+      if (!job || !state || state.jobId !== job.id)
+        return c.json({ expired: true, error: '만료되었거나 이미 저장한 초안입니다. 연결된 문서를 확인해 주세요.' }, 409);
+      if (revision && revision !== state.revision) return c.json(conflict, 409);
+      const edits = parsed.data.edits ?? finalEdits.safeParse(state.edits ?? {}).data;
+      if (!edits) return c.json({ error: '임시 저장한 문장의 길이나 빈 내용을 확인해 주세요.' }, 400);
       if (materials(ctx, job).signature !== state.signature)
         return c.json({ error: '공고 또는 경력이 바뀌었습니다. 최신 기록으로 초안을 다시 만들어 주세요.' }, 409);
       const bundles = structuredClone(state.bundles);
@@ -101,6 +213,10 @@ export const preparationModule: FeatureModule = {
       const ids: string[] = [];
       db.exec('BEGIN IMMEDIATE');
       try {
+        if (state.revision && !discard(job.id, state.revision)) {
+          db.exec('ROLLBACK');
+          return c.json(conflict, 409);
+        }
         for (const { doc, refs, questions } of bundles) {
           store.addDocumentType(doc.documentType);
           const { id } = store.createResume(doc.title, doc.data, doc.documentType);
@@ -116,9 +232,9 @@ export const preparationModule: FeatureModule = {
           ids.push(id);
         }
         db.exec('COMMIT');
-      } catch (err) {
+      } catch {
         db.exec('ROLLBACK');
-        throw err;
+        return c.json({ error: '문서를 저장하지 못했습니다. 다시 시도해 주세요.' }, 500);
       }
       pending.delete(token);
       for (const id of ids) ctx.publish?.('document.created', { id });

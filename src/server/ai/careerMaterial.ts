@@ -2,12 +2,14 @@ import type { CareerGraph } from '../../shared/career.js';
 import { periodLabel } from '../../shared/careerDates.js';
 import type { Resume } from '../../shared/resume.js';
 import { recommendCareer } from '../jobs/career.js';
+import { cleanCareerGraph, cleanDetail } from '../preparation/clean.js';
 
 const MAX_SOURCE = 12000;
 const normalized = (s: string) => s.normalize('NFKC').toLowerCase();
 
 /** 현재 프로필의 기록에서 코멘트와 원문을 제외한다. 요청에 맞는 기록과 연결을 앞에 두고, 항목 사이에서만 잘라 JSON을 유지한다. */
-export function careerMaterial(graph: CareerGraph, message: string, job: { title: string; description: string } | null, source?: Resume): string {
+export function careerMaterial(rawGraph: CareerGraph, message: string, job: { title: string; description: string } | null, source?: Resume): string {
+  const graph = cleanCareerGraph(rawGraph);
   if (!graph.items.length && !source) return '';
   const records = new Map(graph.items.map((item) => [item.id, item]));
   const query = normalized(message);
@@ -59,10 +61,17 @@ export function careerMaterial(graph: CareerGraph, message: string, job: { title
     include(career, [item.categoryName, item.name, dates ?? '', item.detail.slice(0, 1200), connections], maxCareer);
   }
   if (source) {
-    for (const section of source.sections)
+    for (const section of source.sections) {
+      if (section.title.trim() && !cleanDetail(section.title)) continue;
       for (const entry of section.entries) {
-        include(resume, [entry.title, entry.subtitle ?? '', entry.period ?? '', entry.text?.text ?? '', ...entry.bullets.map((b) => b.text)], MAX_SOURCE);
+        const title = cleanDetail(entry.title);
+        if (entry.title.trim() && !title) continue;
+        // 별도 문장으로 저장된 비공개 메모 제목과 다음 줄도 함께 걸러낸다.
+        const detail = cleanDetail([entry.text?.text, ...entry.bullets.map((b) => b.text)].filter(Boolean).join('\n'));
+        const fields = [title, cleanDetail(entry.subtitle ?? ''), cleanDetail(entry.period ?? ''), ...detail.split('\n')];
+        if (fields.some(Boolean)) include(resume, fields, MAX_SOURCE);
       }
+    }
   }
   return JSON.stringify({ career, resume });
 }

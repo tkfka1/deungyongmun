@@ -92,3 +92,16 @@ export function changedText(before: string[], after: string[]) {
     b = sentences(after);
   return { removed: subtract(a, b), added: subtract(b, a) };
 }
+
+export interface DraftCheckpoint {
+  revision: string;
+  savedAt: string;
+  stale: boolean;
+  kinds: DraftKind[];
+}
+export interface RestoredDraft {
+  preview: DraftPreview;
+  edits: Record<string, string>;
+  revision: string;
+  stale: boolean;
+}
