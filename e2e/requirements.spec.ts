@@ -19,3 +19,17 @@ test('공고 요건에서 이력서 근거를 확인하고 AI 분류가 실패�
   await expect(panel.getByText(/기본 분류를 표시/)).toBeVisible();
   await expect(panel.getByText('Kotlin 경험')).toBeVisible();
 });
+
+test('작은 화면에서 긴 요건 목록을 키보드로 스크롤할 수 있다', async ({ app, page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  const description = ['주요 업무', ...Array.from({ length: 10 }, (_, n) => `- 주문 서비스 ${n + 1}단계 운영과 자동화 경험`)].join('\n');
+  const job = await (await page.request.post('/api/jobs', { data: { company: '예시 회사', title: '운영 담당자', description } })).json();
+  await app.open(`#/jobs/${job.id}`);
+  const list = page.getByRole('list', { name: '공고 요건 목록' });
+  await expect(list).toBeVisible();
+  await list.focus();
+  await expect(list).toBeFocused();
+  await page.keyboard.press('PageDown');
+  await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await app.expectAccessible();
+});

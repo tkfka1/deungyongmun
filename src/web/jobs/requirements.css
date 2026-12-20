@@ -9,6 +9,10 @@
   overflow: auto;
   font: var(--hk-text-ui);
 }
+.dym-requirements__list:focus-visible {
+  outline: 2px solid var(--dym-gold);
+  outline-offset: 2px;
+}
 .dym-requirements__list li {
   border-block-start: 1px solid var(--hk-color-border-default);
   display: grid;

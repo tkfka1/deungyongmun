@@ -76,7 +76,7 @@ export function App() {
 }
 
 function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reload: () => Promise<void> }) {
-  const route = useRoute();
+  const { route, beforeLeave } = useRoute();
   const [info, setInfo] = useState<ServerInfo | null>(null);
   const [onboarding, setOnboarding] = useState<OnboardingState | null>(null);
   const ws = useWorkspace();
@@ -202,6 +202,7 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
 
       {route.page === 'jobs' && (
         <JobsView
+          beforeLeave={beforeLeave}
           selectedId={route.sub}
           onResume={(id, jobId) => {
             ws.restoreJob();

@@ -7,7 +7,7 @@ import { Icon } from '../ui/Icon';
 import { toast, withHk } from '../ui/hk';
 import { Match } from '../ui/browse';
 import { ErrorBanner } from '../ui/parts';
-import { go, href } from '../ui/route';
+import { go, href, type LeaveGuard } from '../ui/route';
 import { errorMessage, JobsApiError, jobsApi, type JobDetail, type JobListFilter, type JobListItem } from './api';
 import { CareerRecommendations } from './CareerRecommendations';
 import { encodeJobCapture } from './jobCapture';
@@ -17,6 +17,7 @@ import { JobDocuments } from './JobDocuments';
 import { jobDraft, JobFields, type JobDraft } from './JobFields';
 
 export interface JobsViewProps {
+  beforeLeave: LeaveGuard;
   /** 주소(#/jobs/<id>)로 고른 공고 */
   selectedId: string | null;
   onResume: (resumeId: string, jobId: string) => void;
@@ -57,9 +58,23 @@ function parseYears(raw: string): number | undefined {
   return n;
 }
 
-export function JobsView({ selectedId, onResume }: JobsViewProps) {
+export function JobsView({ selectedId, onResume, beforeLeave }: JobsViewProps) {
   const dialogs = useDialogs();
   const [draftDirty, setDraftDirty] = useState(false);
+  useEffect(() => {
+    if (!draftDirty) return;
+    beforeLeave.current = () =>
+      dialogs.confirm({
+        title: '저장하지 않은 서류 내용이 있습니다.',
+        body: '이어서 작성하려면 취소한 뒤 초안을 임시 저장하세요.',
+        action: '저장하지 않고 나가기',
+        danger: true,
+      });
+    return () => {
+      beforeLeave.current = null;
+    };
+  }, [draftDirty, beforeLeave, dialogs]);
+
   const [inProgress, setInProgress] = useState<string[]>([]);
   useEffect(() => {
     let live = true;
@@ -190,6 +205,7 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
           careerDrafts?.map((item) => item.id),
           careerDrafts,
         );
+        beforeLeave.current = null;
         onResume(resumeId, jobId);
       },
       (message) => setResumeError({ jobId, message, fromCareer: !!careerDrafts?.length }),
@@ -387,6 +403,7 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
       'delete',
       async () => {
         await jobsApi.remove(showing.id);
+        beforeLeave.current = null;
         setDetail(null);
         go('jobs', null, { replace: true });
         setListTick((n) => n + 1);
@@ -397,17 +414,7 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
   }
 
   async function confirmDiscard(leaving = true) {
-    if (
-      leaving &&
-      draftDirty &&
-      !(await dialogs.confirm({
-        title: '저장하지 않은 서류 내용이 있습니다.',
-        body: '이어서 작성하려면 취소한 뒤 초안을 임시 저장하세요.',
-        action: '저장하지 않고 나가기',
-        danger: true,
-      }))
-    )
-      return false;
+    if (leaving && beforeLeave.current && !(await beforeLeave.current())) return false;
     return edits.length === 0 || dialogs.confirm({ title: '수정한 공고 내용을 버릴까요?', action: '수정 내용 버리기' });
   }
 
@@ -419,7 +426,10 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
   }
 
   async function requestClose() {
-    if (busy !== 'edit' && (await confirmDiscard())) modalRef.current?.close();
+    if (busy !== 'edit' && (await confirmDiscard())) {
+      beforeLeave.current = null;
+      modalRef.current?.close();
+    }
   }
 
   const closeModal = () => go('jobs', null, { replace: true });
@@ -639,7 +649,10 @@ export function JobsView({ selectedId, onResume }: JobsViewProps) {
                 documents={showing.documents}
                 tailoredResumeId={showing.tailoredResumeId}
                 onOpen={async (id) => {
-                  if (await confirmDiscard()) onResume(id, showing.id);
+                  if (await confirmDiscard()) {
+                    beforeLeave.current = null;
+                    onResume(id, showing.id);
+                  }
                 }}
                 onChange={(next) => {
                   setDetail((current) => (current?.id === showing.id ? { ...current, ...next } : current));

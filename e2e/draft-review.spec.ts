@@ -167,3 +167,27 @@ test('미리보기가 만료되어도 같은 저장본에서 PDF 검사와 편�
   expect(JSON.stringify(doc.data)).toContain(final);
   expect(await (await page.request.get(`${base}checkpoint`)).json()).toBeNull();
 });
+
+test('뒤로 가기와 내 경력 이동을 취소하면 작성하던 초안과 방문 기록이 남는다', async ({ page, app }) => {
+  await app.open('#/jobs');
+  const { button, panel } = await prepare(page);
+  const url = page.url();
+  await button('초안 만들기').click();
+  const input = panel.getByLabel('가상 주문 서비스 문장 1');
+  const text = '배포 시 검증 단계를 자동화했습니다.';
+  await input.fill(text);
+  const cancel = async () => {
+    const dialog = page.getByRole('dialog', { name: '저장하지 않은 서류 내용이 있습니다.' });
+    await dialog.getByRole('button', { name: '취소', exact: true }).click();
+    await expect(page).toHaveURL(url);
+    await expect(input).toHaveValue(text);
+  };
+  await page.goBack();
+  await cancel();
+  await page.getByRole('link', { name: '내 경력 보완하기' }).click();
+  await cancel();
+  await page.goBack();
+  await page.getByRole('button', { name: '저장하지 않고 나가기' }).click();
+  await expect(page).toHaveURL(/#\/jobs$/);
+  await expect(app.dialog).toHaveCount(0);
+});

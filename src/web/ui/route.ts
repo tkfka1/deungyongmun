@@ -1,6 +1,6 @@
 // 해시 주소로 화면을 고른다.
 // #/profile은 경력 기록, #/resume 아래는 이력서 목록·편집·가져오기·다듬기.
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef, type RefObject } from 'react';
 
 export type Page = 'home' | 'resume' | 'jobs' | 'tracker' | 'profile' | 'settings' | 'welcome' | 'profiles';
 const PAGES: Page[] = ['home', 'resume', 'jobs', 'tracker', 'profile', 'settings', 'welcome', 'profiles'];
@@ -39,12 +39,36 @@ export function go(page: Page, sub?: string | null, { replace = false, jobId }: 
   else window.location.hash = next;
 }
 
-export function useRoute(): Route {
+export type LeaveGuard = RefObject<(() => Promise<boolean>) | null>;
+
+export function useRoute() {
   const [route, setRoute] = useState(() => parseRoute(window.location.hash));
+  const beforeLeave: LeaveGuard = useRef(null);
   useEffect(() => {
-    const on = () => setRoute(parseRoute(window.location.hash));
+    const index = () => window.navigation?.currentEntry?.index;
+    let current = window.location.href;
+    let position = index();
+    let asking = false;
+    const on = async () => {
+      if (asking || window.location.href === current) return;
+      if (beforeLeave.current) {
+        asking = true;
+        const leave = await beforeLeave.current();
+        asking = false;
+        if (!leave) {
+          // 뒤로 가기를 취소할 때 이전 화면의 방문 기록도 보존한다.
+          const target = index();
+          if (position != null && target != null && target !== position) history.go(position - target);
+          else history.replaceState(history.state, '', current);
+          return;
+        }
+      }
+      current = window.location.href;
+      position = index();
+      setRoute(parseRoute(window.location.hash));
+    };
     window.addEventListener('hashchange', on);
     return () => window.removeEventListener('hashchange', on);
   }, []);
-  return route;
+  return { route, beforeLeave };
 }

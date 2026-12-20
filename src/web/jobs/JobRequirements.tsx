@@ -87,7 +87,8 @@ export function JobRequirements({ jobId }: { jobId: string }) {
               {data.resumeTitle ? `비교 문서 · ${data.resumeTitle}` : '경력 기록만 비교합니다.'} · 키워드가 일치하는 문장입니다. 실제 요건 충족 여부는 직접
               확인하세요.
             </p>
-            <ul className="dym-requirements__list">
+            {/* biome-ignore lint/a11y/noNoninteractiveTabindex: 높이가 제한된 요건 목록을 키보드로 스크롤할 수 있어야 한다. */}
+            <ul className="dym-requirements__list" aria-label="공고 요건 목록" tabIndex={0}>
               {rows
                 .filter((row) => !filter || row.status === filter)
                 .map((row) => (
