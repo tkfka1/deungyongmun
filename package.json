@@ -54,13 +54,13 @@
   ],
   "dependencies": {
     "@fontsource/noto-sans-kr": "^5.3.2",
-    "@hono/node-server": "^2.1.11",
+    "@hono/node-server": "^2.1.13",
     "@ladybugdb/core": "0.23.1",
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "hkaimcp": "https://github.com/tkfka1/hkaimcp/releases/download/v1.1.0/hkaimcp-1.1.0.tgz",
     "hono": "^4.13.23",
     "parse5": "8.1.1",
-    "playwright": "^1.65.2",
+    "playwright": "^1.66.1",
     "unpdf": "^3.1.0",
     "zod": "^4.6.7"
   },
