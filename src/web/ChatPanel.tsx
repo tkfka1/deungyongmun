@@ -244,6 +244,11 @@ export function ChatPanel({ ws }: { ws: Workspace }) {
         )}
         {canSend && (
           <div className="hk-chips" role="group" aria-label="추천 요청">
+            {!ws.checked.length && (
+              <button className="hk-chip" type="button" onClick={() => submit('문서 전체의 제목과 본문을 자연스럽게 교정해줘')}>
+                문서 전체 교정
+              </button>
+            )}
             {quick.map((q) => (
               <button key={q} className="hk-chip" type="button" onClick={() => submit(q)}>
                 {q}

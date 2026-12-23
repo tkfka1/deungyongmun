@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from 'react';
 import { essayIssues, type DocumentDraft, type DraftKind } from '../../shared/preparation';
-import { collectItems } from '../../shared/resume';
+import { draftFields } from '../../shared/draftEdits';
 import { errorMessage } from '../jobs/api';
 import { Icon } from '../ui/Icon';
 
@@ -20,7 +20,7 @@ interface Result {
 
 function payload(doc: DocumentDraft, edits: Props['edits']) {
   const changes: Record<string, string> = {};
-  for (const id of collectItems(doc.data).keys()) if (edits[id] !== undefined) changes[id] = edits[id]!;
+  for (const id of draftFields(doc).keys()) if (edits[id] !== undefined) changes[id] = edits[id]!;
   return { kind: doc.kind, edits: changes };
 }
 

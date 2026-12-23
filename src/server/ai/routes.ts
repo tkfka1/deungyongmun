@@ -1,4 +1,6 @@
-import type { Resume } from '../../shared/resume.js';
+import { collectItems, type Resume } from '../../shared/resume.js';
+import { chatTargets } from '../../shared/chatTargets.js';
+import { revisionBatches, wholeRevision } from './proofread.js';
 import { isModelId } from './modelCatalog.js';
 import type { Coverage } from '../../shared/coverage.js';
 import { reviewCoverage } from './coverage.js';
@@ -13,7 +15,7 @@ import type { AiManager } from './manager.js';
 import { migrateAi } from './manager.js';
 import { careerMaterial } from './careerMaterial.js';
 import { profileGraph } from '../career/graph.js';
-import { buildPrompt, checkProposals, parseReply, replaceItem, SYSTEM_PROMPT, type Question } from './proposals.js';
+import { buildPrompt, checkProposals, parseReply, replaceItem, SYSTEM_PROMPT, type ParsedReply, type Question } from './proposals.js';
 import { AiNotConfiguredError } from './types.js';
 
 export type ProposalStatus = 'pending' | 'accepted' | 'rejected' | 'superseded' | 'stale';
@@ -141,7 +143,7 @@ export function createAiRoutes(ctx: AppContext): Hono {
     if (!pending.length) return all;
     // 이전 버전의 제안과 이후에 인용 문장이 바뀐 제안도 조회·일괄 수락 시점에 다시 검사한다.
     const resume = store.getResume(resumeId)?.data;
-    const checked = resume ? checkProposals(resume, pending, [], []).accepted : [];
+    const checked = resume ? checkProposals(resume, pending, [], [], { stored: true }).accepted : [];
     const byItem = new Map(checked.map((p) => [p.itemId, p]));
     return all.map((p) => {
       if (p.status !== 'pending') return p;
@@ -263,7 +265,21 @@ export function createAiRoutes(ctx: AppContext): Hono {
     if (jobId && !job) return c.json({ error: '선택한 공고를 찾을 수 없습니다.' }, 404);
     const annotations = store.listAnnotations(resumeId);
     const wanted = Array.isArray(body.itemIds) ? new Set(body.itemIds.filter((x): x is string => typeof x === 'string')) : null;
-    const checked = annotations.filter((a) => !wanted || wanted.has(a.itemId)).map((a) => ({ itemId: a.itemId, comment: a.comment }));
+    const revision = wholeRevision(message);
+    const current = collectItems(record.data);
+    const selected = annotations.filter((a) => current.has(a.itemId));
+    const checked = selected
+      .filter((a) => !wanted || (revision && !wanted.size) || wanted.has(a.itemId))
+      .map((a) => ({ itemId: a.itemId, comment: a.comment }));
+    // 명시한 대상이 사라졌을 때 문서 전체로 확대하지 않는다. 예전 API의 itemIds: []는 일반 채팅의 선택 해제다.
+    if (wanted?.size && !checked.length) {
+      if (selected.length || [...wanted].some((id) => !current.has(id))) return c.json({ error: '선택한 문장이 변경됐습니다. 다시 선택해 주세요.' }, 409);
+      for (const itemId of wanted) checked.push({ itemId, comment: '' });
+    }
+    if (revision && annotations.length && !checked.length) return c.json({ error: '체크한 문장이 변경됐습니다. 다시 선택해 주세요.' }, 409);
+    const ids = checked.map((entry) => entry.itemId);
+    const batches = revision ? revisionBatches(record.data, ids) : [];
+    if (revision && !batches.length) return c.json({ error: '교정할 내용이 비어 있습니다. 본문을 먼저 작성해 주세요.' }, 400);
     const history = listMessages(resumeId).map((m) => ({ role: m.role, content: m.content }));
 
     const userMsg = addMessage({
@@ -274,31 +290,53 @@ export function createAiRoutes(ctx: AppContext): Hono {
       providerId: providerId ?? null,
       questions: [],
       coverage: [],
-      checkedIds: checked.map((x) => x.itemId),
+      checkedIds: ids,
     });
     running.add(resumeId);
     try {
-      let sourceResume: Resume | undefined;
-      const isResume = record.documentType === store.defaultDocumentType();
-      if (!isResume) {
-        const source = store
-          .listResumes()
-          .find((item) => item.id !== resumeId && item.documentType === store.defaultDocumentType() && !item.title.includes('가상 인물'));
-        sourceResume = source ? store.getResume(source.id)?.data : undefined;
+      let reply: ParsedReply;
+      let result: { providerId: string; model: string | null } = { providerId: providerId ?? '', model: model ?? null };
+      let excluded = 0;
+      if (revision) {
+        reply = { message: '', proposals: [], questions: [], coverage: [] };
+        for (const batch of batches) {
+          const prompt = buildPrompt({ resume: record.data, documentType: record.documentType, job: null, checked, history: [], message, revision: batch });
+          const response = await ctx.ai.complete({ system: SYSTEM_PROMPT, prompt, providerId, model, signal: c.req.raw.signal });
+          result = response;
+          const part = parseReply(response.text, true);
+          const allowed = new Set(batch.map((target) => target.id));
+          for (const proposal of part.proposals) {
+            if (allowed.has(proposal.itemId)) reply.proposals.push(proposal);
+            else excluded++;
+          }
+          reply.questions.push(...part.questions.filter((q) => !q.itemId || allowed.has(q.itemId)));
+        }
+        reply.questions = reply.questions.slice(0, 3);
+      } else {
+        let sourceResume: Resume | undefined;
+        if (record.documentType !== store.defaultDocumentType()) {
+          const source = store
+            .listResumes()
+            .find((item) => item.id !== resumeId && item.documentType === store.defaultDocumentType() && !item.title.includes('가상 인물'));
+          sourceResume = source ? store.getResume(source.id)?.data : undefined;
+        }
+        const sourceMaterial = careerMaterial(profileGraph(store.path), message, job, sourceResume);
+        const prompt = buildPrompt({ resume: record.data, documentType: record.documentType, sourceMaterial, job, checked, history, message });
+        const response = await ctx.ai.complete({ system: SYSTEM_PROMPT, prompt, providerId, model });
+        result = response;
+        reply = parseReply(response.text);
       }
-      const sourceMaterial = careerMaterial(profileGraph(store.path), message, job, sourceResume);
-      const prompt = buildPrompt({ resume: record.data, documentType: record.documentType, sourceMaterial, job, checked, history, message });
-      const result = await ctx.ai.complete({ system: SYSTEM_PROMPT, prompt, providerId, model });
-      const reply = parseReply(result.text);
-      const { accepted, dropped } = checkProposals(
-        record.data,
-        reply.proposals,
-        // 대화와 프로필 전체는 초안 작성에만 참고한다. 다른 항목의 사실을 자동 수락하지 않는다.
-        [],
-        checked.map((x) => x.itemId),
-      );
+      // 대화와 프로필 전체는 초안 작성에만 참고한다. 다른 항목의 사실을 자동 수락하지 않는다.
+      const { accepted, dropped } = checkProposals(record.data, reply.proposals, [], ids, { revision });
       let content = reply.message || (accepted.length ? `수정안 ${accepted.length}건을 표시했습니다.` : '수정할 내용을 찾지 못했습니다.');
-      if (dropped.length) content += `\n\n(제안 ${dropped.length}건은 이력서와 맞지 않아 제외했습니다.)`;
+      if (revision) {
+        const count = batches.flat().length;
+        const scope = ids.length ? '체크한 본문' : '문서의 제목과 본문';
+        content = `${scope} ${count}곳을 검토해 수정안 ${accepted.length}건을 제안합니다.`;
+        if (accepted.length) content += ' 원문과 비교한 뒤 수락한 내용만 반영됩니다.';
+      }
+      excluded += dropped.length;
+      if (excluded) content += `\n\n(제안 ${excluded}건은 원문이나 요청 범위와 맞지 않아 제외했습니다.)`;
       const assistantMsg = addMessage({
         resumeId,
         role: 'assistant',
@@ -361,15 +399,15 @@ export function createAiRoutes(ctx: AppContext): Hono {
     if (p.status !== 'pending') return { ok: false, status: 409, error: '이미 처리된 제안입니다.' };
     const record = store.getResume(p.resumeId);
     if (!record) return { ok: false, status: 404, error: '이력서를 찾을 수 없습니다.' };
-    const current = [...record.data.sections.flatMap((s) => s.entries.flatMap((e) => (e.text ? [e.text, ...e.bullets] : e.bullets)))].find(
-      (b) => b.id === p.itemId,
-    );
+    const current = chatTargets(record.data, true).get(p.itemId);
     if (!current || current.text !== p.before) {
       setStatus(p.id, 'stale');
       return { ok: false, status: 409, error: '그사이 문장이 바뀌어 이 제안을 적용할 수 없습니다. 다시 요청해 주세요.' };
     }
     const text = (editedText ?? p.after).trim();
     if (!text) return { ok: false, status: 400, error: '빈 문장으로 바꿀 수 없습니다.' };
+    if (current.heading && (text.length > 200 || /[\r\n]/.test(text))) return { ok: false, status: 400, error: '제목은 한 줄로 200자 이내로 입력하세요.' };
+    if (text.length > 10000) return { ok: false, status: 400, error: '본문은 10,000자 이내로 입력하세요.' };
     store.updateResume(record.id, record.title, replaceItem(record.data, p.itemId, text));
     if (editedText !== undefined && editedText !== p.after) db.prepare('UPDATE ai_proposals SET after = ? WHERE id = ?').run(text, p.id);
     setStatus(p.id, 'accepted');
@@ -379,7 +417,7 @@ export function createAiRoutes(ctx: AppContext): Hono {
 
   app.post('/proposals/:id/accept', async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as { text?: unknown };
-    const r = accept(c.req.param('id'), typeof body.text === 'string' ? body.text.slice(0, 2000) : undefined);
+    const r = accept(c.req.param('id'), typeof body.text === 'string' ? body.text : undefined);
     if (!r.ok) return c.json({ error: r.error }, r.status);
     const p = getProposal(c.req.param('id'))!;
     ctx.publish?.('document.updated', { id: p.resumeId });

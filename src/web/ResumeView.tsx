@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import tokensCss from 'hkaiservice/tokens.css?raw';
+import { headingId } from '../shared/chatTargets.js';
 import { wordDiff } from '../shared/diff.js';
 import { escapeHtml, renderResumeHtml } from '../shared/render.js';
 import { TEMPLATES, type TemplateId } from '../shared/resume.js';
@@ -40,7 +41,7 @@ const PREVIEW_STYLE = `
 .dym-acts button:focus-visible { outline: 2px solid var(--hk-color-border-focus); outline-offset: 1px; }
 `;
 
-function proposalHtml(p: Proposal, items: Workspace['items']): string {
+function proposalHtml(p: Proposal, items: Workspace['items'], heading = false): string {
   const diff = wordDiff(p.before, p.after)
     .map((d) => (d.kind === 'same' ? escapeHtml(d.text) : d.kind === 'del' ? `<del>${escapeHtml(d.text)}</del>` : `<ins>${escapeHtml(d.text)}</ins>`))
     .join('');
@@ -48,9 +49,11 @@ function proposalHtml(p: Proposal, items: Workspace['items']): string {
     p.newNumbers.length ? `수치·단위·날짜 ${p.newNumbers.join(', ')}` : '',
     p.newTerms.length ? `기술·역할·성과 ${p.newTerms.join(', ')}` : '',
   ].filter(Boolean);
-  const warn = p.addsClaims
-    ? `<span class="dym-warn">확인 필요 · ${escapeHtml(missing.join(' · ') || '이 항목의 근거와 업무 범위를 확인하세요.')}</span>`
-    : '<span>자동 검사 통과</span>';
+  const warn = heading
+    ? '<span class="dym-warn">제목 확인 필요 · 고유명사와 업무 범위를 확인하세요.</span>'
+    : p.addsClaims
+      ? `<span class="dym-warn">확인 필요 · ${escapeHtml(missing.join(' · ') || '이 항목의 근거와 업무 범위를 확인하세요.')}</span>`
+      : '<span>자동 검사 통과</span>';
   const evidence = p.evidence
     .filter((id) => id !== p.itemId)
     .map((id) => items.get(id)?.text)
@@ -139,13 +142,19 @@ export function ResumeView({ ws, onClearJob }: { ws: Workspace; onClearJob: () =
     const doc = docRef.current;
     if (!doc) return;
     const byId = new Map(annotations.map((a) => [a.itemId, a]));
-    doc.querySelectorAll<HTMLElement>('[data-item]').forEach((el) => {
-      const id = el.dataset.item!;
+    // 제목은 체크할 수 있는 본문과 구분하고 제안이 있을 때만 비교·수락 도구를 표시한다.
+    doc.querySelectorAll<HTMLElement>('[data-item], .entry-title').forEach((el) => {
+      const heading = el.classList.contains('entry-title');
+      const id = heading
+        ? headingId(el.closest<HTMLElement>('[data-section]')!.dataset.section!, el.closest<HTMLElement>('[data-entry]')!.dataset.entry!)
+        : el.dataset.item!;
+      if (heading && items.has(id)) return;
       const original = items.get(id)?.text ?? el.dataset.orig ?? el.textContent ?? '';
       const p = pendingByItem.get(id);
       if (p) {
         if (el.dataset.pid !== p.id) {
-          el.innerHTML = proposalHtml(p, items);
+          if (heading) el.dataset.orig = original;
+          el.innerHTML = proposalHtml(p, items, heading);
           el.dataset.pid = p.id;
         }
       } else if (el.dataset.pid) {
@@ -154,6 +163,7 @@ export function ResumeView({ ws, onClearJob }: { ws: Workspace; onClearJob: () =
       }
       el.classList.toggle('dym-prop', !!p);
       el.classList.toggle('dym-risky', !!p?.addsClaims);
+      if (heading) return;
       const a = byId.get(id);
       el.classList.toggle('dym-checked', !!a && !p);
       if (a?.comment && !p) el.setAttribute('data-note', a.comment);
@@ -326,7 +336,9 @@ export function ResumeView({ ws, onClearJob }: { ws: Workspace; onClearJob: () =
               </button>
             </>
           }
-        ></Banner>
+        >
+          {record?.hasSubmissionPdf && <p>수락한 수정은 편집본 PDF에 반영됩니다. 기존 제출용 PDF는 그대로 유지됩니다.</p>}
+        </Banner>
       )}
 
       {record ? (

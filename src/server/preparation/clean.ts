@@ -1,4 +1,6 @@
 import type { CareerGraph, SavedCareerItem } from '../../shared/career.js';
+import { careerPeriod, periodLabel } from '../../shared/careerDates.js';
+import { interviewLabels, type InterviewField } from '../../shared/careerInterview.js';
 
 // 메모의 관리 정보와 개인 연락처는 초안·AI 입력에서 모두 제외한다.
 // '메모리'나 '출처를 검증' 같은 업무 설명은 유지하고 독립된 표기만 찾는다.
@@ -17,8 +19,7 @@ const privatePath =
 // 이력 정리 과정에서 붙은 자료 설명은 제출 문장으로 옮기지 않는다.
 const provenance =
   /(?:이력서|경력\s*기술서|자격증\s*표|자격\s*이력|원본|원문|첨부(?:본)?|등록\s*기록).*(?:기준|검증|작성\s*당시)|(?:자료|문서)(?:에서|에|가|는|로).*(?:확인했|기록한다|기재됨)|^(?:첨부|증빙)\s*(?:파일|PDF)/iu;
-const publicHeading =
-  /^(?:[-*•]\s*)?(?:(?:19|20)\d\d(?:년|[./~-])|(?:역할|기간|담당\s*업무|기여|문제|과제|목표|내용|해결|조치|결과|성과|기술(?:\s*스택)?|프로젝트|경력)\s*:)/u;
+const publicHeading = /^(?:역할|기간|담당\s*업무|기여|문제|과제|목표|내용|해결|조치|결과|성과|기술(?:\s*스택)?|프로젝트|경력)\s*[:·]/u;
 
 export function cleanDetail(text: string): string {
   const result: string[] = [];
@@ -33,10 +34,10 @@ export function cleanDetail(text: string): string {
       block = continuation = false;
       continue;
     }
-    if (publicHeading.test(line)) block = continuation = false;
+    if (publicHeading.test(raw)) block = continuation = false;
     if (block || (continuation && /^(?:\s|[-*•>])/u.test(raw))) continue;
 
-    const marker = [privateLabel.exec(line), field.exec(line), sensitive.exec(line)]
+    const marker = [privateLabel.exec(line), field.exec(line), sensitive.exec(line), /(?:^|\s)근거\s*자료\s*[:·]/u.exec(line)]
       .filter((m): m is RegExpExecArray => !!m)
       .sort((a, b) => a.index - b.index)[0];
     const visible = marker ? line.slice(0, marker.index).replace(/[\s/|·,;:([【•※*#>—–-]+$/gu, '') : line;
@@ -52,6 +53,67 @@ export function cleanDetail(text: string): string {
     if (safe && /[\p{L}\p{N}]/u.test(safe)) result.push(safe);
   }
   return result.join('\n');
+}
+
+type NoteField = InterviewField | 'text' | 'tools' | 'period';
+export interface DraftNote {
+  field: NoteField;
+  text: string;
+}
+const noteFields = new Map<string, NoteField>([
+  ...Object.entries(interviewLabels).map(([field, label]): [string, NoteField] => [label.replaceAll(' ', ''), field as InterviewField]),
+  ['역할', 'role'],
+  ['담당업무', 'action'],
+  ['작업내용', 'action'],
+  ['결과', 'result'],
+  ['기간', 'period'],
+  ['근무기간', 'period'],
+  ['수행기간', 'period'],
+  ['참여기간', 'period'],
+  ['기술', 'tools'],
+  ['기술스택', 'tools'],
+  ['사용기술', 'tools'],
+]);
+function note(line: string): DraftNote {
+  const match = /^(?:[-*•]\s*)?(전공·과정|[가-힣 ]{1,16})\s*[:：·]\s*(.+)$/u.exec(line);
+  if (match) {
+    const field = noteFields.get(match[1].replaceAll(' ', ''));
+    if (field) return { field, text: match[2] };
+  }
+  return { field: /^기술\s.+;/.test(line) ? 'tools' : 'text', text: line };
+}
+
+/** 원본 기록은 그대로 두고, 초안에서만 인터뷰 답변과 기간을 표시할 필드로 분리한다. */
+export function draftNotes(item: SavedCareerItem) {
+  const lines = item.detail.split('\n').filter(Boolean).map(note);
+  const range = lines.find((line) => line.field === 'period');
+  const dated = range && careerPeriod({ ...item, detail: range.text, period: undefined });
+  const dates = item.period ?? dated ?? (item.kind === 'projects' || item.kind === 'experience' ? careerPeriod(item) : undefined);
+  const period = dates && periodLabel(dates);
+  const notes: DraftNote[] = [];
+  const seen = new Set<string>();
+  for (const [index, line] of lines.entries()) {
+    if (line.field === 'source') continue;
+    let value = line.text;
+    if (line === range && dated && /^(?:[\d\s./~–—-]|년|월|일|부터|까지|현재|진행|재직|재학|중|present|now)+$/iu.test(value)) continue;
+    if (!index && period && value.startsWith(period) && !/^[0-9./-]/.test(value.slice(period.length)))
+      value = value.slice(period.length).replace(/^[ ·:]+/, '');
+    const parts = item.kind === 'projects' ? value.split(/(?<=[.!?])\s+/u) : [value];
+    for (const part of parts) {
+      const parsed = note(part.trim());
+      const field = parsed.field === 'text' ? line.field : parsed.field;
+      const text = parsed.text;
+      if (!text || seen.has(text) || field === 'source') continue;
+      seen.add(text);
+      const previous = notes.at(-1);
+      if (field === 'basis' && previous?.field === 'result') {
+        previous.text = /[.!?]$/u.test(text) ? `${previous.text} ${text}` : previous.text.replace(/[.!?]?$/u, (end) => `(${text})${end}`);
+        continue;
+      }
+      notes.push({ field, text: field === 'tools' ? text.replace(/;\s*/g, ' · ') : text });
+    }
+  }
+  return { period, notes };
 }
 
 /** 저장된 경력 원본과 별도로 이력서나 AI 참고 자료에 사용할 필드만 만든다. */
@@ -85,7 +147,15 @@ export function plausibleRewrite(text: string, source: string): boolean {
   const candidate = compact(text);
   if (!candidate || compact(cleanDetail(text)) !== candidate || meta.test(text.normalize('NFKC'))) return false;
   const basis = cleanDetail(source).toLowerCase();
-  const words = candidate.toLowerCase().match(/[가-힣]{2,}|[a-z][a-z0-9+#]{1,}/gu) ?? [];
-  // 조사를 바꾼 문장도 비교할 수 있도록 한국어는 두 음절의 어근을 비교한다.
-  return words.some((word) => !common.test(word) && basis.includes(/^[가-힣]/u.test(word) ? word.slice(0, 2) : word));
+  // 한 줄의 일치로 무관한 다른 항목이나 면담용 표지가 함께 통과하지 않도록 한다.
+  return text
+    .split('\n')
+    .map(compact)
+    .filter(Boolean)
+    .every((line) => {
+      if (note(line).field !== 'text') return false;
+      const words = line.toLowerCase().match(/[가-힣]{2,}|[a-z][a-z0-9+#]{1,}/gu) ?? [];
+      // 조사를 바꾼 문장도 비교할 수 있도록 한국어는 두 음절의 어근을 비교한다.
+      return words.some((word) => !common.test(word) && basis.includes(/^[가-힣]/u.test(word) ? word.slice(0, 2) : word));
+    });
 }

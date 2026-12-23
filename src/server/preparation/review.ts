@@ -6,6 +6,7 @@ import type { ResumeRecord } from '../../shared/resume.js';
 import type { AppContext, FeatureModule } from '../context.js';
 import { JobsRepo } from '../jobs/repo.js';
 import { PDF_FONT_BASE, PdfUnavailableError } from '../pdf.js';
+import { reviewContent } from './contentReview.js';
 
 type ParsedPdf = { content: Uint8Array; origin: 'submission' | 'editor'; text: string[] };
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -177,7 +178,10 @@ export const reviewModule: FeatureModule = {
           }
         }
       }
-      return c.json({ origin, pages, text, warnings, compactPages, fingerprint: pdfFingerprint(parsed) });
+      const job = jobs.get(jobId);
+      if (!job || !jobs.jobTargetForDocument(resumeId, jobId)) return c.json({ error: '공고에 연결된 문서를 찾을 수 없습니다.' }, 404);
+      const contentReview = reviewContent(record, job, parsed);
+      return c.json({ origin, pages, text, warnings, compactPages, fingerprint: pdfFingerprint(parsed), contentReview });
     });
     app.get('/:jobId/:resumeId/compact', async (c) => {
       const { jobId, resumeId } = c.req.param();

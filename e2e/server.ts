@@ -12,6 +12,7 @@ import { Store } from '../src/server/db.js';
 import { PdfRenderer } from '../src/server/pdf.js';
 import { ProfileHub } from '../src/server/profiles.js';
 import { IMPORT_SYSTEM_PROMPT } from '../src/server/profile/importer.js';
+import { headingId } from '../src/shared/chatTargets.js';
 
 const port = Number(process.env.E2E_PORT ?? 4799);
 
@@ -47,6 +48,17 @@ const IMPORT_REPLY = {
 class FakeAi extends AiManager {
   async complete(req: CompletionRequest): Promise<CompletionResult> {
     await new Promise((r) => setTimeout(r, 1000)); // 진행 중 화면을 확인할 수 있게 1초 기다린다
+    if (req.prompt.includes('<revision>')) {
+      const proposals = [
+        { itemId: headingId('s-proj', 'e-recon'), after: '사내 정산 대사 자동화', reason: '도구의 목적을 드러냅니다.' },
+        {
+          itemId: 'b-recon-1',
+          after: 'Python으로 PG사 정산 파일과 내부 원장을 비교해 수작업 대사 시간을 주 6시간에서 30분으로 단축',
+          reason: '과정과 결과를 연결합니다.',
+        },
+      ].map((p) => ({ ...p, evidence: [p.itemId] }));
+      return { text: JSON.stringify({ proposals }), providerId: 'claude', model: null };
+    }
     const reply =
       req.system === IMPORT_SYSTEM_PROMPT
         ? IMPORT_REPLY

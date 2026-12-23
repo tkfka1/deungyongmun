@@ -4,6 +4,7 @@ import { request, type ResumeSummary } from '../api';
 import { errorMessage } from '../jobs/api';
 import { toast } from '../ui/hk';
 import { useDialogs } from '../ui/dialogs';
+import { ContentReviewPanel } from './ContentReviewPanel';
 import { Practice } from './Practice';
 
 type ArchivesProps = { jobId: string; position: string; archives: ArchiveSummary[]; refresh: () => Promise<void> };
@@ -221,6 +222,7 @@ export function Review({ jobId, position, document, archives, refresh }: Archive
               )}
             </div>
           )}
+          {review.contentReview && review.text.some((page) => page.trim()) && <ContentReviewPanel review={review.contentReview} />}
           <Extracted pages={review.text} />
           <div className="hk-cluster">
             <button type="button" className="hk-btn hk-btn--sm" disabled={!!busy} onClick={() => void archive()}>

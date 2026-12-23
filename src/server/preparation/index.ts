@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { essayIssues, type DraftCheckpoint, type DraftKind, type EssayQuestion, type RestoredDraft, type SourceChange } from '../../shared/preparation.js';
-import { collectItems, validateResume } from '../../shared/resume.js';
+import { draftWithEdits, editProblem } from '../../shared/draftEdits.js';
+import { inspectDraft, consult, ReviewInputError } from './inspect.js';
+import { validateResume } from '../../shared/resume.js';
 import type { JobPosting } from '../../shared/job.js';
 import type { FeatureModule } from '../context.js';
 import { JobsRepo } from '../jobs/repo.js';
@@ -41,6 +43,10 @@ const saveRequest = z.object({
   token: z.string().uuid(),
   revision: z.string().uuid().optional(),
   edits: finalEdits.optional(),
+});
+const inspectRequest = saveRequest.extend({
+  kind: z.enum(['resume', 'career', 'essay', 'portfolio']),
+  ...draftRequest.pick({ providerId: true, model: true }).shape,
 });
 const conflict = { error: '임시 저장한 초안이 변경되었거나 삭제되었습니다. 최신 초안을 다시 확인해 주세요.' };
 
@@ -108,9 +114,11 @@ export const preparationModule: FeatureModule = {
       const job = repo.get(c.req.param('jobId'));
       if (!job || state?.jobId !== job.id) return c.json({ expired: true, error: '미리보기가 만료되었습니다. 초안을 다시 열어 주세요.' }, 409);
       if (state.revision && state.revision !== revision) return c.json(conflict, 409);
-      const remaining = new Set(Object.keys(edits));
-      for (const { doc } of state.bundles) for (const id of collectItems(doc.data).keys()) remaining.delete(id);
-      if (remaining.size) return c.json({ error: '초안에 없는 문장입니다.' }, 400);
+      const problem = editProblem(
+        state.bundles.map((b) => b.doc),
+        edits,
+      );
+      if (problem) return c.json({ error: problem }, 400);
       const row: StoredDraft = {
         revision: randomUUID(),
         savedAt: new Date().toISOString(),
@@ -173,7 +181,15 @@ export const preparationModule: FeatureModule = {
       if (!job) return c.json({ error: '공고를 찾을 수 없습니다.' }, 404);
       const material = materials(ctx, job);
       const { bundles, warnings } = makeDrafts(job, parsed.data, material, store.defaultDocumentType());
-      if (!bundles.length) return c.json({ error: '쓸 수 있는 경력 기록이 없습니다. 내 경력에 회사나 프로젝트를 먼저 추가해 주세요.' }, 422);
+      if (!bundles.length)
+        return c.json(
+          {
+            error: material.graph.items.length
+              ? '이 공고에 맞는 기록을 찾지 못했습니다. 공고 요건과 관련 경력을 확인해 주세요.'
+              : '쓸 수 있는 경력 기록이 없습니다. 내 경력에 회사나 프로젝트를 먼저 추가해 주세요.',
+          },
+          422,
+        );
       if (parsed.data.providerId) {
         try {
           const message = await rewrite(ctx, job, parsed.data, bundles, c.req.raw.signal);
@@ -189,6 +205,38 @@ export const preparationModule: FeatureModule = {
       if (pending.get(token)?.jobId === jobId) pending.delete(token);
       return c.body(null, 204);
     });
+    app.post('/:jobId/inspect', async (c) => {
+      c.header('Cache-Control', 'private, no-store');
+      const parsed = inspectRequest.safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) return c.json({ error: '문서 종류와 수정한 문장, 모델 설정을 확인하세요.' }, 400);
+      const { token, kind, providerId, model, revision } = parsed.data;
+      const state = pending.get(token);
+      const job = repo.get(c.req.param('jobId'));
+      if (!job || !state || state.jobId !== job.id) return c.json({ expired: true, error: '만료된 초안입니다. 공고에서 다시 열어 주세요.' }, 409);
+      if (revision && state.revision !== revision) return c.json(conflict, 409);
+      const edits = parsed.data.edits ?? state.edits ?? {};
+      const problem = editProblem(
+        state.bundles.map((b) => b.doc),
+        edits,
+      );
+      if (problem) return c.json({ error: problem }, 400);
+      const documents = state.bundles.map(({ doc }) => draftWithEdits(doc, edits));
+      const selected = documents.find((d) => d.kind === kind);
+      if (!selected) return c.json({ error: '초안에 포함된 서류를 선택하세요.' }, 400);
+      const review = inspectDraft(selected, documents, job);
+      if (!providerId) return c.json({ review });
+      if (materials(ctx, job).signature !== state.signature)
+        return c.json({ error: '공고 또는 경력이 바뀌었습니다. 최신 기록으로 초안을 다시 만들어 주세요.' }, 409);
+      try {
+        const suggestions = await consult(selected, job, ctx.ai, { providerId, model, signal: c.req.raw.signal });
+        if (pending.get(token) !== state || !repo.get(job.id)) return c.json(conflict, 409);
+        return c.json({ review, ai: { source: review.source, requiredCount: review.requiredCount, findings: suggestions } });
+      } catch (error) {
+        if (error instanceof ReviewInputError)
+          return c.json({ review, warning: 'AI가 검토할 본문이 비어 있거나 근거를 포함한 분량이 한도를 넘었습니다. 기본 검토 결과를 표시합니다.' });
+        return c.json({ review, warning: 'AI 검토를 마치지 못해 기본 검토 결과만 표시합니다. 선택한 모델과 연결을 확인하세요.' });
+      }
+    });
     app.post('/:jobId/save', async (c) => {
       const parsed = saveRequest.safeParse(await c.req.json().catch(() => null));
       if (!parsed.success) return c.json({ error: '수정 내용에 빈 문장이나 너무 긴 문장이 있습니다.' }, 400);
@@ -202,14 +250,16 @@ export const preparationModule: FeatureModule = {
       if (!edits) return c.json({ error: '임시 저장한 문장의 길이나 빈 내용을 확인해 주세요.' }, 400);
       if (materials(ctx, job).signature !== state.signature)
         return c.json({ error: '공고 또는 경력이 바뀌었습니다. 최신 기록으로 초안을 다시 만들어 주세요.' }, 409);
-      const bundles = structuredClone(state.bundles);
-      const remaining = new Set(Object.keys(edits));
+      const problem = editProblem(
+        state.bundles.map((b) => b.doc),
+        edits,
+      );
+      if (problem) return c.json({ error: problem }, 400);
+      const bundles = state.bundles.map((b) => ({ ...b, doc: draftWithEdits(b.doc, edits) }));
       for (const { doc } of bundles) {
-        for (const [id, item] of collectItems(doc.data)) if (remaining.delete(id)) item.text = edits[id]!;
         const error = validateResume(doc.data) ?? essayIssues(doc)[0];
         if (error) return c.json({ error }, 400);
       }
-      if (remaining.size) return c.json({ error: '초안에 없는 문장입니다.' }, 400);
       const ids: string[] = [];
       db.exec('BEGIN IMMEDIATE');
       try {

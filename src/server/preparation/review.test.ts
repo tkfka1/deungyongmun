@@ -102,6 +102,7 @@ test('편집본은 페이지별로 추출하고 목표 분량 초과 시에만 �
   assert.match(regular.headers.get('cache-control')!, /no-store/);
   const body = await regular.json();
   assert.equal(body.origin, 'editor');
+  assert.equal(body.contentReview.source, 'editor');
   assert.equal(body.pages, 2);
   assert.deepEqual(body.text, [valid, 'More work']);
   assert.deepEqual(body.warnings, []);
@@ -129,6 +130,8 @@ test('저장한 제출 PDF를 우선하며 파서가 원본을 변경하지 않�
   store.saveSubmissionPdf(record.id, 'file.pdf', bytes);
   const body = await (await get('?target=1')).json();
   assert.equal(body.origin, 'submission');
+  assert.equal(body.contentReview.source, 'submission');
+  assert.deepEqual(body.contentReview.findings, []);
   assert.deepEqual(body.text, ['Other', 'Unrelated']);
   assert.equal(body.compactPages, null);
   assert.equal(body.fingerprint, createHash('sha256').update(bytes).digest('hex'));

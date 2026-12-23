@@ -110,3 +110,34 @@
     position: static;
   }
 }
+
+.dym-content-review {
+  min-inline-size: 0;
+  padding-block: var(--hk-space-3);
+  border-block: 1px solid var(--hk-color-border-default);
+  overflow-wrap: anywhere;
+}
+.dym-content-review > :is(summary, h4, p),
+.dym-content-review__findings :is(p, blockquote) {
+  margin: 0;
+}
+.dym-content-review summary,
+.dym-content-review__empty {
+  padding-block: var(--hk-space-2);
+}
+.dym-content-review summary {
+  cursor: pointer;
+  color: var(--dym-gold);
+}
+.dym-content-review__findings {
+  padding-inline-start: var(--hk-space-5);
+  margin: 0;
+}
+.dym-content-review__findings li {
+  padding-block: var(--hk-space-3);
+  border-block-start: 1px solid var(--hk-color-border-default);
+}
+.dym-content-review__findings blockquote {
+  padding-inline-start: var(--hk-space-3);
+  border-inline-start: 2px solid var(--hk-color-border-strong);
+}

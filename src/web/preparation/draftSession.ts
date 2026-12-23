@@ -1,7 +1,7 @@
 import type { RestoredDraft } from '../../shared/preparation';
 import { request } from '../api';
 
-type DraftAction = 'checkpoint' | 'save' | 'pdf';
+type DraftAction = 'checkpoint' | 'save' | 'pdf' | 'inspect';
 
 /** 서버가 재시작되거나 미리보기가 만료되어도 같은 임시 저장본 위에서만 한 번 재시도한다. */
 export function draftSession(url: string, initial: string) {

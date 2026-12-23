@@ -1,7 +1,8 @@
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import { essayIssues } from '../../shared/preparation.js';
-import { collectItems, validateResume, type ResumeRecord } from '../../shared/resume.js';
+import { draftWithEdits, editProblem } from '../../shared/draftEdits.js';
+import { validateResume, type ResumeRecord } from '../../shared/resume.js';
 import type { AppContext } from '../context.js';
 import { JobsRepo } from '../jobs/repo.js';
 import { PdfUnavailableError } from '../pdf.js';
@@ -52,14 +53,12 @@ export function registerPreviewPdf(app: Hono, ctx: AppContext, pending: Map<stri
     // 여러 문서를 함께 입력하는 화면이다. 모든 문장 ID는 확인하고 선택한 문서의 복사본만 출력한다.
     const edits = result.data.edits ?? editable.safeParse(state.edits ?? {}).data;
     if (!edits) return c.json({ error: '임시 저장한 문장의 길이나 빈 내용을 확인하세요.' }, 400);
-    const unknown = new Set(Object.keys(edits));
-    for (const { doc } of state.bundles) {
-      for (const id of collectItems(doc.data).keys()) unknown.delete(id);
-    }
-    if (unknown.size) return c.json({ error: '초안에 없는 문장입니다.' }, 400);
-    const { data: original, documentType, title } = selected.doc;
-    const data = structuredClone(original);
-    for (const [id, item] of collectItems(data)) if (Object.hasOwn(edits, id)) item.text = edits[id]!;
+    const problem = editProblem(
+      state.bundles.map((b) => b.doc),
+      edits,
+    );
+    if (problem) return c.json({ error: problem }, 400);
+    const { data, documentType, title } = draftWithEdits(selected.doc, edits);
     const issue = validateResume(data) ?? essayIssues({ ...selected.doc, data })[0];
     if (issue) return c.json({ error: issue }, 400);
     const record: ResumeRecord = { id: 'preview', updatedAt: '', title, documentType, data };

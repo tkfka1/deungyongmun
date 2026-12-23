@@ -1,3 +1,5 @@
+import { draftWithEdits } from '../../shared/draftEdits';
+import { DraftInspection } from './DraftInspection';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   DRAFT_NAMES,
@@ -19,7 +21,17 @@ import { draftSession } from './draftSession';
 import { DraftPdf } from './DraftPdf';
 import './preparation.css';
 
-function ModelChoice({ provider, model, onChange }: { provider: string; model: string; onChange: (provider: string, model: string) => void }) {
+interface ModelSelection {
+  provider: string;
+  model: string;
+}
+
+function ModelChoice({
+  provider,
+  model,
+  onChange,
+  review = false,
+}: ModelSelection & { onChange: (provider: string, model: string) => void; review?: boolean }) {
   const [providers, setProviders] = useState<ProviderView[]>([]);
   const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof aiApi.models>>>();
   const [error, setError] = useState('');
@@ -53,11 +65,11 @@ function ModelChoice({ provider, model, onChange }: { provider: string; model: s
       active = false;
     };
   }, [provider]);
-  return (
+  const fields = (
     <>
       <div className="hk-cluster">
         <label className="hk-field">
-          <span className="hk-label">작성 방식</span>
+          <span className="hk-label">{review ? '검토용 AI' : '작성 방식'}</span>
           <span className="hk-select">
             <select
               value={provider}
@@ -66,10 +78,11 @@ function ModelChoice({ provider, model, onChange }: { provider: string; model: s
                 onChange(e.target.value, '');
               }}
             >
-              <option value="">내 기록만 사용</option>
+              <option value="">{review ? '기본 검토만 사용' : '내 기록만 사용'}</option>
               {providers.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.label}로 다듬기
+                  {p.label}
+                  {!review && '로 다듬기'}
                 </option>
               ))}
             </select>
@@ -77,7 +90,7 @@ function ModelChoice({ provider, model, onChange }: { provider: string; model: s
         </label>
         {provider && (
           <label className="hk-field">
-            <span className="hk-label">AI 모델</span>
+            <span className="hk-label">{review ? '검토 모델' : 'AI 모델'}</span>
             <span className="hk-select">
               <select value={model} onChange={(e) => onChange(provider, e.target.value)}>
                 <option value="">기본 모델{catalog?.current ? ` · ${catalog.current}` : ''}</option>
@@ -92,8 +105,22 @@ function ModelChoice({ provider, model, onChange }: { provider: string; model: s
         )}
       </div>
       {error && <p className="hk-text-warning">{error}</p>}
-      {provider && <p className="hk-text-muted">초안을 만들 때 공고와 관련 경력, 작성 문항을 선택한 AI에 보냅니다. 경력 코멘트와 기본 정보는 제외합니다.</p>}
+      {provider && !review && (
+        <p className="hk-text-muted">
+          초안을 만들 때 공고와 관련 경력, 작성 문항을 선택한 AI에 보냅니다. 경력 코멘트와 기본 정보는 제외합니다. 초안에서 AI 검토를 따로 요청할 수 있습니다.
+        </p>
+      )}
     </>
+  );
+  if (!review) return fields;
+  if (!providers.length && !error && !provider) return null;
+  const label = providers.find((p) => p.id === provider)?.label ?? provider;
+  const selected = catalog?.options.find((o) => o.id === model)?.label ?? (model || '기본 모델');
+  return (
+    <details>
+      <summary>{provider ? `AI 검토 모델 · ${label} · ${selected}` : 'AI 검토 모델 선택'}</summary>
+      {fields}
+    </details>
   );
 }
 
@@ -124,6 +151,7 @@ export function Drafts({ jobId, initial, checkpoint, restored, onCheckpoint, onD
   const nextQuestion = useRef(questions.length);
   const [provider, setProvider] = useState('');
   const [model, setModel] = useState('');
+  const [reviewModel, setReviewModel] = useState<ModelSelection>({ provider: '', model: '' });
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [preview, setPreview] = useState<DraftPreview | undefined>(restored?.preview);
@@ -233,6 +261,7 @@ export function Drafts({ jobId, initial, checkpoint, restored, onCheckpoint, onD
       const next = await request<DraftPreview>(`${url}/preview`, { method: 'POST', body: JSON.stringify(body), signal: controller.signal });
       if (!controller.signal.aborted) {
         setPreview(next);
+        setReviewModel({ provider, model });
         setEdits({});
       }
     } catch (err) {
@@ -263,12 +292,7 @@ export function Drafts({ jobId, initial, checkpoint, restored, onCheckpoint, onD
       setBusy('');
     }
   }
-  const documents = preview?.documents.map((doc) => {
-    if (doc.kind !== 'essay') return doc;
-    const next = structuredClone(doc);
-    for (const section of next.data.sections) for (const entry of section.entries) if (entry.text) entry.text.text = edits[entry.text.id] ?? entry.text.text;
-    return next;
-  });
+  const documents = useMemo(() => preview?.documents.map((doc) => draftWithEdits(doc, edits)), [preview, edits]);
   const currentDoc = documents?.find((d) => d.kind === active) ?? documents?.[0];
   const issues = documents?.flatMap(essayIssues) ?? [];
   const hasBlank = Object.values(edits).some((v) => !v.trim());
@@ -378,6 +402,21 @@ export function Drafts({ jobId, initial, checkpoint, restored, onCheckpoint, onD
               edits={edits}
             />
           )}
+          {currentDoc && session && (
+            <>
+              <fieldset disabled={!!busy || stale}>
+                <ModelChoice review {...reviewModel} onChange={(provider, model) => setReviewModel({ provider, model })} />
+              </fieldset>
+              <DraftInspection
+                kind={currentDoc.kind}
+                session={session}
+                revision={revision}
+                edits={edits}
+                disabled={!!busy || stale || hasBlank}
+                {...reviewModel}
+              />
+            </>
+          )}
           {preview?.warnings.map((w) => (
             <p key={w} className="hk-text-warning">
               {w}
@@ -401,11 +440,27 @@ export function Drafts({ jobId, initial, checkpoint, restored, onCheckpoint, onD
                     {section.title !== doc.documentType && <strong>{section.title}</strong>}
                     {section.entries.map((entry) => {
                       const source = doc.sources[entry.id]!;
-                      const items = entry.text ? [entry.text] : entry.bullets;
+                      const items = entry.text ? [entry.text, ...entry.bullets] : entry.bullets;
+                      const title = doc.kind !== 'essay' && section.kind === 'projects';
                       return (
-                        <div key={entry.id} className="hk-stack hk-gap-2">
+                        <div key={entry.id} className="hk-stack hk-gap-2" id={`draft-entry-${entry.id}`} tabIndex={-1}>
                           <div>
-                            <strong>{entry.title}</strong> {entry.subtitle} {entry.period} {source.rewritten && <span className="hk-badge">AI 수정</span>}
+                            {title ? (
+                              <label className="hk-field">
+                                <span className="hk-label">프로젝트 제목</span>
+                                <input
+                                  id={`draft-field-${entry.id}`}
+                                  className="hk-input"
+                                  type="text"
+                                  value={entry.title}
+                                  maxLength={200}
+                                  onChange={(event) => setEdits({ ...edits, [entry.id]: event.target.value })}
+                                />
+                              </label>
+                            ) : (
+                              <strong>{entry.title}</strong>
+                            )}{' '}
+                            {entry.subtitle} {entry.period} {source.rewritten && <span className="hk-badge">AI 수정</span>}
                           </div>
                           {doc.kind === 'essay' && !source.rewritten && entry.text && edits[entry.text.id] === undefined && (
                             <span className="hk-text-warning">경력 원문입니다. 문항에 맞게 답변을 작성해 주세요.</span>
@@ -413,6 +468,7 @@ export function Drafts({ jobId, initial, checkpoint, restored, onCheckpoint, onD
                           {items.map((b, i) => (
                             <textarea
                               key={b.id}
+                              id={`draft-field-${b.id}`}
                               className="hk-textarea"
                               aria-label={`${entry.title} 문장 ${i + 1}`}
                               rows={entry.text ? 5 : 2}
@@ -467,7 +523,7 @@ export function Drafts({ jobId, initial, checkpoint, restored, onCheckpoint, onD
       {error && (
         <>
           <ErrorBanner message={error} onClose={() => setError('')} />
-          {error.includes('경력 기록이 없') && <a href={href('profile')}>내 경력 열기</a>}
+          {(error.includes('경력 기록이 없') || error.includes('공고에 맞는 기록')) && <a href={href('profile')}>내 경력 열기</a>}
         </>
       )}
       {busy && <p role="status">{busy}</p>}

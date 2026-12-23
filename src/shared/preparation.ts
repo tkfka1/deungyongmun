@@ -52,7 +52,27 @@ export function essayIssues(doc: DocumentDraft) {
   return issues;
 }
 
+export interface ReviewFinding {
+  perspective: 'recruiter' | 'practitioner' | 'language';
+  code: string;
+  location: string;
+  reason: string;
+  suggestion: string;
+  itemId?: string;
+  entryId?: string;
+  excerpt?: string;
+  page?: number;
+}
+
+export interface ContentReview {
+  findings: ReviewFinding[];
+  source: 'draft' | 'editor' | 'submission';
+  requiredCount: number;
+  truncated?: boolean;
+}
+
 export interface SubmissionReview {
+  contentReview?: ContentReview;
   origin: 'submission' | 'editor';
   pages: number;
   text: string[];
