@@ -3,7 +3,7 @@ import type { JobRequirement, RequirementReview } from '../../shared/job.js';
 import type { ResumeRecord } from '../../shared/resume.js';
 import type { AiService } from '../ai/types.js';
 import { extractJsonObject } from '../profile/importer.js';
-import { alternativeGroups, BASE_TERMS, matchingTerms, parseHardMinYears, resumeYears, vocabulary, type FitInput, type Term } from './fit.js';
+import { alternativeGroups, BASE_TERMS, matchingEvidence, matchingTerms, parseHardMinYears, resumeYears, vocabulary, type FitInput, type Term } from './fit.js';
 import { postingLines, type PostingLine } from './posting.js';
 
 const LIMIT = 40;
@@ -62,6 +62,7 @@ function compare(line: PostingLine, terms: Term[], evidence: Candidate[], years:
   const needsCredential = credentialWords.test(line.text);
   const found = matchingTerms(line.text, terms);
   const needs = found.filter((t) => !found.some((other) => other.name.startsWith(`${t.name} `)));
+  const match = needsCredential ? matchingTerms : matchingEvidence;
   const remaining = new Set(needs);
   const alternatives = alternativeGroups(line.text, needs);
   const selected: Evidence[] = [];
@@ -70,7 +71,7 @@ function compare(line: PostingLine, terms: Term[], evidence: Candidate[], years:
     if (!remaining.size) break;
     const hits = evidence
       .filter((e) => e.source === source && (!needsCredential || e.credential))
-      .map((e) => ({ e, hits: matchingTerms(e.excerpt, [...remaining]) }))
+      .map((e) => ({ e, hits: match(e.excerpt, [...remaining]) }))
       .filter((item) => item.hits.length)
       .sort((a, b) => b.hits.length - a.hits.length);
     for (const item of hits) {

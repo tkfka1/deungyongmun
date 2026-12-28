@@ -243,6 +243,24 @@ export function matchingTerms(text: string, terms: readonly Term[]): Term[] {
   return terms.filter((term) => matcher(term)(text, squashed));
 }
 
+// 실제 도구를 사용한 문장은 상위 기술의 근거가 된다. 역방향 추론이나 자격증·AI 문장의 사실 검증에는 쓰지 않는다.
+export function matchingEvidence(text: string, terms: readonly Term[], direct = matchingTerms(text, terms)): Term[] {
+  if (
+    direct.length === terms.length ||
+    !/구축|설계|구성|구현|작성|개발|배포|관리|운영|업그레이드|자동화|적용|연동|도입|전환|실행|deploy|built|managed|migrat|operat|implement/iu.test(text) ||
+    /미사용|예정|계획|검토\s*중|하지\s*않|경험\s*없|준비\s*중|미도입/u.test(text)
+  )
+    return direct;
+  const matched = new Set(direct);
+  for (const term of terms) {
+    if (matched.has(term)) continue;
+    if (term.name === 'IaC' && /(?:\b(?:Terraform|CloudFormation|Pulumi|OpenTofu)\b|테라폼)/iu.test(text)) matched.add(term);
+    if (term.name === 'Kubernetes' && /\b(?:EKS|GKE|AKS)\b/iu.test(text)) matched.add(term);
+    if (term.name === 'CI/CD' && /\bCI\b[^.!?\n]{0,45}\bCD\b/iu.test(text) && /배포|자동화|파이프라인|연동|pipeline|deploy/iu.test(text)) matched.add(term);
+  }
+  return terms.filter((term) => matched.has(term));
+}
+
 // 명시적으로 하나를 고르는 기술 목록만 묶는다. 'AWS, GCP' 같은 단순 나열은 각각 비교한다.
 export function alternativeGroups(text: string, terms: Term[]): Term[][] {
   if (!/(?:또는|혹은|\bor\b|중\s*(?:한|하나|1))/i.test(text)) return [];

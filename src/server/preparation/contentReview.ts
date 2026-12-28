@@ -1,7 +1,7 @@
 import type { JobPosting } from '../../shared/job.js';
 import type { ContentReview, ReviewFinding, SubmissionReview } from '../../shared/preparation.js';
 import type { Resume, Section, SectionKind } from '../../shared/resume.js';
-import { alternativeGroups, BASE_TERMS, matchingTerms, parseHardMinYears, resumeYears } from '../jobs/fit.js';
+import { alternativeGroups, BASE_TERMS, matchingEvidence, matchingTerms, parseHardMinYears, resumeYears } from '../jobs/fit.js';
 import { postingLines } from '../jobs/posting.js';
 import { cleanDetail } from './clean.js';
 
@@ -239,9 +239,10 @@ function inspectRequirements(doc: Document, job: Job, entries: Entry[], review: 
   const applied = new Set<string>();
   const certified = new Set<string>();
   for (const { line, kind, work } of evidence) {
-    for (const term of matchingTerms(line.text, vocabulary)) {
+    const direct = matchingTerms(line.text, vocabulary);
+    if (work) for (const term of matchingEvidence(line.text, vocabulary, direct)) applied.add(term.name);
+    for (const term of direct) {
       if (!mentioned.has(term.name)) mentioned.set(term.name, line);
-      if (work) applied.add(term.name);
       if (
         (kind === 'certifications' || (kind === 'pdf' && /자격증|기사|certified/iu.test(line.text))) &&
         !/미취득|미보유|취득\s*예정|준비\s*중/u.test(line.text)
@@ -295,7 +296,7 @@ function inspectRequirements(doc: Document, job: Job, entries: Entry[], review: 
       reason: credential
         ? `필수요건 ‘${names}’의 취득 여부를 확인하기 어렵습니다.`
         : found
-          ? `필수요건 ‘${target.name}’을 언급했지만 적용 사례를 찾기 어렵습니다.${!alternative && absent.length ? ` ‘${absent.join(', ')}’에 관한 설명도 보이지 않습니다.` : ''}`
+          ? `‘${target.name}’ 관련 경험을 구체적으로 설명한 문장을 찾기 어렵습니다.${!alternative && absent.length ? ` ‘${absent.join(', ')}’에 관한 설명도 보이지 않습니다.` : ''}`
           : `필수요건 ‘${names}’에 해당하는 근거를 이 문서에서 찾지 못했습니다.`,
       suggestion: credential
         ? '실제로 취득한 경우 자격 항목의 정식 명칭과 발급 기관을 확인해 주세요.'

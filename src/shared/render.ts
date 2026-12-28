@@ -86,8 +86,12 @@ ul { padding-left: 10pt; }
 body { font-size: 10.5pt; line-height: 1.65; }
 header { border-bottom: 2pt solid currentColor; padding-bottom: 9pt; }
 h2 { font-size: 12pt; margin-bottom: 5pt; border: 0; break-after: avoid; }
-.entry { margin-top: 8pt; }
+.entry { margin-top: 8pt; word-break: keep-all; }
 .entry + .entry { border-top: .5pt solid currentColor; padding-top: 8pt; }
+/* 짧은 목록은 간격을 줄이고, 경력기술서 끝의 기술 설명에는 본문 간격을 유지한다. */
+section:is([data-kind="skills"]:not(:last-child), [data-kind="education"], [data-kind="certifications"]) .entry + .entry {
+  margin-top: 4pt; padding-top: 4pt;
+}
 .entry-title { font-size: 11pt; }
 .period { font-variant-numeric: tabular-nums; }
 li { margin: 2pt 0; }

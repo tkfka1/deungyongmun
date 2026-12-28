@@ -248,3 +248,13 @@ test('제출 파일의 기술 표와 쪽번호는 문장 나열에서 제외하�
     ['주문, 결제, 배송'],
   );
 });
+
+test('제출 PDF에서 상위 기술은 구체적인 작업으로 확인하고 도구 나열과 예정된 작업을 구분한다', () => {
+  const role = { ...job, description: '필수요건\nIaC\nKubernetes\nCI/CD' };
+  const check = (body: string) =>
+    reviewContent(project(action), role, { origin: 'submission', text: [body] }).findings.filter((f) => f.perspective === 'recruiter');
+  assert.deepEqual(check('Terraform 모듈을 구현했습니다.\nEKS 클러스터를 운영했습니다.\nGitLab CI와 Argo CD로 배포 자동화'), []);
+  assert.equal(check('기술: Terraform, EKS, Argo CD').length, 3);
+  assert.equal(check('Terraform으로 EKS를 구축할 예정입니다.\nArgo CD를 연동했습니다.').length, 3);
+  assert.equal(check('EKS를 운영했습니다.\nTerraform 모듈을 개발했습니다.\nGitLab CI로 빌드 자동화').length, 1);
+});

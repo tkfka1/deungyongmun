@@ -1,3 +1,4 @@
+import { extractText } from 'unpdf';
 import { expect, test } from './fixtures';
 
 test.describe('이력서 레이아웃', () => {
@@ -68,6 +69,44 @@ test.describe('이력서 레이아웃', () => {
       return paper.scrollWidth - paper.clientWidth;
     });
     expect(overflow).toBeLessThanOrEqual(1);
+  });
+
+  test('리포트에서 짧은 자격 목록이 다음 쪽으로 밀리지 않고 항목과 날짜가 모두 인쇄된다', async ({ app, page }) => {
+    const entries = Array.from({ length: 20 }, (_, index) => ({
+      id: `cert-${index}`,
+      title: `예시 자격 ${index + 1}호`,
+      period: `${2000 + index}.05`,
+      bullets: [],
+    }));
+    const created = await page.request.post('/api/editor/resumes', {
+      data: {
+        title: '자격 목록 인쇄',
+        data: {
+          version: 1,
+          template: 'report',
+          basics: { name: '예시 지원자', links: [] },
+          sections: [
+            {
+              id: 'work',
+              kind: 'experience',
+              title: '경력',
+              entries: [{ id: 'role', title: '예시 회사', bullets: [{ id: 'task', text: '제품을 설계했습니다.' }] }],
+            },
+            { id: 'certs', kind: 'certifications', title: '자격증', entries },
+          ],
+        },
+      },
+    });
+    await expect(created).toBeOK();
+    const { id } = await created.json();
+    await app.open(`#/resume/${id}`);
+    await expect(app.item('task')).toHaveCSS('word-break', 'keep-all');
+    const pdf = await page.request.get(`/api/resumes/${id}/pdf`);
+    await expect(pdf).toBeOK();
+    const { text } = await extractText(new Uint8Array(await pdf.body()));
+    expect(text).toHaveLength(1);
+    const pageText = text[0]!.replace(/\s/g, '');
+    for (const { title, period } of entries) expect(pageText).toContain(title.replace(/\s/g, '') + period);
   });
 
   test('접근성', async ({ app, page }) => {

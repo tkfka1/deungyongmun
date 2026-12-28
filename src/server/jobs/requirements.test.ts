@@ -184,3 +184,24 @@ test('공고에 덧붙인 검토 메모에서 필수 기술과 연차를 추출�
     assert.equal(scoreFit({ ...job, description }, sampleResume, now).requiredYears, null);
   }
 });
+
+test('지원할 때 낼 링크와 고용 형태를 직무 요건에서 빼고 실제 채용 업무와 기술 요건은 남긴다', () => {
+  const lines = postingLines(
+    '지원 요건\n정규직 채용 업무 경험\n계약직으로 시작하는 정규직 채용입니다. 지원 시 포트폴리오 또는 Git 링크가 필요합니다. Git 사용 경험 필수',
+  );
+  assert.deepEqual(
+    lines.map((l) => l.text),
+    ['정규직 채용 업무 경험', 'Git 사용 경험 필수'],
+  );
+});
+
+test('구체적인 도구를 사용한 기록을 상위 기술의 근거로 인용하며 역방향으로 추측하지 않는다', async () => {
+  const text = 'Terraform으로 EKS 클러스터를 구축했습니다.';
+  const source = { ...graph, items: [{ ...graph.items[0], detail: text }] };
+  const review = await reviewRequirements({ ...job, description: '필수 요건\nKubernetes와 IaC 운영\nKubernetes 자격증' }, null, source, now);
+  assert.equal(review.requirements[0].status, 'career');
+  assert.equal(review.requirements[0].evidence[0].excerpt, text);
+  assert.equal(review.requirements[1].status, 'review');
+  const specific = await reviewRequirements({ ...job, description: '필수 요건\nEKS 운영' }, null, graph, now);
+  assert.deepEqual(specific.requirements[0].missing, ['EKS']);
+});

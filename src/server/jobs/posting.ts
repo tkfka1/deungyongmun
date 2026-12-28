@@ -34,6 +34,8 @@ function heading(text: string): Section | undefined {
 
 // 공고의 실제 문장은 유지하고 채용 안내와 제출 지시만 비교 대상에서 제외한다.
 function instruction(text: string): boolean {
+  if (/(?:정규직|계약직|인턴)\s*채용(?:입니다|이다|합니다|한다)?[.。]?$/u.test(text) && !/경험|경력|역량|필수|우대|자격|담당/u.test(text)) return true;
+  if (/^지원\s*시\s/u.test(text) && /(?:포트폴리오|이력서|지원서|링크).*(?:필요|필수)/u.test(text) && !/경험|역량/u.test(text)) return true;
   if (/(?:이력서|포트폴리오|지원서|자기소개서).*(?:작성|제출|첨부|적어|보여|담아|포함|기재|알려)/.test(text)) return true;
   return (
     /^(?:(?:공식\s*)?채용\s*(?:안내|페이지|공고|문의|일정|사이트|절차|전형|링크)|서류\s*(?:전형|접수)|지원\s*(?:방법|하기|마감|기간)|https?:\/\/|.*(?:기재|제출|첨부)해\s*주세요)/i.test(
