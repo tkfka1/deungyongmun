@@ -352,3 +352,10 @@ test('일반 이력서 채팅과 초안은 수정한 경력 본문과 지정한 
     store.close();
   }
 });
+
+test('채팅에서 공고의 개인 검토 메모와 뒷부분은 모델에 보내지 않는다', () => {
+  const job = { company: '가상 기업', title: '검색 개발자', description: '문서 검색 개선\n지원 검토 메모\n\n면접 일정 조율 중' };
+  const input = buildPrompt({ resume: sampleResume, job, checked: [], history: [], message: '공고에 맞춰 검토' });
+  assert.match(input, /문서 검색 개선/);
+  assert.doesNotMatch(input, /검토 메모|일정 조율/);
+});

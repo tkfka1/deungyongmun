@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cleanDetail, draftNotes, plausibleRewrite } from './clean.js';
+import { cleanCareerItems, cleanDetail, draftNotes, plausibleRewrite } from './clean.js';
 
 test('공개할 업무와 기간을 보존하고 문장 끝 자료 출처와 인용 정보는 제외한다', () => {
   const work = '2020.03 ~ 2021.06\n메모리 누수 원인을 조사하고 데이터 출처를 검증했습니다. 응답 시간을 2초에서 1초로 줄였습니다.';
@@ -128,4 +128,48 @@ test('근거가 있는 첫 줄 뒤에 무관한 문장이나 면담 표지가 �
   assert.equal(plausibleRewrite(original, original), true);
   assert.equal(plausibleRewrite('변환 시간을 줄였습니다.\n성과 · 오류를 기록했습니다.', original), false);
   assert.equal(plausibleRewrite('변환 시간을 줄였습니다.\n입점 상품을 관리했습니다.', original), false);
+});
+
+test('근무 이력은 원문 기간의 구분자와 문장부호가 달라도 초안에 한 번만 표시한다', () => {
+  const job = {
+    id: 'example',
+    kind: 'experience' as const,
+    categoryId: 'experience',
+    categoryName: '경력',
+    name: '가상 연구소',
+    comment: '',
+  };
+  const role = '자료실 근무. 문서 검색 기능을 개발했습니다.';
+  const summary = (text: string) => draftNotes({ ...job, detail: cleanDetail(text) });
+  for (const range of ['2021.01 ~ 재직 중.', '2021/1 – 현재', '2021년 1월부터 현재까지.', '2021-01 ~ present,', '2021.01 재직중']) {
+    assert.deepEqual(summary(`${range} ${role}`), { period: '2021.01 ~ 현재', notes: [{ field: 'text', text: role }] }, range);
+  }
+  assert.deepEqual(summary(`2020.03 ~ 2021.02. ${role}`), { period: '2020.03 ~ 2021.02', notes: [{ field: 'text', text: role }] });
+  assert.deepEqual(summary('2020.03 ~ 2021.02.'), { period: '2020.03 ~ 2021.02', notes: [] });
+  const raw = { ...job, detail: '2021.01 ~ 재직 중. .NET 개발', period: { start: '2021-01', end: '', ongoing: true } };
+  assert.equal(cleanCareerItems([raw])[0].detail, '.NET 개발');
+  assert.equal(raw.detail, '2021.01 ~ 재직 중. .NET 개발');
+  const detail = '2020.03.15 발표한 연구 결과를 검토했습니다.';
+  const manual = draftNotes({ ...job, period: { start: '2020-03', end: '', ongoing: false }, detail });
+  assert.equal(manual.notes[0].text, detail);
+});
+
+test('증빙 확인용 문장만 제거하고 이력·학력과 실제 증명서 처리 업무를 보존한다', () => {
+  const detail = '자료실 근무. 재직증명서 기재 입사일 2021.02.05. PDF 변환 도구를 만들었습니다.';
+  assert.equal(cleanDetail(detail), '자료실 근무. PDF 변환 도구를 만들었습니다.');
+  assert.equal(cleanDetail('보조 연구원. 제출 PDF와 본인 확인 자료를 참고.'), '보조 연구원.');
+  assert.equal(cleanDetail('문서 목록을 정리했습니다. Notion 추천 사유에 기록됨.'), '문서 목록을 정리했습니다.');
+  assert.equal(cleanDetail('학사. 졸업일 2020.02.17. 졸업증명서와 성적증명서 확인.'), '학사. 졸업일 2020.02.17.');
+  for (const work of ['재직증명서 발급 시스템 개발', '졸업증명서 확인 절차를 자동화했습니다.', 'Notion 문서를 PDF로 변환했습니다.']) {
+    assert.equal(cleanDetail(work), work);
+  }
+});
+
+test('증빙 파일 설명은 제외하고 자격 취득과 시험 완료, 만료일을 구분한다', () => {
+  assert.equal(cleanDetail('2020.02.01 예시 연구회 자격취득 확인서.'), '2020.02.01 예시 연구회 자격 취득.');
+  assert.equal(cleanDetail('2022.01.05 예시원 시험 완료 인증서. 첨부 인증서의 완료일만 검증.'), '2022.01.05 예시원 시험 완료.');
+  assert.equal(cleanDetail('2023.03 공식 인증서 PDF. 첨부본에 표시된 만료일 2026.03.'), '2023.03 인증서. 만료일 2026.03.');
+  assert.equal(cleanDetail('2023.03.10 자격 증빙 PDF.'), '2023.03.10');
+  assert.equal(cleanDetail('2023.03 취득. 해당 자격의 갱신은 별도 증빙이 필요.'), '2023.03 취득.');
+  assert.equal(cleanDetail('2023.03 취득. 노션 자격증 표 기준. 첨부본에 표시된 만료일 2026.03.'), '2023.03 취득. 만료일 2026.03.');
 });

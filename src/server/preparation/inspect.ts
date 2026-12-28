@@ -121,7 +121,7 @@ export async function consult(
     }
     return [{ index, source, field: itemId ? 'body' : 'title', text: content }];
   });
-  const requirements = postingLines(cleanDetail(job.description)).slice(0, 40);
+  const requirements = postingLines(job.description, cleanDetail).slice(0, 40);
   const input = JSON.stringify({ document: DRAFT_NAMES[doc.kind], position: cleanDetail(job.title), requirements, sources, rows });
   if (!rows.length || input.length > 70000) throw new ReviewInputError();
   const result = await ai.complete({ ...options, system: prompt, prompt: input, timeoutMs: 90000 });

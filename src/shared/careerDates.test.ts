@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { CareerKind, SavedCareerItem } from './career.js';
-import { careerPeriod, employmentMonths, isCareerDate, periodLabel } from './careerDates.js';
+import { careerPeriod, employmentMonths, isCareerDate, periodLabel, renewal } from './careerDates.js';
 
 function item(detail: string, kind: CareerKind = 'experience'): SavedCareerItem {
   return { id: 'entry', name: '기록', categoryId: kind, categoryName: kind, kind, detail, comment: '' };
@@ -69,4 +69,12 @@ test('재직 월을 합칠 때 겹치는 달은 한 번만 세고 불확실한 �
   assert.equal(employmentMonths(entries, '2021-04-10'), 5);
   assert.equal(employmentMonths([item('2022.02 ~ 2022.10')], '2022-03-01'), 2);
   assert.equal(employmentMonths([], '2022-01-01'), 0);
+});
+
+test('만료일의 정밀도에 맞춰 마지막 날까지 표시하고 날짜가 없으면 상태를 단정하지 않는다', () => {
+  assert.equal(renewal('2024-02', '2024-02-29'), '90일 이내 만료');
+  assert.equal(renewal('2024-02', '2024-03-01'), '만료일 경과');
+  assert.equal(renewal('2024', '2024-12-31'), '90일 이내 만료');
+  assert.equal(renewal('2024', '2025-01-01'), '만료일 경과');
+  assert.equal(renewal('', '2024-12-31'), '');
 });

@@ -87,3 +87,12 @@ export function employmentMonths(items: SavedCareerItem[], today: string): numbe
   }
   return total;
 }
+
+export function renewal(end: string, today: string) {
+  if (!end) return '';
+  // 연도나 월까지만 아는 경우 그 기간의 마지막 날을 기준으로 확인을 안내한다.
+  const [year, month, day] = end.split('-').map(Number);
+  const last = day ? Date.parse(end) : Date.UTC(year!, month ?? 12, 0);
+  const days = (last - Date.parse(today)) / 86_400_000;
+  return days < 0 ? '만료일 경과' : days <= 90 ? '90일 이내 만료' : '';
+}

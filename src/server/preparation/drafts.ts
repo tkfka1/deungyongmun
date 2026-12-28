@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { cleanCareerGraph, cleanDetail, draftNotes, plausibleRewrite, type DraftNote } from './clean.js';
 import { z } from 'zod';
 import type { CareerGraph, SavedCareerItem, CareerKind } from '../../shared/career.js';
-import { careerPeriod } from '../../shared/careerDates.js';
+import { careerPeriod, renewal } from '../../shared/careerDates.js';
 import type { JobPosting } from '../../shared/job.js';
 import { DRAFT_NAMES, type DraftKind, type DocumentDraft, type EssayQuestion } from '../../shared/preparation.js';
 import type { Entry, Resume } from '../../shared/resume.js';
@@ -114,7 +114,7 @@ function keywords(text: string) {
 
 /** 같은 요건을 여러 번 기재한 공고도 한 번만 센다. 용어 사전 밖의 업무명이나 기술명도 비교한다. */
 function jobFocus(job: JobPosting) {
-  const lines = postingLines(cleanDetail(job.description)).slice(0, 80);
+  const lines = postingLines(job.description, cleanDetail).slice(0, 80);
   const weights = new Map<string, number>();
   const terms = matchingTerms([job.title, job.experience, ...lines.map((line) => line.text)].join('\n'), BASE_TERMS).filter((t) => !weak.has(t.name));
   function keys(text: string) {
@@ -166,9 +166,13 @@ function rank(graph: CareerGraph, focus: ReturnType<typeof jobFocus>, fallback: 
   }
   const filter = focus.hasCriteria && (!fallback || scores.size > 0);
   const ranked = graph.items.filter(({ kind, id }) => !filter || kind === 'education' || kind === 'certifications' || scores.has(id) || connected.has(id));
+  const matched = scores.size > 0;
+  for (const item of ranked) {
+    if (item.kind === 'certifications') scores.set(item.id, focus.score(item.name));
+  }
   const relevance = (item: SavedCareerItem) => scores.get(item.id) ?? 0;
   ranked.sort((a, b) => relevance(b) - relevance(a) || dateOf(b).localeCompare(dateOf(a)) || a.name.localeCompare(b.name));
-  return { ranked, matched: scores.size > 0 };
+  return { ranked, matched };
 }
 function pick(items: SavedCareerItem[], kind: DraftKind) {
   return Object.entries(groups[kind]).flatMap(([key, count]) => {
@@ -221,9 +225,20 @@ export function makeDrafts(job: JobPosting, input: z.infer<typeof draftRequest>,
   if (fallback) warnings.push('내 경력이 비어 있어 최근 일반 이력서의 내용을 사용했습니다.');
   if (!matched) warnings.push('공고 요건과 직접 일치하는 경력이나 프로젝트를 찾지 못했습니다. 지원 직무와 관련된 기록을 확인해 주세요.');
   if (!basics.name) warnings.push('이름이 비어 있습니다. 제출 전에 기본 정보를 입력해 주세요.');
+  const now = new Date();
+  const today = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const eligible = ranked.filter((item) => item.kind !== 'certifications' || renewal(careerPeriod(item)?.end ?? '', today) !== '만료일 경과');
+  if (input.kinds.includes('resume') && eligible.length < ranked.length) {
+    warnings.push(
+      `기록된 만료일이 지난 자격 ${ranked.length - eligible.length}건은 이력서 초안에서 제외했습니다. 갱신한 자격은 내 경력에서 날짜를 수정하세요.`,
+    );
+  }
   const bundles: DraftBundle[] = [];
   for (const kind of input.kinds) {
-    let items = pick(ranked, kind);
+    let items = pick(eligible, kind);
+    if (kind === 'resume' && items.some((item) => item.kind === 'certifications' && renewal(careerPeriod(item)?.end ?? '', today) === '90일 이내 만료')) {
+      warnings.push('90일 안에 만료되는 자격이 있습니다. 제출 전에 내 경력에서 갱신 여부를 확인하세요.');
+    }
     if (!items.length && kind === 'portfolio') items = ranked.filter((i) => i.kind === 'experience').slice(0, 4);
 
     if (!items.length) {
@@ -380,7 +395,7 @@ export async function rewrite(ctx: AppContext, job: JobPosting, input: z.infer<t
   const groups = bundles.map(rewriteRows);
   const rows = groups.flat();
   if (!rows.length) return '다듬을 경력 설명이 없어 기록 원문을 사용했습니다.';
-  const description = postingLines(cleanDetail(job.description))
+  const description = postingLines(job.description, cleanDetail)
     .map(({ kind, text }) => `[${kind}] ${text}`)
     .join('\n')
     .slice(0, 6000);

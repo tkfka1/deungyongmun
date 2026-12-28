@@ -176,3 +176,11 @@ test('AWS 사용 경험만으로 자격증 보유를 판단하지 않는다', as
     ['career', 'career'],
   );
 });
+
+test('공고에 덧붙인 검토 메모에서 필수 기술과 연차를 추출하지 않는다', () => {
+  for (const label of ['지원 검토 메모', '### 지원 메모 (개인용)', '[공고 검토 노트]']) {
+    const description = `주요 업무\n메모 서비스 개발\n${label}\n\n필수 요건\nKubernetes 경력 10년 이상`;
+    assert.deepEqual(postingLines(description), [{ kind: 'responsibility', text: '메모 서비스 개발' }]);
+    assert.equal(scoreFit({ ...job, description }, sampleResume, now).requiredYears, null);
+  }
+});

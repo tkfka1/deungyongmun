@@ -130,12 +130,27 @@
   color: var(--dym-gold);
 }
 .dym-content-review__findings {
-  padding-inline-start: var(--hk-space-5);
   margin: 0;
+  padding: 0;
+  list-style: none;
 }
-.dym-content-review__findings li {
+.dym-content-review__findings > li {
   padding-block: var(--hk-space-3);
   border-block-start: 1px solid var(--hk-color-border-default);
+}
+.dym-content-review__locations {
+  margin: 0;
+  padding-inline-start: var(--hk-space-5);
+}
+.dym-content-review__locations > li {
+  margin-block-start: var(--hk-space-2);
+}
+.dym-content-review__locations .hk-cluster {
+  gap: var(--hk-space-1) var(--hk-space-2);
+}
+.dym-content-review__locations .hk-label {
+  min-inline-size: 0;
+  flex: 1 1 8rem;
 }
 .dym-content-review__findings blockquote {
   padding-inline-start: var(--hk-space-3);

@@ -1,4 +1,5 @@
 // 수정 제안: 프롬프트 만들기, 응답 해석, 사실 검증.
+import { postingBody } from '../jobs/posting.js';
 import type { Coverage } from '../../shared/coverage.js';
 import type { JobPosting } from '../../shared/job.js';
 import { collectItems, type Resume } from '../../shared/resume.js';
@@ -133,7 +134,7 @@ export function buildPrompt(args: {
   if (args.sourceMaterial) parts.push(`<source_material>\n${neutralize(args.sourceMaterial)}\n</source_material>`);
   if (args.job) {
     parts.push(
-      `<job>\n회사: ${neutralize(args.job.company)}\n포지션: ${neutralize(args.job.title)}\n\n${neutralize(args.job.description).slice(0, 12000)}\n</job>`,
+      `<job>\n회사: ${neutralize(args.job.company)}\n포지션: ${neutralize(args.job.title)}\n\n${neutralize(postingBody(args.job.description)).slice(0, 12000)}\n</job>`,
     );
   } else {
     parts.push('<job>\n(선택한 공고 없음. 이 문서 유형과 사용자 요청에 맞춰 작성한다.)\n</job>');

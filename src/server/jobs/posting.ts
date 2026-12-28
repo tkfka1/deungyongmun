@@ -42,10 +42,18 @@ function instruction(text: string): boolean {
   );
 }
 
-export function postingLines(description: string): PostingLine[] {
+// 공고 아래에 따로 붙인 개인 검토 기록은 채용 요건과 AI 입력에서 제외한다.
+export function postingBody(description: string) {
+  const marker = /^[\t #>*•[【_-]*(?:지원|공고)[\t ]*(?:검토[\t ]*)?(?:메모|노트)(?=[\t :：\]】(（*]|$)/mu;
+  const start = description.search(marker);
+  return start < 0 ? description : description.slice(0, start).trimEnd();
+}
+
+export function postingLines(description: string, prepare?: (text: string) => string): PostingLine[] {
+  const body = postingBody(description);
   let section: Section = 'other';
   const result: PostingLine[] = [];
-  for (const raw of description.split(/\r?\n|[•▪●]|(?<=[.!?])\s+/u)) {
+  for (const raw of (prepare ? prepare(body) : body).split(/\r?\n|[•▪●]|(?<=[.!?])\s+/u)) {
     let text = raw.replace(/^(?:[\s#>*·-]|\d+[.)]\s)+/u, '').trim();
     if (!text || /^\d+[.)]$/.test(text)) continue;
     const parts = text.match(/^([^:：\]】]{1,60})[:：\]】]\s*(.*)$/u);

@@ -14,6 +14,23 @@ interface Props {
   onLocate?: (finding: ReviewFinding) => void;
 }
 
+function groupFindings(findings: ReviewFinding[]) {
+  const groups = new Map<string, { reason: string; suggestion: string; locations: ReviewFinding[] }>();
+  for (const finding of findings) {
+    const { reason, suggestion } = finding;
+    const key = JSON.stringify([reason, suggestion]);
+    const group = groups.get(key);
+    if (group) group.locations.push(finding);
+    else groups.set(key, { reason, suggestion, locations: [finding] });
+  }
+  let start = 1;
+  return [...groups].map(([key, group]) => {
+    const numbered = { ...group, key, start };
+    start += group.locations.length;
+    return numbered;
+  });
+}
+
 export function ContentReviewPanel({ review, ai = false, onLocate }: Props) {
   const title = useId();
   const origin = review.source === 'submission' ? '제출용 PDF에서 읽은 본문' : review.source === 'editor' ? '편집본의 제목과 본문' : '초안의 제목과 본문';
@@ -43,33 +60,45 @@ export function ContentReviewPanel({ review, ai = false, onLocate }: Props) {
                   {viewpoints[key]} · 제안 없음
                 </p>
               );
+            const groups = groupFindings(findings);
             return (
               <details key={key}>
                 <summary>
-                  {viewpoints[key]} · {findings.length}건
+                  {viewpoints[key]} · {groups.length}건{groups.length < findings.length && ` · ${findings.length}곳`}
                 </summary>
-                <ol className="dym-content-review__findings">
-                  {findings.map((f) => {
-                    const where = `${f.page ? `${f.page}쪽 · ` : ''}${f.location}`;
-                    return (
-                      <li key={`${f.code}-${where}-${f.itemId ?? f.entryId}-${f.reason}`}>
-                        <div className="hk-stack hk-gap-1">
-                          <div className="hk-cluster">
-                            <strong className="hk-label">{where}</strong>
-                            {onLocate && (f.itemId || f.entryId) && (
-                              <button className="hk-btn hk-btn--sm" type="button" aria-label={`${where} 수정 위치로 이동`} onClick={() => onLocate(f)}>
-                                수정 위치로 이동
-                              </button>
-                            )}
-                          </div>
-                          {f.excerpt && <blockquote className="hk-text-muted">{f.excerpt}</blockquote>}
-                          <p>{f.reason}</p>
-                          <p>{f.suggestion}</p>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ol>
+                <ul className="dym-content-review__findings">
+                  {groups.map(({ key, reason, suggestion, locations, start }) => (
+                    <li key={key}>
+                      <div className="hk-stack hk-gap-1">
+                        <strong>{reason}</strong>
+                        <p>{suggestion}</p>
+                      </div>
+                      <ol start={start} className="dym-content-review__locations">
+                        {locations.map((f, index) => {
+                          const where = `${f.page ? `${f.page}쪽 · ` : ''}${f.location}`;
+                          return (
+                            <li key={JSON.stringify([f.code, f.itemId ?? f.entryId, where, f.excerpt])}>
+                              <div className="hk-cluster">
+                                <strong className="hk-label">{where}</strong>
+                                {onLocate && (f.itemId || f.entryId) && (
+                                  <button
+                                    className="hk-btn hk-btn--sm"
+                                    type="button"
+                                    aria-label={`${start + index}번 · ${where} 수정 위치로 이동`}
+                                    onClick={() => onLocate(f)}
+                                  >
+                                    수정 위치로 이동
+                                  </button>
+                                )}
+                              </div>
+                              {f.excerpt && <blockquote className="hk-text-muted">{f.excerpt}</blockquote>}
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    </li>
+                  ))}
+                </ul>
               </details>
             );
           })}

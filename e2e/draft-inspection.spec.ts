@@ -93,3 +93,26 @@ test('내 기록으로 만든 초안을 다시 열어도 모델을 골라 검토
   await expect(title).toHaveValue('배포 알림 자동화');
   await expect(panel.getByRole('button', { name: '임시 저장', exact: true })).toBeDisabled();
 });
+
+test('여러 문장의 같은 조언은 한 번만 보여 주고 각 수정 위치는 구분한다', async ({ page, app }) => {
+  await page.setViewportSize({ width: 390, height: 830 });
+  for (const name of ['주문 검색', '상품 검색']) {
+    await expect(
+      await page.request.post('/api/career/items', { data: { categoryId: 'projects', name, detail: `${name} 기능을 개발했습니다.`, comment: '' } }),
+    ).toBeOK();
+  }
+  const job = await (await page.request.post('/api/jobs', { data: { company: '가상 기업', title: '검색', description: '검색 기능 개발' } })).json();
+  await app.open(`#/jobs/${job.id}`);
+  const panel = page.getByRole('region', { name: '지원 서류', exact: true });
+  for (const name of ['서류 준비', '초안 만들기', '본문 검토']) await panel.getByRole('button', { name, exact: true }).click();
+  const review = panel.getByRole('region', { name: '서류 내용 검토' });
+  const group = review.locator('summary').filter({ hasText: '현업 담당자' });
+  await expect(group).toContainText('1건 · 2곳');
+  await group.click();
+  await expect(review.getByText(/실행한 작업은 보이지만/)).toHaveCount(1);
+  const links = review.getByRole('button', { name: /수정 위치로 이동/ });
+  await expect(links).toHaveCount(2);
+  await links.nth(1).click();
+  await expect(panel.getByRole('textbox', { name: /검색 문장 1/ }).nth(1)).toBeFocused();
+  await expect.poll(() => app.dialog.evaluate((d) => d.scrollWidth - d.clientWidth)).toBeLessThan(2);
+});

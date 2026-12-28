@@ -94,7 +94,8 @@ function setup(t: TestContext, reply?: (row: Row) => { title?: string; text: str
 }
 
 test('AI는 요청 시에만 호출하고 개인정보와 타 항목의 수치를 제외한다', async (t) => {
-  const { store, post, preview, calls, changes, add } = setup(t);
+  const { store, post, preview, calls, changes, add, repo, id } = setup(t);
+  repo.update(id, { description: '배포 자동화\n지원 검토 메모\n\n면접 예상 질문과 희망 연봉' });
   assert.equal((await post('preview', { kinds: ['resume'] })).status, 422);
   add();
   const kinds = ['resume', 'career', 'portfolio'];
@@ -108,7 +109,7 @@ test('AI는 요청 시에만 호출하고 개인정보와 타 항목의 수치�
   const ai = await preview({ kinds, providerId: 'test', model: 'example' });
   assert.equal(calls[0].model, 'example');
   assert.equal(calls[0].providerId, 'test');
-  assert.doesNotMatch(calls[0].prompt, /개인 연락처|검토 파일/);
+  assert.doesNotMatch(calls[0].prompt, /개인 연락처|검토 파일|면접 예상 질문|희망 연봉/);
   assert.match(JSON.stringify(ai.documents[0]), /배포 자동화로 8분으로/);
   assert.doesNotMatch(JSON.stringify(ai.documents), /8초/);
   assert.deepEqual(changes, []);
@@ -366,4 +367,31 @@ test('초안 요청을 취소하면 뒤의 프로젝트는 보내지 않는다',
   });
   await post('preview', { kinds: ['resume', 'career', 'portfolio', 'essay'], providerId: 'test' }, controller.signal);
   assert.equal(mock.mock.callCount(), 1);
+});
+
+test('공고에 명시한 자격을 먼저 고르고 기록된 만료일이 지난 자격은 초안에서만 제외한다', async (t) => {
+  const { store, preview, repo, id, add } = setup(t);
+  add();
+  repo.update(id, { description: '필수 요건\n배포 자동화\n가상기술사 보유' });
+  careerGraph(`${store.path}.career.lbug`, (c) => {
+    const cert = (name: string, start: string, end = '') =>
+      saveItem(c, undefined, {
+        categoryId: 'certifications',
+        name,
+        detail: '',
+        comment: '',
+        period: { start, end, ongoing: false },
+      });
+    cert('가상기술사', '2004');
+    cert('가상기술사 실습', '2021-01', '2022-02');
+    for (let n = 0; n < 7; n++) cert(`다른 자격 ${n}`, '2021-03');
+    saveItem(c, undefined, { categoryId: 'certifications', name: '과거 자격', detail: '2020.04 취득. 만료일 2021.04.', comment: '' });
+  });
+  const result = await preview({ kinds: ['resume'] });
+  const entries = result.documents[0].data.sections.find((section) => section.kind === 'certifications')!.entries;
+  assert.equal(entries[0].title, '가상기술사');
+  assert.equal(entries.length, 6);
+  assert.doesNotMatch(JSON.stringify(result.documents), /가상기술사 실습|과거 자격/);
+  assert.match(result.warnings.join(' '), /만료일이 지난 자격 2건/);
+  assert.doesNotMatch((await preview({ kinds: ['career'] })).warnings.join(' '), /만료일/);
 });
