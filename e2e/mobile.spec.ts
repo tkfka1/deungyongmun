@@ -11,8 +11,8 @@ test.describe('모바일', () => {
     await expect(page.locator('h1')).toHaveText('포트폴리오');
     await app.nav('공고');
     await expect(page.locator('h1')).toHaveText('공고');
-    await app.nav('지원 현황');
-    await expect(page.locator('h1')).toHaveText('지원 현황');
+    await app.nav('지원 공고');
+    await expect(page.locator('h1')).toHaveText('지원 공고');
     await app.nav('이력서');
     await expect(page.locator('h1')).toHaveText('이력서 목록');
   });
@@ -86,6 +86,41 @@ test.describe('모바일', () => {
     const dialog = page.getByRole('dialog', { name: '긴 회사명 테스트 플랫폼 인프라 운영 팀' });
     expect(await dialog.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
     await app.expectAccessible();
+  });
+
+  test('공고 목록에서 바로 지원하고 긴 공고명의 버전 두 개를 작은 화면에서도 비교한다', async ({ app, page, request }) => {
+    await page.setViewportSize({ width: 320, height: 760 });
+    const company = '가상상점';
+    const title = 'PlatformEngineering'.repeat(4);
+    const result = await request.post('/api/jobs', { data: { company, title, description: '플랫폼 운영' } });
+    await expect(result).toBeOK();
+    const { id } = await result.json();
+    await app.addGeneralResume();
+    for (const resume of await (await request.get('/api/resumes')).json()) {
+      await expect(await request.put(`/api/jobs/${id}/documents/${resume.id}`, { data: {} })).toBeOK();
+    }
+
+    await app.open('#/home');
+    const board = page.getByRole('list', { name: '공고 목록' });
+    const apply = board.getByRole('button', { name: `${company} ${title} 지원`, exact: true });
+    await apply.click();
+    const saved = board.getByRole('link', { name: `${company} ${title} 지원 공고 보기`, exact: true });
+    await expect(saved).toBeVisible();
+    await page.reload();
+    await expect(saved).toBeVisible();
+    await expect(apply).toHaveCount(0);
+    await saved.click();
+    const preview = page.getByRole('region', { name: '편집본 미리보기' });
+    await page.getByRole('button', { name: '이전 버전과 비교' }).click();
+    await expect(preview.filter({ hasText: '김예시' })).toHaveCount(1);
+    await expect(preview.filter({ hasText: '테스트 지원자' })).toHaveCount(1);
+    await app.expectAccessible();
+    const width = () => page.evaluate(() => document.documentElement.scrollWidth);
+    expect(await width()).toBeLessThanOrEqual(320);
+    await page.getByRole('link', { name: '지원 공고 목록' }).click();
+    await expect(page.getByRole('listitem').filter({ hasText: company })).toContainText('v2');
+    await app.expectAccessible();
+    expect(await width()).toBeLessThanOrEqual(320);
   });
 
   for (const hash of PAGES) {

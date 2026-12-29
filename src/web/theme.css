@@ -230,7 +230,13 @@ body {
     justify-content: center;
     inline-size: 2.625rem;
   }
-  .dym-header-tools a span:not(.dym-header-label) {
+  .dym-topbar .dym-header-tools a.dym-tracker-nav {
+    inline-size: auto;
+    padding-inline: var(--hk-space-2);
+    white-space: nowrap;
+  }
+  .dym-header-tools .dym-tracker-nav .hk-icon,
+  .dym-header-tools a .dym-topnav__count {
     display: none;
   }
   .dym-header-label {
@@ -977,9 +983,6 @@ body {
   text-align: start;
   font: inherit;
   cursor: pointer;
-}
-.dym-tracker > .dym-page {
-  padding-block-end: 1rem;
 }
 
 /* 화면을 열 때 읽기 위치를 옮기려고 제목에 포커스한다. 키보드 포커스가 아니므로 테두리는 그리지 않는다. */

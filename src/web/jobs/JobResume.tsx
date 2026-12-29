@@ -75,7 +75,7 @@ function PdfPage({ pdf, page, reading, onToggle }: { pdf: PDFDocumentProxy; page
   );
 }
 
-function Preview({ path, submission }: { path: string; submission: boolean }) {
+export function ResumePreview({ path, pdfPath }: { path: string; pdfPath?: string }) {
   const [data, setData] = useState<Resume>();
   const [pdf, setPdf] = useState<PDFDocumentProxy>();
   const [error, setError] = useState(false);
@@ -87,12 +87,12 @@ function Preview({ path, submission }: { path: string; submission: boolean }) {
     const { signal } = ctrl;
     let file: PDFDocumentProxy | undefined;
     async function load() {
-      if (!submission) {
+      if (!pdfPath) {
         const record = await request<ResumeDetails>(path, { signal });
         if (!signal.aborted) setData(record.data);
         return;
       }
-      const response = await fetch(`${path}/submission-pdf`, { signal });
+      const response = await fetch(pdfPath, { signal });
       if (!response.ok || !response.headers.get('content-type')?.startsWith('application/pdf')) throw new Error();
       const bytes = new Uint8Array(await response.arrayBuffer());
       const { getDocumentProxy } = await import('unpdf');
@@ -108,7 +108,7 @@ function Preview({ path, submission }: { path: string; submission: boolean }) {
       ctrl.abort();
       void file?.loadingTask.destroy().catch(() => {});
     };
-  }, [path, submission, error]);
+  }, [path, pdfPath, error]);
 
   if (error)
     return (
@@ -222,7 +222,11 @@ export function JobResume({ job, busy, resumeId, onCreate, onOpen, onDocuments }
               </a>
             </div>
           </div>
-          <Preview key={JSON.stringify([resume.id, resume.updatedAt, resume.hasSubmissionPdf])} path={path} submission={resume.hasSubmissionPdf} />
+          <ResumePreview
+            key={JSON.stringify([resume.id, resume.updatedAt, resume.hasSubmissionPdf])}
+            path={path}
+            pdfPath={resume.hasSubmissionPdf ? `${path}/submission-pdf` : undefined}
+          />
         </>
       ) : (
         <div className="dym-job-resume__row">

@@ -31,11 +31,12 @@ interface Props {
   /** undefined: 다른 화면이 보이는 중 (상태만 유지), null: 목록, 'import': 가져오기, 그 밖: 편집할 이력서 id */
   sub: string | null | undefined;
   jobId?: string;
+  applicationId?: string;
   /** 머리글 경로에 보일 이름 */
   onTitle: (title: string | null) => void;
 }
 
-export function ProfileView({ sub, jobId, onTitle }: Props) {
+export function ProfileView({ sub, jobId, applicationId, onTitle }: Props) {
   const dialogs = useDialogs();
   const [list, setList] = useState<ResumeSummary[]>([]);
   const [types, setTypes] = useState<string[]>([RESUME_TYPE]);
@@ -489,9 +490,15 @@ export function ProfileView({ sub, jobId, onTitle }: Props) {
               </p>
             </div>
             <div className="hk-page-header__actions">
-              <a className="hk-btn" href={href('resume', 'list')}>
-                이력서 목록
-              </a>
+              {applicationId ? (
+                <button type="button" className="hk-btn" onClick={() => void guarded(() => go('tracker', applicationId))}>
+                  <Icon name="chevron-left" small /> 지원 공고로 돌아가기
+                </button>
+              ) : (
+                <a className="hk-btn" href={href('resume', 'list')}>
+                  이력서 목록
+                </a>
+              )}
               {selected && draft && (
                 <a className="hk-btn" href={href('resume', selected, jobId)}>
                   다듬기

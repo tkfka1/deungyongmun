@@ -170,7 +170,7 @@ export function ProfileGate({ state, onEntered, onChanged }: { state: ProfilesSt
     const p = editing.profile;
     const ok = await dialogs.confirm({
       title: `「${p.name}」 프로필을 삭제할까요?`,
-      body: '이 프로필의 이력서, 공고, 지원 현황, AI 대화가 모두 지워집니다. 삭제한 뒤에는 되돌릴 수 없습니다.',
+      body: '이 프로필의 이력서와 버전 기록, 공고, 지원 기록, AI 대화가 모두 지워집니다. 삭제한 뒤에는 되돌릴 수 없습니다.',
       action: '프로필 삭제',
       danger: true,
     });
@@ -266,7 +266,7 @@ export function ProfileGate({ state, onEntered, onChanged }: { state: ProfilesSt
         </div>
         {editing?.mode === 'copy' ? (
           <p className="hk-text-ui hk-text-muted">
-            「{editing.profile.name}」의 이력서, 경력 기록, 공고, 지원 현황과 AI 작업 내역을 복사합니다. 잠긴 프로필은 같은 PIN을 사용합니다.
+            「{editing.profile.name}」의 이력서와 버전 기록, 경력, 공고, 지원 기록과 AI 작업 내역을 복사합니다. 잠긴 프로필은 같은 PIN을 사용합니다.
           </p>
         ) : (
           <>

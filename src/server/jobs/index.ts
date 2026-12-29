@@ -9,6 +9,7 @@ import type { AppContext, FeatureModule } from '../context.js';
 import { cleanCareerGraph } from '../preparation/clean.js';
 import { savedProfile, starterResume } from '../onboarding/index.js';
 import { emptyResume } from '../profile/importer.js';
+import { registerApplicationVersions } from './applicationVersions.js';
 import { registerInsights } from './insights.js';
 import { reviewRequirements } from './requirements.js';
 import { recommendCareer } from './career.js';
@@ -175,7 +176,7 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
           const job = repo.get(body.jobId);
           if (!job) return c.json({ error: '공고를 찾을 수 없습니다.' }, 404);
           const existing = repo.findApplicationByJob(job.id);
-          if (existing) return c.json({ error: '이미 지원 현황에 있는 공고입니다.', application: existing }, 409);
+          if (existing) return c.json({ error: '이미 지원 공고에 추가했습니다.', application: existing }, 409);
           jobId = job.id;
           company ||= job.company;
           title ||= job.title;
@@ -216,6 +217,7 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
         return c.body(null, 204);
       });
 
+      registerApplicationVersions(apps, ctx, repo);
       app.route('/applications', apps);
 
       // ---- 공고 ----

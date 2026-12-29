@@ -10,6 +10,7 @@ export interface Route {
   /** 화면 안의 하위 주소 (예: 공고 id) */
   sub: string | null;
   jobId?: string;
+  applicationId?: string;
 }
 
 export function parseRoute(hash: string): Route {
@@ -21,16 +22,27 @@ export function parseRoute(hash: string): Route {
     if (sub === 'career') return { page, sub: null };
     return { page: 'resume', sub: sub === 'import' ? sub : `edit/${sub}` };
   }
-  const jobId = page === 'resume' && sub ? new URLSearchParams(query).get('job') : null;
-  return jobId ? { page, sub, jobId } : { page, sub };
+  const route: Route = { page, sub };
+  if (page === 'resume' && sub) {
+    const params = new URLSearchParams(query);
+    const jobId = params.get('job');
+    const applicationId = params.get('application');
+    if (jobId) route.jobId = jobId;
+    if (applicationId && sub.startsWith('edit/')) route.applicationId = applicationId;
+  }
+  return route;
 }
 
-export function href(page: Page, sub?: string | null, jobId?: string | null) {
+export function href(page: Page, sub?: string | null, jobId?: string | null, applicationId?: string) {
   const path =
     page === 'resume' && sub?.startsWith('edit/')
       ? `#/resume/edit/${encodeURIComponent(sub.slice(5))}`
       : `#/${page}${sub ? `/${encodeURIComponent(sub)}` : ''}`;
-  return page === 'resume' && sub && jobId ? `${path}?job=${encodeURIComponent(jobId)}` : path;
+  if (page !== 'resume' || !sub) return path;
+  const params = new URLSearchParams();
+  if (jobId) params.set('job', jobId);
+  if (applicationId) params.set('application', applicationId);
+  return params.size ? `${path}?${params}` : path;
 }
 
 export function go(page: Page, sub?: string | null, { replace = false, jobId }: { replace?: boolean; jobId?: string } = {}) {

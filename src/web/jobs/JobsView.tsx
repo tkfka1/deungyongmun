@@ -5,7 +5,7 @@ import { useDialogs } from '../ui/dialogs';
 import { FormDialog } from '../ui/FormDialog';
 import { Icon } from '../ui/Icon';
 import { toast, withHk } from '../ui/hk';
-import { Home, FitLabel, useInsights } from '../Home';
+import { Home, FitLabel, useInsights, APPLY_HINT } from '../Home';
 import type { ProviderView } from '../aiApi';
 import { JobResume } from './JobResume';
 import type { DraftPreview } from '../../shared/preparation';
@@ -172,6 +172,7 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
   }, [selectedId]);
 
   const showing = detail && detail.id === selectedId ? detail : null;
+  const applicationId = showing?.application?.id;
   const insight = showing ? insights.data?.get(showing.id) : undefined;
   const showingId = showing?.id;
   const originalDraft = jobDraft(showing ?? undefined);
@@ -408,16 +409,27 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
     );
   }
 
-  function addToTracker() {
-    if (!showing || showing.application) return;
+  function addToTracker(jobId: string) {
+    if (busy || (showing?.id === jobId && showing.application)) return;
+    if (showing) setDetailError(null);
     void run(
-      'apply',
+      `apply:${jobId}`,
       async () => {
-        const application = await jobsApi.addApplication({ jobId: showing.id });
-        setDetail((current) => (current?.id === showing.id ? { ...current, application } : current));
-        toast('지원 현황에 넣었습니다.');
+        let notice = '지원 공고에 추가했습니다.';
+        const application = await jobsApi.addApplication({ jobId }).catch(async (err) => {
+          // 다른 탭에서 이미 추가했다면 기존 지원 기록을 연다.
+          if (!(err instanceof JobsApiError) || err.status !== 409) throw err;
+          const existing = (await jobsApi.get(jobId)).application;
+          if (!existing) throw err;
+          notice = '이미 지원 공고 목록에 있습니다.';
+          return existing;
+        });
+        setDetail((current) => (current?.id === jobId ? { ...current, application, status: current.status === 'new' ? 'saved' : current.status } : current));
+        setJobs((rows) => rows?.map((row) => (row.id === jobId ? { ...row, applicationId: application.id } : row)) ?? null);
+        setListTick((n) => n + 1);
+        toast(notice);
       },
-      setDetailError,
+      showing ? setDetailError : setError,
     );
   }
 
@@ -562,7 +574,16 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
           )}
         </div>
       ) : (
-        <Home jobs={jobs} insights={insights} providers={providers} inProgress={inProgress} selectedId={selectedId} byFit={sort === 'fit'} />
+        <Home
+          jobs={jobs}
+          insights={insights}
+          providers={providers}
+          inProgress={inProgress}
+          selectedId={selectedId}
+          byFit={sort === 'fit'}
+          applyingId={busy?.startsWith('apply:') ? busy.slice(6) : null}
+          onApply={addToTracker}
+        />
       )}
 
       <dialog
@@ -617,9 +638,30 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
                 >
                   <Icon name={showing.status === 'saved' ? 'check' : 'plus'} small /> {showing.status === 'saved' ? '저장 해제' : '저장'}
                 </button>
-                <button className="hk-btn hk-btn--ghost" type="button" disabled={!!showing.application || busy !== null} onClick={addToTracker}>
-                  {showing.application ? '지원 현황에 있음' : '지원 현황에 추가'}
-                </button>
+                {applicationId ? (
+                  <a
+                    className="hk-btn"
+                    href={href('tracker', applicationId)}
+                    onClick={async (event) => {
+                      if (!edits.length || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+                      event.preventDefault();
+                      if (await confirmDiscard(false)) go('tracker', applicationId);
+                    }}
+                  >
+                    지원 공고 보기 <Icon name="chevron-right" small />
+                  </a>
+                ) : (
+                  <button
+                    className="hk-btn hk-btn--primary"
+                    type="button"
+                    aria-describedby="job-apply-hint"
+                    aria-busy={busy === `apply:${showing.id}` || undefined}
+                    disabled={busy !== null}
+                    onClick={() => addToTracker(showing.id)}
+                  >
+                    지원
+                  </button>
+                )}
                 <button
                   className="hk-btn hk-btn--icon hk-btn--ghost"
                   type="button"
@@ -641,6 +683,11 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
                   </button>
                 </div>
               </div>
+              {!applicationId && (
+                <span id="job-apply-hint" className="hk-text-ui hk-text-muted">
+                  {APPLY_HINT}
+                </span>
+              )}
             </div>
             <div className="dym-modal__body">
               {detailError && !editDraft && (

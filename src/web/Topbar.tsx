@@ -1,4 +1,4 @@
-// 모바일에서는 주 메뉴를 하단에, 보관함과 지원 현황을 상단에 둔다.
+// 모바일에서는 주 메뉴를 하단에, 보관함과 지원 공고를 상단에 둔다.
 import { useEffect, useRef } from 'react';
 import { initial, type Profile } from './profilesApi';
 import { Icon, type IconName } from './ui/Icon';
@@ -71,9 +71,9 @@ export function Topbar({
                 </span>
               )}
             </a>
-            <a href={href('tracker')} aria-label="지원 현황" aria-current={page === 'tracker' ? 'page' : undefined}>
+            <a href={href('tracker')} className="dym-tracker-nav" aria-current={page === 'tracker' ? 'page' : undefined}>
               <Icon name="chart" small />
-              <span>지원 현황</span>
+              <span>지원 공고</span>
             </a>
           </nav>
           <a className="hk-btn hk-btn--icon" href={href('settings')} aria-label="설정" data-hk-tooltip="">

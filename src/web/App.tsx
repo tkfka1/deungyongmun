@@ -21,7 +21,7 @@ const TITLES: Record<Page, string> = {
   home: '공고',
   resume: '이력서',
   jobs: '공고',
-  tracker: '지원 현황',
+  tracker: '지원 공고',
   profile: '포트폴리오',
   settings: '설정',
   welcome: '처음 설정',
@@ -210,10 +210,10 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
         />
       )}
 
-      {route.page === 'tracker' && <TrackerView />}
+      {route.page === 'tracker' && <TrackerView selectedId={route.sub} />}
 
       {/* 편집 중인 내용이 화면 이동으로 사라지지 않도록 항상 띄워 두고 숨긴다. */}
-      <ProfileView sub={resumeEditorSub} jobId={route.jobId} onTitle={() => undefined} />
+      <ProfileView sub={resumeEditorSub} jobId={route.jobId} applicationId={route.applicationId} onTitle={() => undefined} />
       {route.page === 'profile' && <CareerNotes />}
 
       {route.page === 'settings' && (

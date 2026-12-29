@@ -257,19 +257,19 @@ test.describe('공고', () => {
   });
 });
 
-test.describe('지원 현황', () => {
+test.describe('지원 공고', () => {
   test('공고에서 추가하고 단계를 바꾼다', async ({ app, page }) => {
     await app.open('#/jobs');
     await addJob(app);
-    await page.getByRole('button', { name: '지원 현황에 추가' }).click();
-    await app.toast('지원 현황에 넣었습니다.');
-    await expect(page.getByRole('button', { name: '지원 현황에 있음' })).toBeDisabled();
+    await app.dialog.getByRole('button', { name: '지원', exact: true }).click();
+    await app.toast('지원 공고에 추가했습니다.');
+    await expect(app.dialog.getByRole('link', { name: '지원 공고 보기' })).toHaveAttribute('href', /^#\/tracker\/[\w-]+$/);
+    await expect(app.dialog.getByRole('button', { name: '지원', exact: true })).toHaveCount(0);
 
     await closeModal(app);
-    await app.nav('지원 현황');
-    const row = page.getByRole('button', { name: '예시페이 지원 기록 편집' });
-    await expect(row.locator('.hk-badge')).toHaveText('지원 예정');
-    await expect(page.getByRole('region', { name: '지원 예정 1' })).toBeVisible();
+    await app.nav('지원 공고');
+    const row = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: /예시페이.*백엔드 개발자/ }) });
+    await expect(row.getByText('지원 예정', { exact: true })).toBeVisible();
     await expect(page.locator('.dym-stats div').filter({ hasText: '진행 중' }).locator('dd')).toHaveText('1');
 
     await page.getByRole('button', { name: '예시페이 지원 기록 편집' }).click();
@@ -277,20 +277,33 @@ test.describe('지원 현황', () => {
     await app.dialog.getByLabel(/다음 할 일/).fill('12/3 1차 면접');
     await app.dialog.getByRole('button', { name: '변경 사항 저장' }).click();
     await app.toast('지원 기록을 저장했습니다.');
-    await expect(page.getByRole('region', { name: '1차 면접 1' })).toBeVisible();
-    await expect(row).toContainText('다음: 12/3 1차 면접');
+    await expect(row.getByText('1차 면접', { exact: true })).toBeVisible();
+    await expect(row).toContainText('12/3 1차 면접');
     await expect(page.locator('.dym-stats div').filter({ hasText: '면접 단계' }).locator('dd')).toHaveText('1');
 
     await page.reload();
-    await expect(page.getByRole('button', { name: '예시페이 지원 기록 편집' }).locator('.hk-badge')).toHaveText('1차 면접');
+    await expect(row.getByText('1차 면접', { exact: true })).toBeVisible();
+    const filter = page.getByRole('combobox', { name: '지원 단계' });
+    await filter.selectOption('지원 예정');
+    await expect(row).toHaveCount(0);
+    await filter.selectOption('1차 면접');
+    await expect(row).toHaveCount(1);
+    const search = page.getByRole('searchbox', { name: '지원 공고 검색' });
+    await search.fill('해당 없음');
+    await expect(row).toHaveCount(0);
+    await page.getByRole('button', { name: '필터 해제' }).click();
+    await expect(search).toHaveValue('');
+    await expect(filter).toHaveValue('');
+    await expect(row).toHaveCount(1);
   });
 
   test('지원 기록 삭제는 확인을 받는다', async ({ app, page }) => {
     await app.open('#/jobs');
     await addJob(app);
-    await page.getByRole('button', { name: '지원 현황에 추가' }).click();
+    await app.dialog.getByRole('button', { name: '지원', exact: true }).click();
+    await app.toast('지원 공고에 추가했습니다.');
     await closeModal(app);
-    await app.nav('지원 현황');
+    await app.nav('지원 공고');
     await page.getByRole('button', { name: '예시페이 지원 기록 편집' }).click();
     await app.dialog.getByRole('button', { name: '지원 기록 삭제' }).click();
     await expect(page.locator('dialog[open]').last().getByRole('heading', { name: '지원 기록을 삭제할까요?' })).toBeVisible();

@@ -82,9 +82,9 @@ export class App {
     return this.page.locator('dialog[open]');
   }
 
-  /** 공고와 포트폴리오는 모바일에서 아래 탭 바를 사용한다. 서류와 지원 현황은 항상 상단에 있다. */
-  async nav(label: '공고' | '포트폴리오' | '이력서' | '지원 현황') {
-    if (label === '이력서' || label === '지원 현황') {
+  /** 공고와 포트폴리오는 모바일에서 아래 탭 바를 사용한다. 서류와 지원 공고는 항상 상단에 있다. */
+  async nav(label: '공고' | '포트폴리오' | '이력서' | '지원 공고') {
+    if (label === '이력서' || label === '지원 공고') {
       const tools = this.page.getByRole('navigation', { name: '서류 및 지원' });
       await tools.getByRole('link', { name: label === '이력서' ? '이력서 보관함' : label, exact: true }).click();
       return;

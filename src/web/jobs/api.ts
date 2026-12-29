@@ -1,4 +1,4 @@
-// 공고·지원 현황 화면이 쓰는 API. 401이면 로그인으로 보낸다.
+// 공고·지원 공고 화면이 쓰는 API. 401이면 로그인으로 보낸다.
 import type { CareerRecommendation, CareerResumeSelection } from '../../shared/career.js';
 import type { ApplicationStatus, JobInsight, JobPosting, RequirementReview } from '../../shared/job.js';
 import type { ResumeSummary } from '../api';
@@ -19,6 +19,22 @@ export interface Application {
   createdAt: string;
   updatedAt: string;
 }
+
+export interface ApplicationVersion {
+  version: number;
+  resumeId: string;
+  title: string;
+  documentType: string;
+  createdAt: string;
+  hasSubmissionPdf: boolean;
+}
+
+export interface ApplicationDetail extends Application {
+  versions: ApplicationVersion[];
+  linkedResumeIds: string[];
+}
+
+export type ApplicationSummary = Application & { versionCount: number };
 
 export interface FitView {
   score: number;
@@ -41,6 +57,7 @@ export interface JobDetail extends JobPosting, JobDocumentsState {
 }
 
 export interface JobListItem extends JobPosting {
+  applicationId: string | null;
   documentCount: number;
 }
 
@@ -134,7 +151,10 @@ export const jobsApi = {
   remove: (id: string) => request<void>(`/api/jobs/${enc(id)}`, { method: 'DELETE' }),
   analyze: (id: string, providerId: string, model: string | undefined, signal: AbortSignal) =>
     request<JobInsight>(`/api/jobs/${enc(id)}/insights`, { method: 'POST', signal, body: JSON.stringify({ providerId, model }) }),
-  applications: () => request<Application[]>('/api/jobs/applications'),
+  applications: () => request<ApplicationSummary[]>('/api/jobs/applications'),
+  application: (id: string) => request<ApplicationDetail>(`/api/jobs/applications/${enc(id)}`),
+  saveVersion: (id: string, resumeId: string) =>
+    request<ApplicationDetail>(`/api/jobs/applications/${enc(id)}/versions`, { method: 'POST', body: JSON.stringify({ resumeId }) }),
   addApplication: (body: { jobId: string }) => request<Application>('/api/jobs/applications', { method: 'POST', body: JSON.stringify(body) }),
   patchApplication: (id: string, patch: Partial<Pick<Application, 'status' | 'appliedAt' | 'nextStep' | 'note'>>) =>
     request<Application>(`/api/jobs/applications/${enc(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),

@@ -10,6 +10,8 @@ import { href } from './ui/route';
 import { toast } from './ui/hk';
 
 const levels = { strong: '잘 맞음', possible: '지원 가능성 있음', check: '보완 필요', unknown: '판단 보류' };
+export const APPLY_HINT = '‘지원’을 누르면 내 목록에만 추가됩니다. 회사에 서류를 보내지 않습니다.';
+
 export function FitLabel({ info }: { info: JobInsight }) {
   const now = new Date();
   const today = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -213,9 +215,11 @@ interface Props {
   inProgress: string[];
   selectedId: string | null;
   byFit: boolean;
+  applyingId: string | null;
+  onApply: (jobId: string) => void;
 }
 
-export function Home({ jobs, insights, providers, inProgress, selectedId, byFit }: Props) {
+export function Home({ jobs, insights, providers, inProgress, selectedId, byFit, applyingId, onApply }: Props) {
   const [selection, setSelection] = useState<JobListItem[]>([]);
   const { data } = insights;
   const rows = useMemo(() => (byFit ? [...jobs].sort((a, b) => (data?.get(b.id)?.score ?? -1) - (data?.get(a.id)?.score ?? -1)) : jobs), [jobs, byFit, data]);
@@ -235,6 +239,7 @@ export function Home({ jobs, insights, providers, inProgress, selectedId, byFit 
       )}
       <div className="dym-board__intro">
         <p>{basis} 기준으로 공고 요건을 비교합니다. 일치율은 합격 확률과 다릅니다.</p>
+        <p id="board-apply-hint">{APPLY_HINT}</p>
         {batch.length > 0 && (
           <button className="hk-btn hk-btn--sm" type="button" disabled={insights.loading} onClick={() => setSelection(batch)}>
             <Icon name="target" small />
@@ -248,6 +253,7 @@ export function Home({ jobs, insights, providers, inProgress, selectedId, byFit 
         <span>경험 비교</span>
         <span>맞춤 이력서</span>
         <span>분석</span>
+        <span>지원 공고</span>
       </div>
       <ul className="dym-board__list" aria-label="공고 목록">
         {rows.map((job) => {
@@ -317,6 +323,28 @@ export function Home({ jobs, insights, providers, inProgress, selectedId, byFit 
                 <Icon name={ai ? 'check' : 'target'} small />
                 {ai ? 'AI 분석 완료' : 'AI 분석'}
               </button>
+              {job.applicationId ? (
+                <a
+                  className="hk-btn hk-btn--sm hk-btn--ghost dym-board__apply"
+                  aria-label={`${job.company} ${job.title} 지원 공고 보기`}
+                  href={href('tracker', job.applicationId)}
+                >
+                  지원 공고 <Icon name="chevron-right" small />
+                </a>
+              ) : (
+                <button
+                  className="hk-btn hk-btn--sm dym-board__apply"
+                  type="button"
+                  aria-label={`${job.company} ${job.title} 지원`}
+                  aria-describedby="board-apply-hint"
+                  aria-busy={applyingId === job.id || undefined}
+                  disabled={applyingId !== null}
+                  onClick={() => onApply(job.id)}
+                >
+                  <Icon name="plus" small />
+                  지원
+                </button>
+              )}
             </li>
           );
         })}

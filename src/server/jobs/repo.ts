@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { ApplicationStatus, JobPosting } from '../../shared/job.js';
 import type { ResumeRecord } from '../../shared/resume.js';
+import { migrateApplicationVersions } from './applicationVersions.js';
 import { sampleResume } from '../../shared/sample.js';
 
 export { APPLICATION_STATUSES, type ApplicationStatus } from '../../shared/job.js';
@@ -86,6 +87,7 @@ export function migrateJobs(db: DatabaseSync): void {
     }
   }
   db.exec('CREATE INDEX IF NOT EXISTS jobs_url_key ON jobs (url_key)');
+  migrateApplicationVersions(db);
 }
 
 /** 회사명+공고명 중복 판별 키. "(주)", "주식회사", 공백, 기호를 지운다. based on chaeyong-ops normalizeTextKey, MIT. */
@@ -183,7 +185,7 @@ export type NewJob = Pick<JobPosting, 'source' | 'sourceId' | 'url' | 'company' 
 
 export type InsertOutcome = { kind: 'added'; job: JobPosting } | { kind: 'duplicate'; existing: JobPosting };
 export type JobPatch = Partial<Pick<JobPosting, 'company' | 'title' | 'url' | 'location' | 'experience' | 'description' | 'status' | 'fitScore'>>;
-type JobListItem = JobPosting & { documentCount: number };
+type JobListItem = JobPosting & { documentCount: number; applicationId: string | null };
 
 export class JobsRepo {
   constructor(private readonly db: DatabaseSync) {}
@@ -306,14 +308,15 @@ export class JobsRepo {
       args.push(like, like, like, like);
     }
     const order = filter.sort === 'fit' ? 'fit_score IS NULL, fit_score DESC, created_at DESC, rowid DESC' : 'created_at DESC, rowid DESC';
-    const sql = `SELECT jobs.*, (SELECT COUNT(*) FROM (
+    const sql = `SELECT jobs.*, (SELECT id FROM applications WHERE job_id=jobs.id LIMIT 1) AS application_id, (SELECT COUNT(*) FROM (
       SELECT resume_id FROM job_resumes WHERE job_id = jobs.id
       UNION
       SELECT resume_id FROM job_documents WHERE job_id = jobs.id
     )) AS document_count FROM jobs ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY ${order} LIMIT 1000`;
-    return (this.db.prepare(sql).all(...args) as unknown as (JobRow & { document_count: number })[]).map((row) => ({
+    return (this.db.prepare(sql).all(...args) as unknown as (JobRow & { document_count: number; application_id: string | null })[]).map((row) => ({
       ...toJob(row),
       documentCount: row.document_count,
+      applicationId: row.application_id,
     }));
   }
 
@@ -434,8 +437,12 @@ export class JobsRepo {
 
   // ---- applications ----
 
-  listApplications(): Application[] {
-    return (this.db.prepare('SELECT * FROM applications ORDER BY updated_at DESC').all() as unknown as AppRow[]).map(toApp);
+  listApplications(): (Application & { versionCount: number })[] {
+    const rows = this.db
+      .prepare(`SELECT a.*, (SELECT COUNT(*) FROM application_versions WHERE application_id=a.id) AS version_count
+      FROM applications a ORDER BY a.updated_at DESC,a.rowid DESC`)
+      .all() as unknown as (AppRow & { version_count: number })[];
+    return rows.map((row) => ({ ...toApp(row), versionCount: row.version_count }));
   }
 
   getApplication(id: string): Application | null {

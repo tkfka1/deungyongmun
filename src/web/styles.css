@@ -583,6 +583,9 @@
 .dym-job-detail__actions {
   margin-block-start: var(--hk-space-2);
 }
+.dym-job-detail__actions .hk-btn--primary {
+  min-inline-size: 4.5rem;
+}
 
 .dym-job-detail .dym-modal__body {
   gap: var(--hk-space-6);
@@ -654,7 +657,7 @@
   flex-wrap: wrap;
 }
 .dym-board {
-  --dym-columns: minmax(13rem, 1.35fr) 8.5rem minmax(12rem, 1.2fr) 8rem 7.5rem;
+  --dym-columns: minmax(13rem, 1.35fr) 8.5rem minmax(12rem, 1.2fr) 8rem 7.5rem 6rem;
   --dym-board-gap: clamp(0.75rem, 1.6vw, 1.5rem);
   font: var(--hk-text-ui);
   color: var(--dym-text-muted);
@@ -662,11 +665,18 @@
   word-break: keep-all;
 }
 .dym-board__intro {
-  display: flex;
+  display: grid;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--hk-space-3);
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--hk-space-3);
   margin-block-end: var(--hk-space-4);
+}
+.dym-board__intro .hk-btn {
+  grid-column: 2;
+  grid-row: 1 / 3;
+}
+.dym-board__intro p {
+  grid-column: 1;
 }
 .dym-board__intro p,
 .dym-insight-dialog p {
@@ -690,7 +700,7 @@
   font-weight: var(--hk-font-weight-medium);
   padding-block: var(--hk-space-3);
 }
-.dym-board__head span:last-child {
+.dym-board__head span:nth-last-child(-n + 2) {
   text-align: center;
 }
 .dym-board__list {
@@ -797,6 +807,14 @@
   color: var(--dym-text);
   min-block-size: 2.5rem;
 }
+.dym-board__row .dym-board__apply {
+  justify-self: stretch;
+  min-block-size: 2.5rem;
+  padding-inline: var(--hk-space-1);
+}
+.dym-board__row a.dym-board__apply {
+  color: var(--dym-gold);
+}
 .dym-board__row .dym-assess[data-ai="true"] {
   color: var(--hk-color-success-fg);
 }
@@ -839,9 +857,9 @@
 .dym-insight-note strong {
   color: var(--dym-text);
 }
-@media (max-width: 68rem) {
+@media (max-width: 70rem) {
   .dym-board {
-    --dym-columns: minmax(11rem, 1fr) 7rem minmax(10rem, 1fr) 6.5rem 6.5rem;
+    --dym-columns: minmax(11rem, 1fr) 7rem minmax(10rem, 1fr) 6.5rem 6.5rem 5.75rem;
     --dym-board-gap: 0.8rem;
   }
   .dym-board__head,
@@ -851,8 +869,11 @@
   .dym-board-filter {
     gap: 0.75rem;
   }
+  .dym-board__row .dym-assess {
+    padding-inline: var(--hk-space-1);
+  }
 }
-@media (max-width: 55rem) {
+@media (max-width: 58rem) {
   .dym-board__head {
     display: none;
   }
@@ -860,8 +881,7 @@
     border-block-start: 1px solid var(--dym-ink-4);
   }
   .dym-board__row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    position: relative;
+    grid-template-columns: minmax(0, 1fr) auto 6rem;
     padding-inline: 0;
     align-items: end;
   }
@@ -887,16 +907,20 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.7rem;
-    padding-inline-end: 7.1rem;
+    padding-inline-end: 14rem;
     min-block-size: 2.5rem;
   }
-  .dym-board__row .dym-assess {
-    grid-column: 2;
+  .dym-board__row .dym-assess,
+  .dym-board__row .dym-board__apply {
     grid-row: 1;
     margin-block-end: var(--hk-space-5);
     position: relative;
-    justify-self: end;
-    padding-inline: 0.4rem;
+  }
+  .dym-board__row .dym-assess {
+    grid-column: 2;
+  }
+  .dym-board__row .dym-board__apply {
+    grid-column: 3;
   }
   .dym-board-filter .hk-input {
     flex-basis: 100%;
@@ -906,9 +930,6 @@
 @media (max-width: 42rem) {
   .dym-board__intro p {
     font: var(--hk-text-caption);
-  }
-  .dym-board__intro .hk-btn {
-    flex-shrink: 0;
   }
   .dym-jobs .dym-head {
     align-items: flex-start;
@@ -932,6 +953,38 @@
   }
   .dym-jobs .hk-chip {
     padding-inline: 0.7rem;
+  }
+}
+@media (max-width: 32rem) {
+  .dym-board__intro .hk-btn {
+    grid-row: 1;
+  }
+  .dym-board__intro p + p {
+    grid-column: 1 / -1;
+    margin-block-start: var(--hk-space-2);
+  }
+  .dym-board__row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dym-board__link {
+    padding-block-end: var(--hk-space-2);
+  }
+  .dym-workfiles {
+    padding-inline-end: 0;
+    min-block-size: 0;
+  }
+  .dym-board__row .dym-assess,
+  .dym-board__row .dym-board__apply {
+    grid-row: 2;
+    grid-column: auto;
+    justify-self: stretch;
+    margin-block-end: var(--hk-space-4);
+  }
+  .dym-job-detail__actions {
+    gap: var(--hk-space-1);
+  }
+  .dym-job-detail__actions .hk-btn:not(.hk-btn--icon) {
+    padding-inline: var(--hk-space-2);
   }
 }
 @media (max-width: 23rem) {

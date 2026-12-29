@@ -10,7 +10,7 @@ test.describe('셸', () => {
     for (const [label, h1, hash, nav] of [
       ['포트폴리오', '포트폴리오', '#/profile', main],
       ['공고', '공고', '#/jobs', main],
-      ['지원 현황', '지원 현황', '#/tracker', tools],
+      ['지원 공고', '지원 공고', '#/tracker', tools],
       ['이력서', '이력서 목록', '#/resume/list', tools],
     ] as const) {
       await app.nav(label);
@@ -32,10 +32,10 @@ test.describe('셸', () => {
 
   test('주소로 바로 들어가고 뒤로 가기가 된다', async ({ app, page }) => {
     await app.open('#/tracker');
-    await expect(page.locator('h1')).toHaveText('지원 현황');
+    await expect(page.locator('h1')).toHaveText('지원 공고');
     await app.nav('공고');
     await page.goBack();
-    await expect(page.locator('h1')).toHaveText('지원 현황');
+    await expect(page.locator('h1')).toHaveText('지원 공고');
   });
 
   test('화면은 어둡고, 이력서 종이는 밝게 둔다', async ({ app }) => {
