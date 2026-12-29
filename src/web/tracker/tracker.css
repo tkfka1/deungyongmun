@@ -1,5 +1,5 @@
 .dym-page.dym-tracker {
-  --dym-list-cols: minmax(14rem, 1.5fr) 6rem 7rem minmax(10rem, 1fr) 6.75rem 2.5rem;
+  --dym-list-cols: minmax(14rem, 1.5fr) 6rem 7rem minmax(10rem, 1fr) 6.75rem 2.75rem;
   max-inline-size: 82rem;
   gap: var(--hk-space-5);
   overflow-wrap: anywhere;
@@ -160,14 +160,14 @@
 .dym-versions .dym-job-resume__row > div {
   min-inline-size: 0;
 }
-@media (max-width: 56rem) {
+@media (max-width: 59rem) {
   .dym-app-list__head,
   .dym-app-list__date,
   .dym-app-list .dym-clamp {
     display: none;
   }
   .dym-app-list li {
-    grid-template-columns: minmax(0, 1fr) 2.5rem;
+    grid-template-columns: minmax(0, 1fr) auto;
     padding-inline: 0;
     column-gap: var(--hk-space-2);
     align-items: start;

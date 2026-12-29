@@ -121,6 +121,11 @@ test.describe('모바일', () => {
     await expect(page.getByRole('listitem').filter({ hasText: company })).toContainText('v2');
     await app.expectAccessible();
     expect(await width()).toBeLessThanOrEqual(320);
+    const list = page.getByRole('list', { name: '지원 공고 목록' });
+    for (const size of [320, 390, 900, 945]) {
+      await page.setViewportSize({ width: size, height: 760 });
+      expect(await list.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    }
   });
 
   for (const hash of PAGES) {
