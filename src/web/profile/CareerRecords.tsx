@@ -26,7 +26,7 @@ function datesFor(item: SavedCareerItem, today: string) {
   return { key, ongoing, label, reminder: cert ? renewal(end, today) : '' };
 }
 
-function Detail({ item, period }: { item: SavedCareerItem; period: string }) {
+function Detail({ item, period, expanded = false }: { item: SavedCareerItem; period: string; expanded?: boolean }) {
   const [open, setOpen] = useState(false);
   const lines = item.detail.split('\n');
   if (period && lines[0]?.trim() === period) lines.shift();
@@ -35,7 +35,7 @@ function Detail({ item, period }: { item: SavedCareerItem; period: string }) {
   return (
     <>
       {item.comment && <p className="dym-career-comment">코멘트 · {item.comment}</p>}
-      {detail && <p className="dym-career-detail">{long && !open ? `${lines.slice(0, 2).join('\n').slice(0, 125).trimEnd()}…` : detail}</p>}
+      {detail && <p className="dym-career-detail">{long && !open && !expanded ? `${lines.slice(0, 2).join('\n').slice(0, 125).trimEnd()}…` : detail}</p>}
       {long && (
         <button
           type="button"
@@ -106,9 +106,9 @@ export function CareerRecords({ graph, today, onEdit, onManage, onAdd, busy }: P
     setSearch('');
     setCategory('');
     setReview('');
+    setFocus([]);
   }
   function navigate(ids: string[]) {
-    reset();
     setFocus(ids);
     requestAnimationFrame(() => {
       top.current?.focus({ preventScroll: true });
@@ -126,8 +126,73 @@ export function CareerRecords({ graph, today, onEdit, onManage, onAdd, busy }: P
     setFocus([]);
     setReview(review === value ? '' : value);
   }
+  const overview = [
+    { id: 'experience', label: '경력 요약', note: '회사와 역할', count: counts.get('experience') ?? 0 },
+    { id: 'projects', label: '프로젝트 요약', note: '성과와 작업', count: counts.get('projects') ?? 0 },
+    { id: ':specs', label: '스펙 요약', note: '기술·학력·자격증', count: graph.items.filter((item) => specs.has(item.kind)).length },
+  ];
+  const specLinks = graph.categories
+    .filter((entry) => specs.has(entry.kind))
+    .map((entry) => ({ id: entry.id, label: entry.name, count: counts.get(entry.id) ?? 0 }));
+  const recent = all
+    .filter(({ item }) => item.kind === 'experience' || item.kind === 'projects')
+    .sort((a, b) => b.key.localeCompare(a.key))
+    .slice(0, 3);
   return (
     <section className="dym-portfolio-records" aria-label="저장한 기록">
+      <section className="dym-portfolio-overview" aria-label="포트폴리오 요약">
+        <div className="dym-portfolio-overview__head">
+          <div>
+            <h2>내 경력 한눈에 보기</h2>
+            <p>경력, 프로젝트, 스펙을 선택하면 해당 기록만 바로 확인합니다.</p>
+          </div>
+          <span className="hk-text-ui hk-text-muted">전체 {all.length}건</span>
+        </div>
+        <div className="dym-portfolio-overview__cards">
+          {overview.map((entry) => (
+            <button
+              key={entry.id}
+              type="button"
+              className="dym-portfolio-overview__card"
+              aria-pressed={!review && !current && category === entry.id}
+              onClick={() => choose(entry.id)}
+            >
+              <strong>{entry.label}</strong>
+              <span>{entry.count}건</span>
+              <small>{entry.note}</small>
+            </button>
+          ))}
+        </div>
+        {specLinks.length > 0 && (
+          <div className="dym-portfolio-overview__spec-links" role="group" aria-label="스펙 세부 분류">
+            <span>스펙 구성</span>
+            {specLinks.map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                className="hk-btn hk-btn--ghost hk-btn--sm"
+                aria-pressed={!review && !current && category === entry.id}
+                onClick={() => choose(entry.id)}
+              >
+                <span className="hk-visually-hidden">스펙 구성 </span>
+                {entry.label} <span>{entry.count}건</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {recent.length > 0 && (
+          <div className="dym-portfolio-overview__recent">
+            <strong>최근 경력·프로젝트</strong>
+            {recent.map(({ item, label }) => (
+              <button key={item.id} type="button" onClick={() => onEdit(item)}>
+                <span className="hk-visually-hidden">최근 기록 </span>
+                <span>{item.name}</span>
+                {label && <small>{label}</small>}
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
       <div className="dym-portfolio-side">
         <div className="hk-cluster dym-portfolio-groups">
           <span>분류</span>
@@ -289,7 +354,7 @@ export function CareerRecords({ graph, today, onEdit, onManage, onAdd, busy }: P
                         {byId.get(l.from)?.name} → {l.label} → {byId.get(l.to)?.name}
                       </p>
                     ))}
-                    <Detail item={item} period={label} />
+                    <Detail item={item} period={label} expanded={words.length > 0} />
                     {first && linked && (
                       <button
                         type="button"
