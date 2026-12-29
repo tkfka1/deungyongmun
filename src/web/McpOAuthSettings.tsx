@@ -1,14 +1,82 @@
 import { useEffect, useState } from 'react';
+import { MUSE_REQUEST } from '../shared/integrations.js';
 import { api, type McpOAuthGrant, type McpOAuthStatus } from './api';
+import type { Profile } from './profilesApi';
 import { CopyField } from './ui/CopyField';
 import { useDialogs } from './ui/dialogs';
 import { toast } from './ui/hk';
-import { MUSE_REQUEST } from '../shared/integrations.js';
 
 const date = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium' });
 const dateTime = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short' });
 
-export function McpOAuthSettings() {
+const requests = [
+  { label: '연결 확인', text: '등용문 커넥터의 get_workspace로 연결된 프로필 이름과 내 권한을 확인해 줘. 내용을 변경하지 마.' },
+  {
+    label: '공고 검색',
+    text: '등용문의 search_wanted_jobs로 원티드에서 DevOps 공고를 찾아 줘. search_jobs로 내 프로필에 이미 등록한 공고를 확인하고, 새 공고만 링크와 함께 보여 줘.',
+  },
+  {
+    label: '공고 등록',
+    write: true,
+    text: '내가 보낸 채용 공고에서 회사, 직무, 주요 업무와 지원 요건을 정리해 줘. 본문이 없으면 나에게 요청해 줘. 중복을 확인하고 내가 승인하면 register_job으로 등록해 줘.',
+  },
+  {
+    label: '공고 분석',
+    write: true,
+    text: 'analyze_job으로 선택한 공고를 읽고 필수 요건, 우대 조건, 업무를 구분해 줘. 내 포트폴리오와 비교해서 보여 주고 내가 승인하면 save_job_analysis로 분류를 저장해 줘.',
+  },
+  {
+    label: '맞춤 이력서',
+    write: true,
+    text: '선택한 공고와 포트폴리오를 읽고 get_resume_format의 양식에 맞춰 이력서를 써 줘. 확인된 경력만 쓰고 내가 승인하면 save_resume으로 공고에 새 초안을 저장해 줘.',
+  },
+  {
+    label: '포트폴리오',
+    write: true,
+    text: '내가 보낸 프로젝트를 get_career의 기록과 대조해 줘. 기간, 역할, 사용 기술, 성과를 정리해 보여 주고 내가 확인하면 save_portfolio_item으로 중복 없이 반영해 줘.',
+  },
+  {
+    label: '경력 메모',
+    write: true,
+    text: '내가 보낸 메모에서 경력, 기술, 프로젝트와 그 관계를 정리해 보여 줘. 내가 승인하면 add_career_memo로 원문과 함께 추가해 줘.',
+  },
+  {
+    label: '이력서 메모',
+    write: true,
+    text: 'list_resume_notes로 내가 선택한 이력서의 기존 메모를 확인해 줘. 내가 보낸 내용을 해당 항목의 메모에 반영해 보여 주고 승인하면 save_resume_note로 저장해 줘.',
+  },
+  { label: '정기 알림 확인', text: MUSE_REQUEST },
+];
+
+function MuseRequests() {
+  const [selected, setSelected] = useState(0);
+  const request = requests[selected]!;
+  return (
+    <div className="hk-stack dym-connection-guide">
+      <h4 className="hk-label">Muse 요청 예시</h4>
+      <div className="hk-select">
+        <select aria-label="Muse에서 할 일" value={selected} onChange={(event) => setSelected(Number(event.target.value))}>
+          {requests.map(({ label }, index) => (
+            <option key={label} value={index}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </div>
+      <CopyField
+        key={selected}
+        label="Muse에 붙여 넣을 문장"
+        value={request.write ? `등용문의 get_workspace로 프로필과 수정 권한을 먼저 확인해 줘. ${request.text}` : request.text}
+        action="요청 복사"
+        copied="요청을 복사했습니다. Muse에 붙여 넣으세요."
+        multiline
+      />
+      {request.write && <p className="hk-help">저장하려면 수정 권한이 필요합니다. 읽기 전용으로 승인했다면 연결을 해제한 뒤 권한을 선택해 다시 연결하세요.</p>}
+    </div>
+  );
+}
+
+export function McpOAuthSettings({ profile, muse }: { profile: Profile; muse: boolean }) {
   const dialogs = useDialogs();
   const [status, setStatus] = useState<McpOAuthStatus>();
   const [attempt, setAttempt] = useState(0);
@@ -19,7 +87,7 @@ export function McpOAuthSettings() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt reloads the OAuth status and grants on demand.
   useEffect(() => {
     let active = true;
-    void api.mcpOAuth().then(
+    void api.mcpOAuth(profile.id).then(
       (result) => {
         if (!active) return;
         setStatus(result);
@@ -34,7 +102,7 @@ export function McpOAuthSettings() {
     return () => {
       active = false;
     };
-  }, [attempt]);
+  }, [attempt, profile.id]);
 
   function reload() {
     setError('');
@@ -54,7 +122,7 @@ export function McpOAuthSettings() {
         danger: true,
       });
       if (!confirmed) return;
-      await api.revokeMcpOAuth(grant.id);
+      await api.revokeMcpOAuth(profile.id, grant.id);
       setStatus((current) => current && { ...current, grants: current.grants.filter(({ id }) => id !== grant.id) });
       toast('OAuth 연결을 해제했습니다.');
     } catch (err) {
@@ -67,25 +135,43 @@ export function McpOAuthSettings() {
   return (
     <section className="hk-stack" aria-labelledby="s-mcp-oauth" aria-busy={loading}>
       <h4 className="hk-label" id="s-mcp-oauth">
-        OAuth 연결 관리
+        {muse ? 'Muse 맞춤 커넥터 설정' : 'OAuth 연결 설정'}
       </h4>
       {status?.issuer ? (
         <>
           <CopyField label="OAuth 서버 주소" value={new URL('/mcp', status.issuer).href} action="주소 복사" copied="OAuth 서버 주소를 복사했습니다." />
-          <ol className="hk-text-ui hk-text-muted dym-connection-steps">
-            <li>OpenAI dots에서는 ChatGPT 맞춤 MCP 앱에, Meta Muse에서는 맞춤 커넥터에 서버 주소를 등록합니다.</li>
-            <li>OAuth 인증을 선택하고 등용문 승인 화면에서 프로필을 확인한 뒤 승인합니다.</li>
-            <li>Meta Muse는 알림을 받지 못합니다. 연결한 뒤 Muse에게 이렇게 말하세요: 「{MUSE_REQUEST}」</li>
+          <ol className="hk-text-ui dym-connection-steps">
+            <li>
+              {muse
+                ? 'Muse에서 맞춤 커넥터를 추가하고 위 주소를 붙여 넣습니다.'
+                : '앱의 MCP 설정에 위 주소를 등록합니다. OpenAI dots에서는 ChatGPT 맞춤 MCP 앱을 사용합니다.'}
+            </li>
+            <li>OAuth 인증을 선택하고 등용문 승인 화면에서 프로필이 「{profile.name}」인지 확인합니다.</li>
+            <li>기본 권한은 읽기 전용입니다. 공고·분석·문서·포트폴리오 저장, 메모 조회·편집과 웹훅 관리가 필요하면 수정 권한을 선택한 뒤 승인합니다.</li>
           </ol>
-          <p className="hk-text-ui hk-text-muted">클라이언트가 내부 서버 주소에 접속할 수 있어야 합니다.</p>
+        </>
+      ) : (
+        status && (
+          <p className="hk-text-ui">
+            OAuth 서버 주소가 설정되지 않았습니다. 서버의 <code>DYM_MCP_ORIGIN</code>에 경로를 제외한 HTTPS 주소를 설정한 뒤 다시 시작하세요.
+          </p>
+        )
+      )}
+      <p className="hk-text-ui hk-text-muted">
+        {muse ? 'Muse 서버' : '연결할 앱'}에서 등용문의 HTTPS 주소에 접근할 수 있어야 합니다. 내부망 전용 주소라면 연결이 제한될 수 있습니다.
+      </p>
+      {status?.issuer && (
+        <div className="hk-stack dym-connection-guide">
+          <h4 className="hk-label">이 프로필의 OAuth 연결</h4>
           {status.grants.length > 0 ? (
             <ul className="hk-list" aria-label="승인된 OAuth 연결">
               {status.grants.map((grant) => (
                 <li className="hk-list__item" key={grant.id}>
                   <div className="hk-list__main">
                     <span className="hk-list__title dym-connection-wrap">{grant.name}</span>
+                    {grant.host && grant.host !== grant.name && <span className="hk-list__meta">{grant.host}</span>}
                     <span className="hk-list__meta">
-                      승인일 <time dateTime={grant.createdAt}>{date.format(new Date(grant.createdAt))}</time>
+                      {grant.write ? '읽기 및 수정' : '읽기 전용'} · 승인일 <time dateTime={grant.createdAt}>{date.format(new Date(grant.createdAt))}</time>
                       {grant.lastPoll && (
                         <>
                           {' · 정기 확인 '}
@@ -109,9 +195,7 @@ export function McpOAuthSettings() {
           ) : (
             <p className="hk-text-ui hk-text-muted">이 프로필에 승인된 OAuth 연결이 없습니다.</p>
           )}
-        </>
-      ) : (
-        status && <p className="hk-text-ui hk-text-muted">OAuth 서버 주소가 설정되지 않았습니다.</p>
+        </div>
       )}
       {loading && !status && <span className="hk-skeleton dym-w-70" aria-hidden="true" />}
       {error && (
@@ -124,6 +208,7 @@ export function McpOAuthSettings() {
           OAuth 연결 새로고침
         </button>
       </div>
+      {muse && <MuseRequests />}
     </section>
   );
 }

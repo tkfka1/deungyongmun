@@ -2,7 +2,7 @@
   "name": "deungyongmun",
   "version": "0.1.0",
   "private": true,
-  "description": "登龍門 등용문: 내 컴퓨터에서 돌아가는 AI 이력서 작업실. 체크한 문장만 AI가 고쳐 제안하고, 원문과 비교해 수락합니다.",
+  "description": "登龍門 등용문: 프로필별 이력서와 경력을 관리하고 외부 AI 에이전트와 MCP로 연결하는 작업실.",
   "license": "MIT",
   "author": "hankyo (https://github.com/tkfka1)",
   "repository": {

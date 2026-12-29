@@ -14,6 +14,7 @@ export interface AppContext {
   /** 기능 모듈이 자기 테이블을 만들고 쓰는 DB 연결 */
   db: DatabaseSync;
   ai: AiService;
+  agentMode?: boolean;
   pdf?: Pick<PdfRenderer, 'render'>;
   publish?: PublishEvent;
 }

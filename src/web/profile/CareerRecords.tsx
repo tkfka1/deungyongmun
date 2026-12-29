@@ -292,7 +292,7 @@ export function CareerRecords({ graph, today, onEdit, onManage, onAdd, busy }: P
         {!rows.length && (
           <p className="dym-portfolio-empty">
             {!graph.items.length
-              ? '아직 기록이 없습니다. 메모를 AI로 정리하거나 직접 추가하세요.'
+              ? '아직 기록이 없습니다. 회사, 프로젝트, 기술 등 첫 기록을 추가하세요.'
               : selected && !counts.has(selected.id) && !search && !current
                 ? `‘${selected.name}’에 저장한 기록이 없습니다. 직접 추가를 누르면 이 분류로 시작합니다.`
                 : '검색 조건에 맞는 기록이 없습니다.'}

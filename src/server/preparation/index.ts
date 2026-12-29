@@ -189,6 +189,7 @@ export const preparationModule: FeatureModule = {
       const job = repo.get(c.req.param('jobId'));
       if (!job) return c.json({ error: '공고를 찾을 수 없습니다.' }, 404);
       const { primaryOnly, kinds, providerId, model } = parsed.data;
+      if (ctx.agentMode && (providerId || model)) return c.json({ error: '외부 에이전트를 연결하세요.' }, 410);
       if (primaryOnly) {
         if (kinds.length !== 1 || kinds[0] !== 'resume' || providerId || model)
           return c.json({ error: '자동 생성은 포트폴리오의 기록으로 이력서 한 건만 만듭니다.' }, 400);
@@ -226,6 +227,7 @@ export const preparationModule: FeatureModule = {
       const parsed = inspectRequest.safeParse(await c.req.json().catch(() => null));
       if (!parsed.success) return c.json({ error: '문서 종류와 수정한 문장, 모델 설정을 확인하세요.' }, 400);
       const { token, kind, providerId, model, revision } = parsed.data;
+      if (ctx.agentMode && (providerId || model)) return c.json({ error: '외부 에이전트를 연결하세요.' }, 410);
       const state = pending.get(token);
       const job = repo.get(c.req.param('jobId'));
       if (!job || !state || state.jobId !== job.id) return c.json({ expired: true, error: '만료된 초안입니다. 공고에서 다시 열어 주세요.' }, 409);

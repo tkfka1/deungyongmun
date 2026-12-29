@@ -795,7 +795,7 @@
 .dym-job-feature__body {
   inline-size: min(56%, 52rem);
 }
-.dym-job-feature h2 {
+.dym-job-feature__title {
   margin: 0;
   font-weight: var(--hk-font-weight-bold);
   font-size: clamp(2.05rem, 4vw, 4.5rem);
@@ -803,7 +803,7 @@
   letter-spacing: -0.04em;
   text-wrap: balance;
 }
-.dym-job-feature h2 span {
+.dym-job-feature__title span {
   display: block;
   font-size: clamp(1.1rem, 1.6vw, 1.6rem);
   line-height: 1.4;
@@ -1210,7 +1210,7 @@
   .dym-job-feature__body {
     inline-size: 100%;
   }
-  .dym-job-feature h2 {
+  .dym-job-feature__title {
     font-size: clamp(1.7rem, 6vw, 2.35rem);
   }
   .dym-job-feature__meta {
@@ -1287,5 +1287,21 @@
   .dym-board .dym-card:hover,
   .dym-board .dym-card:focus-within {
     transform: none;
+  }
+}
+
+.dym-resume-agent {
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+@media (min-width: 1100px) {
+  .dym-resume-agent {
+    position: sticky;
+    inset-block-start: 6rem;
+  }
+}
+@media (max-width: 1099.98px) {
+  .dym-resume-agent {
+    grid-row: 1;
   }
 }

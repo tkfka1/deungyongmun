@@ -248,6 +248,13 @@ export class JobsRepo {
     return attached.length === 1 ? attached[0]!.job_id : null;
   }
 
+  linkedToMultipleJobs(resumeId: string): boolean {
+    const rows = this.db
+      .prepare('SELECT job_id FROM job_resumes WHERE resume_id = ? UNION SELECT job_id FROM job_documents WHERE resume_id = ? LIMIT 2')
+      .all(resumeId, resumeId);
+    return rows.length === 2;
+  }
+
   documentsForJob(jobId: string): Omit<ResumeRecord, 'data'>[] {
     return this.db
       .prepare(`
@@ -374,6 +381,17 @@ export class JobsRepo {
         now,
       );
     return { kind: 'added', job: this.get(id)! };
+  }
+
+  /** 목록으로 등록한 원티드 공고의 본문만 보충한다. 이미 입력된 본문은 보존한다. */
+  fillWantedDescription(sourceId: string, company: string, title: string, description: string): boolean {
+    const result = this.db
+      .prepare(`
+        UPDATE jobs SET description = ?, updated_at = ?, fit_score = NULL
+        WHERE source = 'wanted' AND source_id = ? AND company = ? AND title = ? AND description = ''
+      `)
+      .run(description, new Date().toISOString(), sourceId, company, title);
+    return result.changes === 1;
   }
 
   update(id: string, patch: JobPatch): JobPosting | null {

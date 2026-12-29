@@ -1,6 +1,7 @@
-// 처음 접속했을 때의 설정: 시작 방법, 내 기본 정보(프로필), AI 연결.
+// 처음 설정에서 시작 방법과 내 기본 정보(프로필)를 고른다.
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { Basics } from '../shared/resume.js';
+import { agentMode } from './agentMode';
 import { aiApi, type ProviderView } from './aiApi';
 import { toast } from './ui/hk';
 import { Icon } from './ui/Icon';
@@ -38,12 +39,7 @@ export const onboardingApi = {
   reset: () => call<void>('DELETE'),
 };
 
-const STARTS: { id: Start; title: string; desc: string }[] = [
-  { id: 'write', title: '새로 쓰기', desc: '빈 이력서에서 시작' },
-  { id: 'import', title: '가져오기', desc: '이력서 글을 붙여 넣으면 AI가 정리' },
-  { id: 'explore', title: '예시로 둘러보기', desc: '가상 인물로 기능 써 보기' },
-];
-
+type StartChoice = Start | 'connect';
 export function Onboarding({
   initial,
   profileName,
@@ -55,10 +51,18 @@ export function Onboarding({
   /** 고른 프로필 이름. 기본 정보의 이름 칸을 미리 채운다. */
   profileName: string;
   providers: ProviderView[];
-  onProvidersChange: () => Promise<unknown> | void;
+  onProvidersChange: () => Promise<unknown>;
   onDone: () => void;
 }) {
-  const [start, setStart] = useState<Start>(initial.hasOwnResume ? 'explore' : 'write');
+  const starts: { id: StartChoice; title: string; desc: string }[] = [
+    { id: 'write', title: '새로 쓰기', desc: '빈 이력서에서 시작' },
+    agentMode
+      ? { id: 'connect', title: '에이전트 연결', desc: '설정에서 이 프로필을 Meta Muse 등과 MCP로 연결합니다.' }
+      : { id: 'import', title: '가져오기', desc: '이력서 글을 붙여 넣으면 AI가 정리' },
+    { id: 'explore', title: '예시로 둘러보기', desc: '가상 인물로 기능 써 보기' },
+  ];
+
+  const [start, setStart] = useState<StartChoice>(initial.hasOwnResume ? 'explore' : 'write');
   const [removeSample, setRemoveSample] = useState(true);
   const p = initial.profile;
   const [name, setName] = useState(p?.name ?? profileName);
@@ -127,9 +131,12 @@ export function Onboarding({
                 .filter(Boolean),
             }
           : undefined;
-      const r = await onboardingApi.finish({ start, removeSample: start !== 'explore' && removeSample, basics });
+      const method = start === 'connect' ? 'explore' : start;
+      const r = await onboardingApi.finish({ start: method, removeSample: method !== 'explore' && removeSample, basics });
       onDone();
-      if (start === 'write' && r.resume) {
+      if (start === 'connect') {
+        go('settings', null, { replace: true });
+      } else if (start === 'write' && r.resume) {
         toast('내 이력서를 만들었습니다.');
         go('resume', `edit/${r.resume.id}`, { replace: true });
       } else if (start === 'import') {
@@ -166,7 +173,7 @@ export function Onboarding({
 
       {error && <ErrorBanner message={error} onClose={() => setError(null)} />}
 
-      <form className="hk-stack hk-prose-width dym-settings" onSubmit={(e) => void submit(e)} noValidate>
+      <form className="hk-stack hk-prose-width" onSubmit={(e) => void submit(e)} noValidate>
         <section className="hk-panel" aria-labelledby="onb-start">
           <h2 className="hk-panel__title" id="onb-start">
             시작 방법
@@ -174,7 +181,7 @@ export function Onboarding({
           <fieldset className="hk-fieldset">
             <legend className="hk-visually-hidden">시작 방법</legend>
             <div className="hk-stack hk-gap-0">
-              {STARTS.map((s) => (
+              {starts.map((s) => (
                 <label key={s.id} className="hk-check hk-check--row">
                   <input type="radio" name="start" value={s.id} checked={start === s.id} onChange={() => setStart(s.id)} />
                   <span>
@@ -185,7 +192,7 @@ export function Onboarding({
               ))}
             </div>
           </fieldset>
-          {start !== 'explore' && (
+          {start !== 'explore' && start !== 'connect' && (
             <label className="hk-check">
               <input type="checkbox" checked={removeSample} onChange={(e) => setRemoveSample(e.target.checked)} />
               예시 이력서(가상 인물) 지우기
@@ -274,55 +281,63 @@ export function Onboarding({
           </section>
         )}
 
-        <section className="hk-panel" aria-labelledby="onb-ai">
-          <h2 className="hk-panel__title" id="onb-ai">
-            AI 연결
-          </h2>
-          {local.length > 0 ? (
-            <>
-              <p className="hk-text-ui hk-text-muted">설치된 AI를 켜 주세요.</p>
-              <div className="hk-stack hk-gap-0">
-                {local.map((x) => (
-                  <div key={x.id} className="dym-provider">
-                    <label className="hk-switch hk-switch--row">
-                      <input
-                        type="checkbox"
-                        role="switch"
-                        checked={x.enabled}
-                        disabled={aiBusy === x.id}
-                        onChange={(e) => void toggleAi(x, e.target.checked)}
-                      />
-                      <span>
-                        <span className="dym-provider__name">
-                          {x.label}
-                          {x.isDefault && <span className="hk-badge hk-badge--accent">기본</span>}
+        {!agentMode && (
+          <section className="hk-panel" aria-labelledby="onb-ai">
+            <h2 className="hk-panel__title" id="onb-ai">
+              AI 연결
+            </h2>
+            {local.length > 0 ? (
+              <>
+                <p className="hk-text-ui hk-text-muted">설치된 AI를 켜 주세요.</p>
+                <div className="hk-stack hk-gap-0">
+                  {local.map((x) => (
+                    <div key={x.id} className="dym-provider">
+                      <label className="hk-switch hk-switch--row">
+                        <input
+                          type="checkbox"
+                          role="switch"
+                          checked={x.enabled}
+                          disabled={aiBusy === x.id}
+                          onChange={(e) => void toggleAi(x, e.target.checked)}
+                        />
+                        <span>
+                          <span className="dym-provider__name">
+                            {x.label}
+                            {x.isDefault && <span className="hk-badge hk-badge--accent">기본</span>}
+                          </span>
+                          <span className="hk-row-desc">{x.plan}</span>
                         </span>
-                        <span className="hk-row-desc">{x.plan}</span>
-                      </span>
-                    </label>
-                    {x.enabled && !x.isDefault && (
-                      <div>
-                        <button className="hk-btn hk-btn--ghost hk-btn--sm" type="button" onClick={() => void makeDefault(x)}>
-                          기본으로 쓰기
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </>
-          ) : (
-            <p className="hk-text-ui hk-text-muted">
-              이 컴퓨터에서 AI CLI를 찾지 못했습니다. 다 마친 뒤 설정에서 API 키를 넣거나, Claude Code·Codex·Gemini CLI·Kiro CLI 같은 CLI를 설치하고 로그인해
-              주세요.
-            </p>
-          )}
-        </section>
+                      </label>
+                      {x.enabled && !x.isDefault && (
+                        <div>
+                          <button className="hk-btn hk-btn--ghost hk-btn--sm" type="button" onClick={() => void makeDefault(x)}>
+                            기본으로 쓰기
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <p className="hk-text-ui hk-text-muted">
+                이 컴퓨터에서 AI CLI를 찾지 못했습니다. 다 마친 뒤 설정에서 API 키를 넣거나, Claude Code·Codex·Gemini CLI·Kiro CLI 같은 CLI를 설치하고 로그인해
+                주세요.
+              </p>
+            )}
+          </section>
+        )}
 
         <div className="hk-cluster">
           <button className="hk-btn hk-btn--primary" type="submit" aria-busy={busy || undefined}>
             <Icon name="check" small />
-            {start === 'write' ? '내 이력서 만들기' : start === 'import' ? '이력서 가져오러 가기' : '예시로 시작하기'}
+            {start === 'connect'
+              ? 'MCP 연결 설정으로 이동'
+              : start === 'write'
+                ? '내 이력서 만들기'
+                : start === 'import'
+                  ? '이력서 가져오러 가기'
+                  : '예시로 시작하기'}
           </button>
           <button className="hk-btn hk-btn--ghost" type="button" disabled={busy} onClick={() => void skip()}>
             나중에 하기

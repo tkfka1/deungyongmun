@@ -1,12 +1,17 @@
 import { useEffect, useState } from 'react';
 import type { McpKeySummary } from '../shared/integrations.js';
+import { agentMode } from './agentMode';
 import { api } from './api';
 import { McpOAuthSettings } from './McpOAuthSettings';
+import type { Profile } from './profilesApi';
 import { CopyField } from './ui/CopyField';
 import { useDialogs } from './ui/dialogs';
 import { toast } from './ui/hk';
 
-export function McpSettings() {
+const clients = { muse: 'Meta Muse', codex: 'Codex', custom: '직접 만든 봇', oauth: '기타 OAuth' } as const;
+type Client = keyof typeof clients;
+
+export function McpSettings({ profile }: { profile: Profile }) {
   const dialogs = useDialogs();
   const [keys, setKeys] = useState<McpKeySummary[]>();
   const [issued, setIssued] = useState<(McpKeySummary & { key: string }) | null>(null);
@@ -14,15 +19,19 @@ export function McpSettings() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [loadAttempt, setLoadAttempt] = useState(0);
-  const [client, setClient] = useState<'codex' | 'custom' | 'oauth'>('codex');
+  const [client, setClient] = useState<Client>(agentMode ? 'muse' : 'codex');
+  const [write, setWrite] = useState(false);
+  const oauthClient = client === 'muse' || client === 'oauth';
   const url = new URL('/mcp', window.location.origin).href;
   const codexCommand = `codex mcp add deungyongmun --url ${url} --bearer-token-env-var DYM_MCP_TOKEN`;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: loadAttempt starts a new request after a load failure.
   useEffect(() => {
+    if (oauthClient) return;
     let active = true;
     setError('');
-    void api.mcpKeys().then(
+    setKeys(undefined);
+    void api.mcpKeys(profile.id).then(
       (items) => {
         if (active) setKeys(items);
       },
@@ -33,17 +42,18 @@ export function McpSettings() {
     return () => {
       active = false;
     };
-  }, [loadAttempt]);
+  }, [loadAttempt, profile.id, oauthClient]);
 
   async function issue() {
     if (busy || !name?.trim()) return;
     setBusy(true);
     setError('');
     try {
-      const { key, ...item } = await api.issueMcpKey(name.trim());
+      const { key, ...item } = await api.issueMcpKey(profile.id, name.trim(), write);
       setKeys((current) => [...(current ?? []), item]);
       setIssued({ ...item, key });
       setName(null);
+      setWrite(false);
       toast('MCP 연결 키를 발급했습니다.');
     } catch (err) {
       setError((err as Error).message);
@@ -64,7 +74,7 @@ export function McpSettings() {
     setBusy(true);
     setError('');
     try {
-      await api.revokeMcpKey(item.id);
+      await api.revokeMcpKey(profile.id, item.id);
       setKeys((current) => current?.filter((key) => key.id !== item.id));
       setIssued((current) => (current?.id === item.id ? null : current));
       toast('MCP 연결 키를 폐기했습니다.');
@@ -80,21 +90,33 @@ export function McpSettings() {
       <h2 className="hk-panel__title" id="s-mcp">
         MCP 연결
       </h2>
-      <p className="hk-text-ui hk-text-muted">내부망 클라이언트에서 이 프로필의 경력 기록, 이력서, 공고를 조회합니다.</p>
-      {client !== 'oauth' && <CopyField label="서버 주소" value={url} action="주소 복사" copied="서버 주소를 복사했습니다." />}
+      <p className="hk-text-ui">
+        연결하면 에이전트가 <strong>「{profile.name}」</strong> 프로필의 공고, 이력서, 포트폴리오, 지원 기록과 알림을 읽을 수 있습니다. 프로필마다 따로
+        연결합니다.
+      </p>
       <div className="hk-stack dym-connection-guide">
-        <h3 className="hk-label">연결 방법</h3>
+        <h3 className="hk-label">연결할 에이전트</h3>
         <div className="hk-chips" role="group" aria-label="연결할 클라이언트">
-          <button className="hk-chip" type="button" aria-pressed={client === 'codex'} onClick={() => setClient('codex')}>
-            Codex
-          </button>
-          <button className="hk-chip" type="button" aria-pressed={client === 'custom'} onClick={() => setClient('custom')}>
-            직접 만든 봇
-          </button>
-          <button className="hk-chip" type="button" aria-pressed={client === 'oauth'} onClick={() => setClient('oauth')}>
-            OAuth
-          </button>
+          {(Object.keys(clients) as Client[]).map((id) => (
+            <button
+              key={id}
+              className="hk-chip"
+              type="button"
+              disabled={busy}
+              aria-pressed={client === id}
+              onClick={() => {
+                if (client === id) return;
+                setName(null);
+                setWrite(false);
+                setIssued(null);
+                setClient(id);
+              }}
+            >
+              {clients[id]}
+            </button>
+          ))}
         </div>
+        {!oauthClient && <CopyField label="서버 주소" value={url} action="주소 복사" copied="서버 주소를 복사했습니다." />}
         {client === 'codex' ? (
           <>
             <p className="hk-text-ui hk-text-muted">
@@ -102,15 +124,15 @@ export function McpSettings() {
             </p>
             <CopyField label="Codex 등록 명령" value={codexCommand} action="명령 복사" copied="Codex 등록 명령을 복사했습니다." multiline />
           </>
-        ) : client === 'oauth' ? (
-          <McpOAuthSettings />
+        ) : oauthClient ? (
+          <McpOAuthSettings profile={profile} muse={client === 'muse'} />
         ) : (
           <p className="hk-text-ui hk-text-muted">
             봇의 원격 MCP 설정에 서버 주소를 넣고 Streamable HTTP를 선택하세요. 연결 키는 <code>Authorization: Bearer &lt;연결 키&gt;</code> 헤더에 넣습니다.
           </p>
         )}
       </div>
-      {client !== 'oauth' && (
+      {!oauthClient && (
         <>
           {keys?.length ? (
             <ul className="hk-list" aria-label="연결 키 목록">
@@ -119,7 +141,8 @@ export function McpSettings() {
                   <div className="hk-list__main">
                     <span className="hk-list__title dym-connection-wrap">{item.name}</span>
                     <span className="hk-list__meta">
-                      발급일 <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleDateString('ko-KR')}</time>
+                      {item.write ? '읽기 및 수정' : '읽기 전용'} · 발급일{' '}
+                      <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleDateString('ko-KR')}</time>
                       {item.lastPoll && (
                         <>
                           {' · 정기 확인 '}
@@ -154,7 +177,9 @@ export function McpSettings() {
           {issued && (
             <div className="hk-stack">
               <CopyField key={issued.id} label="연결 키" value={issued.key} action="키 복사" copied="연결 키를 복사했습니다." />
-              <p className="hk-text-ui hk-text-muted">「{issued.name}」 키는 이 화면에서 한 번만 표시됩니다.</p>
+              <p className="hk-text-ui hk-text-muted">
+                「{issued.name}」 · {issued.write ? '읽기 및 수정' : '읽기 전용'} · 키는 이 화면에서 한 번만 표시됩니다. 채팅에 붙여 넣지 마세요.
+              </p>
               <div>
                 <button className="hk-btn hk-btn--sm" type="button" onClick={() => setIssued(null)}>
                   완료
@@ -202,6 +227,13 @@ export function McpSettings() {
                     onChange={(event) => setName(event.target.value)}
                   />
                 </div>
+                <label className="hk-check hk-check--row">
+                  <input type="checkbox" checked={write} disabled={busy} onChange={(event) => setWrite(event.target.checked)} />
+                  <span>
+                    수정 권한 허용
+                    <span className="hk-row-desc">공고·분석·문서·포트폴리오를 추가하거나 수정하고, 메모를 읽고 편집하며 웹훅을 관리할 수 있습니다.</span>
+                  </span>
+                </label>
                 <div className="hk-cluster">
                   <button className="hk-btn hk-btn--primary hk-btn--sm" type="submit" disabled={!name.trim() || busy}>
                     발급
@@ -212,6 +244,7 @@ export function McpSettings() {
                     disabled={busy}
                     onClick={() => {
                       setName(null);
+                      setWrite(false);
                       setError('');
                     }}
                   >

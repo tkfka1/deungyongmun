@@ -11,7 +11,7 @@ import { cleanCareerGraph } from '../preparation/clean.js';
 import { savedProfile, starterResume } from '../onboarding/index.js';
 import { emptyResume } from '../profile/importer.js';
 import { registerApplicationVersions } from './applicationVersions.js';
-import { registerInsights } from './insights.js';
+import { agentComparison, registerInsights } from './insights.js';
 import { reviewRequirements } from './requirements.js';
 import { recommendCareer } from './career.js';
 import { importJob, JobImportError } from './import.js';
@@ -365,7 +365,19 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
         const job = repo.get(c.req.param('id'));
         if (!job) return c.json({ error: '공고를 찾을 수 없습니다.' }, 404);
         const analysis = c.req.method === 'POST' ? { ai: ctx.ai, signal: c.req.raw.signal } : undefined;
-        const review = await reviewRequirements(job, resumeForFit(job.id), cleanCareerGraph(profileGraph(ctx.store.path)), now(), analysis);
+        const date = now();
+        const comparison =
+          !analysis && ctx.db.prepare("SELECT 1 FROM job_insights WHERE job_id=? AND json_extract(analysis,'$.source')='agent'").get(job.id)
+            ? agentComparison(ctx.store, repo, job, date)
+            : null;
+        const review = await reviewRequirements(
+          job,
+          resumeForFit(job.id),
+          cleanCareerGraph(profileGraph(ctx.store.path)),
+          date,
+          analysis,
+          comparison?.saved ? comparison.lines : undefined,
+        );
         if (analysis) {
           const current = repo.get(job.id);
           if (!current || current.description !== job.description || current.experience !== job.experience) {

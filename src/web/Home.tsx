@@ -1,3 +1,5 @@
+import { agentMode } from './agentMode';
+import { AgentDialog, analysisTask } from './AgentRequest';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { JobInsight } from '../shared/job';
 import { aiApi, type ProviderView } from './aiApi';
@@ -235,18 +237,26 @@ function todayLocal() {
 }
 
 function analysisSource(info: JobInsight, providers: ProviderView[]) {
+  if (info.source === 'agent') return '에이전트 분류';
   if (info.source !== 'ai') return '기본 비교';
   const provider = providers.find((p) => p.id === info.providerId)?.label ?? info.providerId ?? 'AI';
+  if (agentMode) return [provider, info.reportedModel || info.model || '모델 미기록'].join(' · ');
   const model = info.reportedModel || (info.model ? `설정 모델 ${info.model}` : '기본 모델');
   return `${provider} · ${model}`;
 }
 
 export function AnalysisRecord({ info, providers }: { info: JobInsight; providers: ProviderView[] }) {
-  if (info.source !== 'ai') return <span>기본 비교 · 서버에서 자동으로 계산했습니다.</span>;
+  if (info.source === 'local') return <span>기본 비교 · 서버에서 자동으로 계산했습니다.</span>;
   return (
     <span>
-      AI 분석 · {analysisSource(info, providers)}
-      {!info.reportedModel && !info.model && ' (세부 모델명 미기록)'}
+      {info.source === 'agent' ? (
+        '에이전트가 분류한 요건으로 계산했습니다.'
+      ) : (
+        <>
+          {agentMode ? '이전 AI 분석' : 'AI 분석'} · {analysisSource(info, providers)}
+        </>
+      )}
+      {!agentMode && info.source === 'ai' && !info.reportedModel && !info.model && ' (세부 모델명 미기록)'}
       {info.analyzedAt && (
         <>
           {' '}
@@ -290,10 +300,10 @@ export function JobFeature({ jobs, data, providers }: { jobs: JobListItem[]; dat
     <section className="dym-job-feature dym-hero" aria-label="추천 공고">
       <JobLandscape key={job.id} identity={job.id} wide variant={index} />
       <div className="dym-job-feature__body" aria-live="polite" aria-atomic="true">
-        <h2>
+        <p className="dym-job-feature__title">
           <span>{job.company}</span>
           {job.title}
-        </h2>
+        </p>
         <div className="dym-job-feature__meta">
           {info && <FitLabel info={info} />}
           {meta && <span>{meta}</span>}
@@ -326,7 +336,13 @@ export function JobFeature({ jobs, data, providers }: { jobs: JobListItem[]; dat
             <>
               <button className="hk-btn hk-btn--ghost hk-btn--sm dym-source-button" type="button" popoverTarget="job-comparison-info">
                 <Icon name="info" small />
-                <span>{info.source === 'ai' ? `저장된 AI 분석 · ${analysisSource(info, providers)}` : '기본 비교 · 서버에서 자동 계산'}</span>
+                <span>
+                  {info.source === 'agent'
+                    ? '에이전트 분류 · 서버에서 계산'
+                    : info.source === 'ai'
+                      ? `${agentMode ? '이전' : '저장된'} AI 분석 · ${analysisSource(info, providers)}`
+                      : '기본 비교 · 서버에서 자동 계산'}
+                </span>
               </button>
               <div className="dym-comparison-info" id="job-comparison-info" popover="auto">
                 <div className="dym-head">
@@ -344,11 +360,17 @@ export function JobFeature({ jobs, data, providers }: { jobs: JobListItem[]; dat
                 <p>
                   <AnalysisRecord info={info} providers={providers} />
                 </p>
-                <p>
-                  {info.source === 'ai' ? '이전에 AI가 분류한 공고 요건을 사용했습니다.' : '공고 문장에서 요건을 찾았습니다.'} 홈을 열 때 AI를 호출하지
-                  않습니다.
-                </p>
-                <p>AI 분석을 실행하면 공고 문장만 선택한 AI에 보내 업무와 필수·우대 요건을 구분합니다.</p>
+                {agentMode ? (
+                  <p>등용문은 AI를 직접 호출하지 않습니다. 연결한 에이전트에서 공고 요건을 분류하고 저장하면 일치율에 반영됩니다.</p>
+                ) : (
+                  <>
+                    <p>
+                      {info.source === 'ai' ? '이전에 AI가 분류한 공고 요건을 사용했습니다.' : '공고 문장에서 요건을 찾았습니다.'} 홈을 열 때 AI를 호출하지
+                      않습니다.
+                    </p>
+                    <p>AI 분석을 실행하면 공고 문장만 선택한 AI에 보내 업무와 필수·우대 요건을 구분합니다.</p>
+                  </>
+                )}
                 <p>
                   서버가 {info.basis === 'resume' ? '일반 이력서' : '포트폴리오'}와 비교해 일치율을 계산합니다. 필수 요건의 비중이 가장 높습니다. 이 수치는 합격
                   확률을 뜻하지 않습니다.
@@ -439,7 +461,7 @@ export function Home({ jobs, insights, providers, inProgress, selectedId, byFit,
   const variants = useMemo(() => new Map((data ? Array.from(data.keys()) : jobs.map((j) => j.id)).map((id, i) => [id, i % 6])), [data, jobs]);
   const showSaved = rows.some((job) => job.status !== 'saved');
   const comparable = rows.filter((j) => data?.get(j.id)?.score != null);
-  const fresh = comparable.filter((j) => data?.get(j.id)?.source !== 'ai');
+  const fresh = comparable.filter((j) => data?.get(j.id)?.source !== (agentMode ? 'agent' : 'ai'));
   const batch = fresh.length ? fresh : comparable;
   const basis = data?.values().next().value?.basis === 'resume' ? '일반 이력서' : '포트폴리오';
   const last = selection.length === 1 ? data?.get(selection[0].id) : undefined;
@@ -464,7 +486,7 @@ export function Home({ jobs, insights, providers, inProgress, selectedId, byFit,
             {batch.length > 0 && (
               <button className="hk-btn hk-btn--sm hk-btn--ghost dym-batch" type="button" disabled={insights.loading} onClick={() => setSelection(batch)}>
                 <Icon name="target" small />
-                {fresh.length ? 'AI 분석' : 'AI 재분석'} {batch.length}건
+                {agentMode ? 'Muse 분석 요청' : fresh.length ? 'AI 분석' : 'AI 재분석'} {batch.length}건
               </button>
             )}
           </>
@@ -474,7 +496,7 @@ export function Home({ jobs, insights, providers, inProgress, selectedId, byFit,
           const info = data?.get(job.id);
           const matched = info?.matched.slice(0, 3).join(' · ');
           const missing = info?.missing.slice(0, 3).join(' · ');
-          const ai = info?.source === 'ai';
+          const ai = info?.source === (agentMode ? 'agent' : 'ai');
           return (
             <li key={job.id} className="dym-board__row dym-card">
               <a href={href('jobs', job.id)} aria-current={selectedId === job.id ? 'true' : undefined} className="dym-board__link">
@@ -515,13 +537,21 @@ export function Home({ jobs, insights, providers, inProgress, selectedId, byFit,
                     type="button"
                     className="hk-btn hk-btn--sm hk-btn--ghost dym-assess"
                     disabled={insights.loading || info?.score === null}
-                    aria-label={`${job.company} ${job.title} AI ${ai ? '재분석' : '분석'}`}
-                    title={info?.score === null ? info.summary : ai ? `${analysisSource(info, providers)} · AI 재분석` : 'AI로 공고 분석'}
+                    aria-label={`${job.company} ${job.title} ${agentMode ? 'Muse' : 'AI'} ${ai ? '재분석' : '분석'}`}
+                    title={
+                      info?.score === null
+                        ? info.summary
+                        : agentMode
+                          ? 'Muse에 보낼 분석 요청 확인'
+                          : ai
+                            ? `${analysisSource(info, providers)} · AI 재분석`
+                            : 'AI로 공고 분석'
+                    }
                     onClick={() => setSelection([job])}
                   >
                     <span>
                       <Icon name="target" small />
-                      {ai ? 'AI 재분석' : 'AI 분석'}
+                      {agentMode ? 'Muse 분석 요청' : ai ? 'AI 재분석' : 'AI 분석'}
                     </span>
                   </button>
                   {info && <small>{analysisSource(info, providers)}</small>}
@@ -556,10 +586,19 @@ export function Home({ jobs, insights, providers, inProgress, selectedId, byFit,
       {!filtered && <Collections jobs={jobs} data={data} variants={variants} />}
       <footer className="dym-board__info">
         <p>{basis}와 공고의 일치율은 서버에서 자동으로 계산합니다. 합격 확률과 다릅니다.</p>
-        <p>AI 분석은 직접 실행할 때만 공고 문장을 보내고, 다음 방문에는 저장된 결과를 보여 줍니다.</p>
+        <p>
+          {agentMode
+            ? 'Muse에서 요건 분류를 저장한 뒤 다시 비교를 누르면 결과가 반영됩니다.'
+            : 'AI 분석은 직접 실행할 때만 공고 문장을 보내고, 다음 방문에는 저장된 결과를 보여 줍니다.'}
+        </p>
         <p id="board-apply-hint">{APPLY_HINT}</p>
       </footer>
-      {selection.length > 0 && <Analysis previous={last} jobs={selection} providers={providers} update={insights.update} close={() => setSelection([])} />}
+      {agentMode && selection.length > 0 && (
+        <AgentDialog title={`공고 ${selection.length}건 분석 요청`} task={analysisTask(selection.map((row) => row.id))} close={() => setSelection([])} />
+      )}
+      {!agentMode && selection.length > 0 && (
+        <Analysis previous={last} jobs={selection} providers={providers} update={insights.update} close={() => setSelection([])} />
+      )}
     </section>
   );
 }

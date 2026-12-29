@@ -1,3 +1,5 @@
+import { agentMode } from '../agentMode';
+import { AgentRequest } from '../AgentRequest';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { CareerResumeSelection } from '../../shared/career.js';
 import type { JobPosting } from '../../shared/job.js';
@@ -107,7 +109,7 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [existingJobId, setExistingJobId] = useState<string>();
   const [draft, setDraft] = useState(jobDraft);
-  const [importMode, setImportMode] = useState<'source' | 'review'>('source');
+  const [importMode, setImportMode] = useState<'source' | 'review'>(agentMode ? 'review' : 'source');
   const [importText, setImportText] = useState('');
   const [capture, setCapture] = useState<File | null>(null);
   const captureInput = useRef<HTMLInputElement>(null);
@@ -232,7 +234,7 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
   }
 
   function resetImport() {
-    setImportMode('source');
+    setImportMode(agentMode ? 'review' : 'source');
     setImportText('');
     setCapture(null);
     setImportWarning('');
@@ -557,7 +559,11 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
           <Icon name="briefcase" />
           <h2 className="hk-empty__title">{q || filter !== 'all' ? '조건에 맞는 공고가 없습니다' : '아직 공고가 없습니다'}</h2>
           <p className="hk-empty__desc">
-            {q || filter !== 'all' ? '검색어나 필터를 바꿔 보세요.' : '공고 링크, 캡처, 본문으로 추가하거나 원티드에서 가져오세요.'}
+            {q || filter !== 'all'
+              ? '검색어나 필터를 바꿔 보세요.'
+              : agentMode
+                ? '공고를 직접 추가하거나 Muse 또는 원티드에서 가져오세요.'
+                : '공고 링크, 캡처, 본문으로 추가하거나 원티드에서 가져오세요.'}
           </p>
           {(q || filter !== 'all') && (
             <div className="hk-empty__actions">
@@ -631,6 +637,12 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
                 <ErrorBanner message={resumeError.message} onClose={() => setResumeError(null)} />
               )}
               <div className="hk-cluster dym-job-detail__actions">
+                {agentMode && (
+                  <AgentRequest
+                    label="Muse로 맞춤 이력서 작성"
+                    task={`get_job으로 공고 ID ${showing.id}를 읽고 get_career로 확인한 경험 중 요건과 관련 있는 내용을 골라 줘. get_resume_format에 맞춰 이력서를 작성하고 빠진 근거는 질문해 줘. 내가 승인하면 save_resume에 jobId ${showing.id}를 넣어 새 맞춤 이력서로 저장해 줘. 기존 문서는 유지해 줘.`}
+                  />
+                )}
                 <button
                   type="button"
                   className="hk-btn"
@@ -919,7 +931,7 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
 
       <FormDialog
         open={dialog === 'add'}
-        title={importMode === 'source' ? '공고 추가' : '공고 내용 확인'}
+        title={agentMode || importMode === 'source' ? '공고 추가' : '공고 내용 확인'}
         submitLabel={importMode === 'source' ? (busy === 'import' ? '정리 중…' : 'Kiro로 정리') : '공고 저장'}
         secondarySubmitLabel={importMode === 'review' ? '저장하고 계속 추가' : undefined}
         busy={busy === 'add' || busy === 'import'}
@@ -1007,19 +1019,26 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
                   등록된 공고 열기
                 </a>
               )}
-              <button
-                className="hk-btn hk-btn--ghost"
-                type="button"
-                disabled={busy === 'add'}
-                onClick={() => {
-                  setDialogError(null);
-                  setExistingJobId(undefined);
-                  setImportWarning('');
-                  setImportMode('source');
-                }}
-              >
-                입력으로 돌아가기
-              </button>
+              {agentMode ? (
+                <AgentRequest
+                  label="Muse로 공고 찾기·등록"
+                  task="내가 제공하는 채용 링크, 캡처나 공고 본문을 정리해 줘. 검색 요청이면 search_wanted_jobs로 찾아 줘. search_jobs로 중복을 확인하고 회사, 직무, 업무, 지원 요건과 출처를 보여 줘. 내가 승인한 것만 register_job으로 본문과 함께 등록해 줘."
+                />
+              ) : (
+                <button
+                  className="hk-btn hk-btn--ghost"
+                  type="button"
+                  disabled={busy === 'add'}
+                  onClick={() => {
+                    setDialogError(null);
+                    setExistingJobId(undefined);
+                    setImportWarning('');
+                    setImportMode(agentMode ? 'review' : 'source');
+                  }}
+                >
+                  입력으로 돌아가기
+                </button>
+              )}
             </div>
             <label className="hk-check">
               <input type="checkbox" checked={autoResume} onChange={(e) => setAutoResume(e.target.checked)} />

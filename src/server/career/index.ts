@@ -1,13 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
-import { z } from 'zod';
-import { isCareerDate } from '../../shared/careerDates.js';
 import type { CareerCategory, CareerDraft } from '../../shared/career.js';
 import { AiNotConfiguredError } from '../ai/types.js';
 import type { FeatureModule } from '../context.js';
 import { savedProfile } from '../onboarding/index.js';
 import { emptyResume, extractJsonObject } from '../profile/importer.js';
 import { careerGraph, profileGraph, readCategories, readGraph, saveCategory, saveItem, saveMemo } from './graph.js';
+import { itemInput, checkItem } from './input.js';
 import { interviewInput, interviewPrompts } from './interview.js';
 import { addCareerItems } from './resume.js';
 
@@ -28,25 +27,6 @@ function draftFrom(value: unknown, categories: CareerCategory[]): CareerDraft | 
   if (links.some((l) => !l || ![l.from, l.to].every((n) => Number.isInteger(n) && n >= 0 && n < items.length) || !string(l.label, 80))) return null;
   return { items: normalized, links: links.map(({ from, to, label }) => ({ from, to, label: string(label, 80) })) };
 }
-
-const normalize = (value: string) => value.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ');
-const careerDate = z.string().refine((date) => date === '' || isCareerDate(date));
-const period = z.object({ start: careerDate, end: careerDate, ongoing: z.boolean() }).refine(({ start, end, ongoing }) => {
-  if (!end) return true;
-  // 연도와 월처럼 정밀도가 다른 날짜는 양쪽 모두에서 확인되는 부분만 비교한다.
-  return !ongoing && start.slice(0, end.length) <= end.slice(0, start.length);
-});
-const itemInput = z.object({
-  name: z.string().trim().min(1).max(120),
-  categoryId: z.string().trim().min(1).max(64),
-  comment: z.string().trim().max(4000),
-  detail: z.string().trim().max(8000).nullish(),
-  period: period.nullish(),
-  links: z
-    .array(z.object({ to: z.string().min(1).max(64), label: z.string().trim().min(1).max(80) }))
-    .max(200)
-    .optional(),
-});
 
 const SYSTEM = `사용자가 던진 경력 메모를 사실에 근거해 분류한다. 원문에서 확인할 수 없는 수치, 날짜, 역할, 관계를 만들지 않는다.
 불확실한 내용은 detail에 불확실하다고 적는다. 알 수 없는 세부 내용은 빈 문자열을 쓴다.
@@ -141,23 +121,12 @@ export const careerModule: FeatureModule = {
         return c.json({ error: '이름, 분류, 세부 내용과 코멘트를 확인해 주세요.' }, 400);
       }
       const id = c.req.param('id');
-      const { categoryId, name, links } = parsed.data;
       let savedId: string | undefined;
       const result = careerGraph(path, (conn) => {
         const current = readGraph(conn);
         const previous = current.items.find((item) => item.id === id);
-        if (id && !previous) return c.json({ error: '경력 기록을 찾을 수 없습니다.' }, 404);
-        if (!current.categories.some((category) => category.id === categoryId)) return c.json({ error: '분류를 찾을 수 없습니다.' }, 404);
-        if (current.items.some((item) => item.id !== id && item.categoryId === categoryId && normalize(item.name) === normalize(name))) {
-          return c.json({ error: '이 분류에 같은 이름의 경력 기록이 있습니다.' }, 409);
-        }
-        if (links) {
-          const targets = new Set(current.items.map((item) => item.id));
-          if (links.some(({ to }) => to === id || !targets.has(to))) return c.json({ error: '같은 프로필의 다른 기록을 연결해 주세요.' }, 400);
-          if (new Set(links.map(({ to, label }) => `${to}:${normalize(label)}`)).size !== links.length) {
-            return c.json({ error: '같은 기록에 동일한 관계가 두 번 들어갔습니다.' }, 400);
-          }
-        }
+        const issue = checkItem(current, id, parsed.data);
+        if (issue) return c.json({ error: issue.error }, issue.status);
         savedId = saveItem(conn, previous, parsed.data);
         return c.json(readGraph(conn), id ? 200 : 201);
       });

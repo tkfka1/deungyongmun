@@ -68,7 +68,7 @@ export interface AppDeps {
   config: Pick<Config, 'host' | 'account' | 'dataDir'>;
   store: Store;
   pdf: Pick<PdfRenderer, 'render'>;
-  ai: AiService;
+  ai?: AiService;
   webDir?: string;
   publish?: PublishEvent;
   /** 추가로 붙일 기능 모듈 (테스트용). 기본은 jobs, editor */
@@ -109,7 +109,20 @@ function pdfAttachment(filename: string): string {
 export function createApp({ config, store, pdf, ai, publish, webDir = join(packageRoot(), 'dist', 'web'), features = FEATURES }: AppDeps): Hono {
   const app = new Hono();
   const fonts = fontDir();
-  const ctx: AppContext = { config, store, db: store.db, ai, pdf, publish };
+  // 실행 파일에는 모델 제공자가 없다. 이전 형식의 DB 마이그레이션은 계속 적용한다.
+  const ctx: AppContext = {
+    config,
+    store,
+    db: store.db,
+    ai: ai ?? {
+      async complete() {
+        throw new Error('외부 에이전트를 연결하세요.');
+      },
+    },
+    pdf,
+    publish,
+    agentMode: !ai,
+  };
   for (const f of features) f.migrate(store.db);
 
   app.use('*', async (c, next) => {
@@ -134,9 +147,19 @@ export function createApp({ config, store, pdf, ai, publish, webDir = join(packa
     return next();
   });
 
+  if (!ai) {
+    const disabled: MiddlewareHandler = async (c) => c.json({ error: '설정에서 이 프로필에 외부 에이전트를 연결하세요.' }, 410);
+    api.all('/ai/*', disabled);
+    for (const path of ['/jobs/import', '/jobs/:id/insights', '/jobs/:id/requirements', '/editor/import/text', '/career/organize', '/career/interview']) {
+      api.post(path, disabled);
+    }
+  }
+
   api.put('/account/password', login.limit, login.changePassword);
 
-  api.get('/info', (c) => c.json({ name: 'deungyongmun', version: packageVersion(), host: config.host, auth: !!config.account, dataDir: config.dataDir }));
+  api.get('/info', (c) =>
+    c.json({ name: 'deungyongmun', version: packageVersion(), agentMode: !ai, host: config.host, auth: !!config.account, dataDir: config.dataDir }),
+  );
 
   api.get('/resumes', (c) => c.json(store.listResumes()));
 
@@ -219,7 +242,7 @@ export function createApp({ config, store, pdf, ai, publish, webDir = join(packa
     return c.body(null, 204);
   });
 
-  for (const f of features) api.route(`/${f.name}`, f.routes(ctx));
+  for (const f of features) if (ai || f.name !== 'ai') api.route(`/${f.name}`, f.routes(ctx));
 
   api.all('*', (c) => c.json({ error: '없는 API입니다.' }, 404));
   app.route('/api', api);

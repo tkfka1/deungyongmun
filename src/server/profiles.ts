@@ -1,6 +1,6 @@
 // 프로필: 넷플릭스처럼 「누가 쓰나요?」에서 고른다.
 // 프로필마다 SQLite 파일을 따로 둔다. 「기본」 프로필은 데이터 폴더의 원래 DB를 그대로 쓴다.
-// 다른 프로필은 <데이터 폴더>/profiles/<id>/deungyongmun.db. AI 연결 설정(ai_providers)과 프로필 목록은 기본 DB에 둔다.
+// 다른 프로필은 <데이터 폴더>/profiles/<id>/deungyongmun.db. MCP 연결 설정과 프로필 목록은 기본 DB에 둔다.
 // 고른 프로필은 서명한 쿠키(dym_profile)로 기억한다. PIN을 건 프로필은 PIN을 맞혀야 쿠키를 받는다.
 import { createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, rmSync } from 'node:fs';
@@ -81,7 +81,7 @@ export interface HubDeps {
   /** 기본 프로필의 저장소 (데이터 폴더의 원래 DB) */
   store: Store;
   pdf: Pick<PdfRenderer, 'render'>;
-  ai: AiService;
+  ai?: AiService;
   /** 프로필 저장소로 만든 앱. 기능 라우트와 화면을 낸다. */
   createApp: (store: Store, publish: PublishEvent) => Hono;
   /** 테스트에서 웹훅 요청을 로컬 서버로 보낼 때 쓴다. */
@@ -174,14 +174,18 @@ export class ProfileHub {
     return s;
   }
 
+  private publisher(id: string): PublishEvent {
+    return (event, resource) => {
+      publish(this.notifier, id, event, resource)
+        .then(() => this.notifier.deliverDue())
+        .catch((err) => console.error('[webhook] 전송 예약 실패', event, err instanceof Error ? err.name : 'Error'));
+    };
+  }
+
   appFor(id: string): Hono {
     let a = this.apps.get(id);
     if (!a) {
-      a = this.deps.createApp(this.storeFor(id), (event, resource) => {
-        publish(this.notifier, id, event, resource)
-          .then(() => this.notifier.deliverDue())
-          .catch((err) => console.error('[webhook] 전송 예약 실패', event, err instanceof Error ? err.name : 'Error'));
-      });
+      a = this.deps.createApp(this.storeFor(id), this.publisher(id));
       this.apps.set(id, a);
     }
     return a;
@@ -232,7 +236,7 @@ export class ProfileHub {
       this.db,
       (id) => {
         this.appFor(id);
-        return this.storeFor(id);
+        return { store: this.storeFor(id), publish: this.publisher(id) };
       },
       this.notifier,
       config.host,
@@ -385,7 +389,7 @@ export class ProfileHub {
       return c.json(this.list().find((p) => p.id === id));
     });
 
-    /** 프로필과 그 데이터 삭제. 기본 프로필은 지우지 않는다 (AI 연결 설정이 들어 있다). */
+    /** 프로필과 그 데이터 삭제. 기본 프로필은 지우지 않는다 (전체 프로필의 연결 설정이 들어 있다). */
     api.delete('/:id', async (c) => {
       const id = c.req.param('id');
       if (id === DEFAULT_PROFILE) return c.json({ error: '기본 프로필은 지울 수 없습니다. 이름과 색은 바꿀 수 있습니다.' }, 400);
@@ -393,11 +397,17 @@ export class ProfileHub {
       const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
       const check = this.pinOk(id, body?.pin);
       if (!check.ok) return c.json({ error: check.error }, check.status);
+      if (oauth) {
+        for (const grant of await oauth.grants(id)) {
+          await oauth.revoke(id, grant.id);
+          await mcp.forget(id, `grant:${grant.id}`);
+        }
+      }
+      await this.notifier.removeOwner(id);
+      this.db.prepare('DELETE FROM profiles WHERE id = ?').run(id);
       this.stores.get(id)?.close();
       this.stores.delete(id);
       this.apps.delete(id);
-      await this.notifier.removeOwner(id);
-      this.db.prepare('DELETE FROM profiles WHERE id = ?').run(id);
       rmSync(join(config.dataDir, 'profiles', id), { recursive: true, force: true });
       if (this.verify(getCookie(c, PROFILE_COOKIE)) === null) deleteCookie(c, PROFILE_COOKIE, { path: '/' });
       return c.body(null, 204);
@@ -408,6 +418,14 @@ export class ProfileHub {
     if (oauth) app.route('/', oauth.consentRoutes);
     app.route('/api/profiles', api);
 
+    // 다른 탭에서 프로필을 바꾼 뒤 예전 화면으로 연결을 발급하거나 끊지 않도록 한다.
+    app.use('/api/mcp/*', async (c, next) => {
+      const expected = c.req.header('X-Dym-Profile');
+      if (expected !== undefined && expected !== this.verify(getCookie(c, PROFILE_COOKIE))) {
+        return c.json({ error: '선택한 프로필이 바뀌었습니다. 프로필을 다시 골라 주세요.', code: 'profile_required' }, 409);
+      }
+      await next();
+    });
     app.get('/api/mcp/oauth', async (c) => {
       const id = this.verify(getCookie(c, PROFILE_COOKIE));
       if (!id) return c.json({ error: '프로필을 먼저 골라 주세요.', code: 'profile_required' }, 409);
@@ -451,10 +469,11 @@ export class ProfileHub {
       const body = await c.req.json().catch(() => null);
       const name = typeof body?.name === 'string' ? body.name.trim() : '';
       if (!name || name.length > 60 || /\p{Cc}/u.test(name)) return c.json({ error: '연결 이름을 1~60자로 입력해 주세요.' }, 400);
+      if (body.write !== undefined && typeof body.write !== 'boolean') return c.json({ error: '수정 권한은 true 또는 false로 지정해 주세요.' }, 400);
       const keys = mcp.list(id);
       if (keys.length >= 20) return c.json({ error: '연결 키는 프로필당 20개까지 만들 수 있습니다.' }, 409);
       if (keys.some((key) => key.name === name)) return c.json({ error: '같은 이름의 연결 키가 있습니다.' }, 409);
-      return c.json(mcp.issueNamed(id, name), 201);
+      return c.json(mcp.issueNamed(id, name, body.write === true), 201);
     });
     app.delete('/api/mcp/keys/:keyId', (c) => {
       const id = this.verify(getCookie(c, PROFILE_COOKIE));
@@ -463,13 +482,13 @@ export class ProfileHub {
     });
 
     // 그 밖의 API는 고른 프로필의 앱이 받는다. 프로필을 고르지 않았으면 409로 알려 주고 화면이 고르기로 보낸다.
-    const shared = new Set(['/api/info', '/api/ai/providers', '/api/ai/default']);
     app.all('/api/*', (c) => {
       const id = this.verify(getCookie(c, PROFILE_COOKIE));
       const path = c.req.path;
       if (path === '/api/account/password') return this.appFor(DEFAULT_PROFILE).fetch(c.req.raw);
       if (!id) {
-        if (shared.has(path) || path.startsWith('/api/ai/providers/')) return this.appFor(DEFAULT_PROFILE).fetch(c.req.raw);
+        if (path === '/api/info' || (this.deps.ai && (path === '/api/ai/providers' || path === '/api/ai/default' || path.startsWith('/api/ai/providers/'))))
+          return this.appFor(DEFAULT_PROFILE).fetch(c.req.raw);
         return c.json({ error: '프로필을 먼저 골라 주세요.', code: 'profile_required' }, 409);
       }
       if (path === '/api/mcp/key') {

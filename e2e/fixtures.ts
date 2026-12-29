@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { test as base, expect, type Page } from '@playwright/test';
+import { test as base, expect, type APIRequestContext, type Page } from '@playwright/test';
 
 export { expect };
 
@@ -26,14 +26,26 @@ export const test = base.extend<{ app: App; firstVisit: boolean; noProfile: bool
       if (/status of 40[39]/.test(t)) return;
       errors.push(t);
     });
-    await use(new App(page));
+    await use(new App(page, request, firstVisit, noProfile));
     // 화면에서 처리되지 않은 오류가 나면 실패로 본다.
     expect(errors, '브라우저 콘솔 오류').toEqual([]);
   },
 });
 
 export class App {
-  constructor(readonly page: Page) {}
+  constructor(
+    readonly page: Page,
+    private request: APIRequestContext,
+    private firstVisit: boolean,
+    private noProfile: boolean,
+  ) {}
+
+  async useAgentMode() {
+    await this.request.post('/__e2e/reset?agent=1' + (this.firstVisit ? '&onboarding=1' : ''));
+    if (!this.noProfile) {
+      for (const client of [this.page.request, this.request]) await expect(await client.post('/api/profiles/default/select', { data: {} })).toBeOK();
+    }
+  }
 
   async open(hash = '#/resume') {
     await this.page.goto(`/${hash}`);

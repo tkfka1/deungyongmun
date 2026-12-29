@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { collectItems, type Annotation } from '../shared/resume.js';
 import { aiApi, type JobSummary, type Message, type Proposal, type ProviderView } from './aiApi';
 import { api, type ResumeDetails, type ResumeSummary } from './api';
+import { agentMode } from './agentMode';
 import { jobsApi } from './jobs/api';
 
 export interface Checked {
@@ -47,7 +48,12 @@ export function useWorkspace() {
     resumeIdRef.current = id;
     setDocumentError(null);
     try {
-      const [r, a, t, job] = await Promise.all([api.resume(id), api.annotations(id), aiApi.thread(id), jobsApi.resumeTarget(id, jobId)]);
+      const [r, a, t, job] = await Promise.all([
+        api.resume(id),
+        api.annotations(id),
+        agentMode ? { messages: [], proposals: [], running: false } : aiApi.thread(id),
+        jobsApi.resumeTarget(id, jobId),
+      ]);
       if (loadVersion.current !== version) return;
       setRecord(r);
       setLoadedDocument(request);
@@ -72,6 +78,7 @@ export function useWorkspace() {
   }, []);
 
   useEffect(() => {
+    if (agentMode) return;
     aiApi
       .providers()
       .then(setProviders)

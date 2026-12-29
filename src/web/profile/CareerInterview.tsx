@@ -1,3 +1,4 @@
+import { agentMode } from '../agentMode';
 import { useEffect, useRef, useState } from 'react';
 import { CAREER_KINDS, type CareerItem } from '../../shared/career.js';
 import { appendInterview, careerInterview, interviewLabels, type InterviewAnswers, type InterviewPrompts } from '../../shared/careerInterview.js';
@@ -99,7 +100,7 @@ export function CareerInterview(props: Props) {
                     : '아는 내용만 적어 주세요. 빈 답변은 건너뜁니다.'}
               </p>
             </div>
-            {step === 0 && request.fields.length > 0 && mode === 'local' && (
+            {!agentMode && step === 0 && request.fields.length > 0 && mode === 'local' && (
               <div className="hk-cluster">
                 <button type="button" className="hk-btn hk-btn--sm" onClick={() => void customize()}>
                   AI 맞춤 질문

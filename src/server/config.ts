@@ -94,7 +94,7 @@ export function changeAccountPassword(account: Account, current: string, passwor
   Object.assign(account, next);
 }
 
-export const HELP = `등용문 (deungyongmun): 로컬 AI 이력서 작업실
+export const HELP = `등용문 (deungyongmun): 프로필별 MCP 이력서 작업실
 
 사용법:
   npm start -- [옵션]        (또는 node bin/deungyongmun.js [옵션])

@@ -1,11 +1,14 @@
 import { useId, useRef, useState } from 'react';
+import { agentMode } from './agentMode';
 import { aiApi, type ProviderView } from './aiApi';
 import type { ServerInfo } from './api';
 import { McpSettings } from './McpSettings';
 import { PasswordSettings } from './PasswordSettings';
+import type { Profile } from './profilesApi';
 import { toast } from './ui/hk';
 import { Icon } from './ui/Icon';
 import { WebhookSettings } from './WebhookSettings';
+import './agent-settings.css';
 
 const GROUPS: { kind: ProviderView['kind']; title: string; note: string }[] = [
   { kind: 'cli', title: '구독 CLI', note: '이 컴퓨터에 설치하고 로그인한 공식 CLI를 실행합니다. 각자의 구독 사용량에 포함됩니다.' },
@@ -186,12 +189,14 @@ function ProviderRow({ p, onChange }: { p: ProviderView; onChange: () => void })
 }
 
 export function Settings({
+  profile,
   info,
   providers,
   onChange,
   onRestartOnboarding,
   onManageProfiles,
 }: {
+  profile: Profile;
   info: ServerInfo | null;
   providers: ProviderView[];
   onChange: () => void;
@@ -208,7 +213,8 @@ export function Settings({
         </div>
       </div>
 
-      <div className="dym-settings">
+      <div className={agentMode ? 'dym-settings dym-settings--agent' : 'dym-settings'}>
+        {agentMode && <McpSettings profile={profile} />}
         <section className="hk-panel dym-settings__account" aria-labelledby="s-account">
           <h2 className="hk-panel__title" id="s-account">
             계정 및 프로필
@@ -225,43 +231,45 @@ export function Settings({
           </div>
         </section>
 
-        <McpSettings />
+        {!agentMode && <McpSettings profile={profile} />}
         <WebhookSettings />
 
-        <section className="hk-stack dym-settings__ai" aria-labelledby="s-ai">
-          <div className="hk-panel">
-            <h2 className="hk-panel__title" id="s-ai">
-              AI 연결
-            </h2>
-            <p className="hk-text-ui hk-text-muted">CLI는 도구를 끈 채 빈 폴더에서 실행합니다.</p>
-            {hiddenCount > 0 && (
-              <label className="hk-switch hk-switch--row">
-                <input type="checkbox" role="switch" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
-                <span>
-                  설치되지 않은 CLI도 보기<span className="hk-row-desc">설치 방법과 함께 {hiddenCount}개를 더 보여 줍니다.</span>
-                </span>
-              </label>
-            )}
-          </div>
+        {!agentMode && (
+          <section className="hk-stack dym-settings__ai" aria-labelledby="s-ai">
+            <div className="hk-panel">
+              <h2 className="hk-panel__title" id="s-ai">
+                AI 연결
+              </h2>
+              <p className="hk-text-ui hk-text-muted">CLI는 도구를 끈 채 빈 폴더에서 실행합니다.</p>
+              {hiddenCount > 0 && (
+                <label className="hk-switch hk-switch--row">
+                  <input type="checkbox" role="switch" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
+                  <span>
+                    설치되지 않은 CLI도 보기<span className="hk-row-desc">설치 방법과 함께 {hiddenCount}개를 더 보여 줍니다.</span>
+                  </span>
+                </label>
+              )}
+            </div>
 
-          {GROUPS.map((g) => {
-            const rows = providers.filter((p) => p.kind === g.kind && (showAll || g.kind === 'api' || p.installed || p.enabled));
-            if (!rows.length) return null;
-            return (
-              <section key={g.kind} className="hk-panel" aria-labelledby={`s-${g.kind}`}>
-                <h3 className="hk-panel__title" id={`s-${g.kind}`}>
-                  {g.title}
-                </h3>
-                <p className="hk-text-ui hk-text-muted">{g.note}</p>
-                <div className="hk-stack hk-gap-0">
-                  {rows.map((p) => (
-                    <ProviderRow key={p.id} p={p} onChange={onChange} />
-                  ))}
-                </div>
-              </section>
-            );
-          })}
-        </section>
+            {GROUPS.map((g) => {
+              const rows = providers.filter((p) => p.kind === g.kind && (showAll || g.kind === 'api' || p.installed || p.enabled));
+              if (!rows.length) return null;
+              return (
+                <section key={g.kind} className="hk-panel" aria-labelledby={`s-${g.kind}`}>
+                  <h3 className="hk-panel__title" id={`s-${g.kind}`}>
+                    {g.title}
+                  </h3>
+                  <p className="hk-text-ui hk-text-muted">{g.note}</p>
+                  <div className="hk-stack hk-gap-0">
+                    {rows.map((p) => (
+                      <ProviderRow key={p.id} p={p} onChange={onChange} />
+                    ))}
+                  </div>
+                </section>
+              );
+            })}
+          </section>
+        )}
 
         {info && (
           <section className="hk-panel dym-settings__info" aria-labelledby="s-info">

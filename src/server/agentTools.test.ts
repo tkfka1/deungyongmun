@@ -1,0 +1,332 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { collectItems, validateResume } from '../shared/resume.js';
+import { portfolioRevision, registerAgentTools } from './agentTools.js';
+import { profileGraph } from './career/graph.js';
+import { Store } from './db.js';
+import { JobsRepo, migrateJobs } from './jobs/repo.js';
+import type { FetchLike } from './jobs/wanted.js';
+import { savedProfile } from './onboarding/index.js';
+
+async function setup(
+  t: TestContext,
+  write = true,
+  fetch: FetchLike = async () => {
+    throw new Error('unexpected fetch');
+  },
+) {
+  const dir = mkdtempSync(join(tmpdir(), 'dym-agent-'));
+  const store = Store.open(dir);
+  migrateJobs(store.db);
+  const jobs = new JobsRepo(store.db);
+  const events: string[] = [];
+  const server = new McpServer({ name: 'dym', version: '1' });
+  registerAgentTools(server, { store, jobs, write, fetch, publish: (name) => events.push(name) });
+  const client = new Client({ name: 'agent', version: '1' });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  t.after(async () => {
+    await client.close();
+    await server.close();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await server.connect(a);
+  await client.connect(b);
+  const call = async (name: string, input: Record<string, unknown> = {}, error = false) => {
+    const result = await client.callTool({ name, arguments: input });
+    const value = (result.content as { text: string }[])[0].text;
+    assert.equal(Boolean(result.isError), error, name + ' ' + value);
+    return error ? value : JSON.parse(value);
+  };
+  return { store, jobs, client, call, events };
+}
+
+const posting = { title: 'SRE', company: '테스트 회사', description: '배포 자동화와 장애 대응', url: 'https://example.com/jobs/4' };
+const resume = {
+  title: '지원용 이력서',
+  data: {
+    version: 1,
+    template: 'report',
+    sections: [{ kind: 'experience', title: '경력', entries: [{ title: '회사', bullets: [{ text: '배포 절차를 개선했습니다.' }] }] }],
+  },
+};
+
+test('읽기 연결과 편집 연결의 도구 목록, 권한 힌트와 입력 스키마를 분리한다', async (t) => {
+  const reader = await setup(t, false);
+  const editor = await setup(t);
+  const tools = (await reader.client.listTools()).tools;
+  assert.deepEqual(tools.map(({ name }) => name).sort(), ['get_resume_format', 'search_jobs', 'search_wanted_jobs']);
+  assert.ok(tools.every((tool) => tool.annotations?.readOnlyHint && !tool.annotations.destructiveHint));
+  assert.deepEqual(
+    tools.filter((tool) => tool.annotations?.openWorldHint).map(({ name }) => name),
+    ['search_wanted_jobs'],
+  );
+  await reader.call('register_job', posting, true);
+  assert.equal(reader.jobs.all().length, 0);
+  const available = (await editor.client.listTools()).tools;
+  assert.equal(available.length, 9);
+  assert.ok(available.every((tool) => tool.inputSchema.additionalProperties === false));
+  assert.deepEqual(
+    available
+      .filter((tool) => !tool.annotations?.readOnlyHint)
+      .map(({ name }) => name)
+      .sort(),
+    ['add_career_memo', 'register_job', 'save_portfolio_item', 'save_resume', 'save_resume_note'],
+  );
+  await editor.call('register_job', { ...posting, profileId: 'other' }, true);
+  await editor.call('get_resume_format', { profileId: 'other' }, true);
+  assert.equal(editor.jobs.all().length, 0);
+});
+
+test('외부 검색은 원티드 고정 주소만 사용하고 URL을 등록할 때는 요청을 보내지 않는다', async (t) => {
+  const urls: string[] = [];
+  const { call, jobs, events } = await setup(t, true, async (url, init) => {
+    urls.push(url);
+    assert.equal(init.redirect, 'error');
+    if (urls.length === 2) return new Response('', { status: 403 });
+    return Response.json({ data: [{ id: 123, position: '개발자', company: { name: '공개 공고' } }] });
+  });
+  const { listings } = await call('search_wanted_jobs', { keyword: '개발&years=10', years: 3 });
+  const url = new URL(urls[0]);
+  assert.equal(url.origin + url.pathname, 'https://www.wanted.co.kr/api/v4/jobs');
+  assert.equal(url.searchParams.get('years'), '3');
+  assert.equal(url.searchParams.get('keyword'), '개발&years=10');
+  assert.equal(jobs.all().length, 0);
+  const job = await call('register_job', listings[0]);
+  assert.equal(job.hasDescription, false);
+  assert.equal(jobs.get(job.id)?.sourceId, '123');
+  const complete = { ...listings[0], description: '원문' };
+  const mismatch = await call('register_job', { ...complete, title: '다른 공고' });
+  assert.equal(mismatch.filledDescription, false);
+  assert.equal(jobs.get(job.id)?.description, '');
+  const filled = await call('register_job', complete);
+  assert.equal(filled.created, false);
+  assert.equal(filled.hasDescription, true);
+  assert.equal(filled.filledDescription, true);
+  await call('register_job', { ...complete, description: '수정 시도' });
+  assert.equal(jobs.get(job.id)?.description, complete.description);
+  assert.deepEqual(events, ['job.created', 'job.updated']);
+  await call('register_job', posting);
+  assert.equal(urls.length, 1);
+  await call('register_job', { ...posting, url: 'javascript:alert(1)' }, true);
+  await call('register_job', { ...posting, url: 'https://a:b@example.com/' }, true);
+  await call('search_wanted_jobs', { keyword: '웹', url: 'https://example.org' }, true);
+  assert.match(await call('search_wanted_jobs', { keyword: '웹' }, true), /403/);
+  assert.equal(urls.length, 2);
+});
+
+test('저장 공고를 프로필 안에서만 검색하고 중복 등록은 기존 내용을 보존한다', async (t) => {
+  const { jobs, call, events } = await setup(t);
+  const other = await setup(t);
+  const job = await call('register_job', posting);
+  const duplicate = await call('register_job', { ...posting, description: '변경', url: posting.url + '?utm_source=test' });
+  assert.equal(job.created, true);
+  assert.equal(duplicate.created, false);
+  assert.equal(job.id, duplicate.id);
+  assert.equal(jobs.get(job.id)?.description, posting.description);
+  assert.equal((await call('search_jobs', { keyword: '장애' }))[0].id, job.id);
+  assert.deepEqual(await call('search_jobs', { keyword: '%' }), []);
+  assert.deepEqual(await call('search_jobs', { keyword: 'SRE', status: 'hidden' }), []);
+  assert.deepEqual(await other.call('search_jobs', { keyword: 'SRE' }), []);
+  await other.call('save_resume', { ...resume, jobId: job.id }, true);
+  assert.equal(other.store.listResumes().length, 0);
+  assert.deepEqual(events, ['job.created']);
+});
+
+test('이력서 한 건을 공고에 연결하고 편집 시 지원 기록의 다음 버전을 남기며 기존 제출용 PDF를 유지한다', async (t) => {
+  const { jobs, store, call, events } = await setup(t);
+  store.addDocumentType('자기소개서');
+  savedProfile(store.db);
+  store.db.prepare('INSERT INTO app_settings (key,value) VALUES (?,?)').run('profile.basics', JSON.stringify({ name: '테스트 사용자', links: [] }));
+  const { id: jobId } = await call('register_job', posting);
+  const { documentTypes, example } = await call('get_resume_format');
+  assert.deepEqual(documentTypes, ['이력서', '자기소개서']);
+  const intro = await call('save_resume', { ...example, jobId, documentType: '자기소개서' });
+  assert.equal(intro.primary, false);
+  assert.equal(jobs.resumeForJob(jobId), null);
+  const application = jobs.createApplication({
+    jobId,
+    company: posting.company,
+    title: posting.title,
+    status: '지원 예정',
+    appliedAt: null,
+    nextStep: '',
+    note: '',
+    resumeId: null,
+  });
+  const saved = await call('save_resume', { ...resume, jobId });
+  assert.equal(saved.primary, true);
+  const initial = store.getResume(saved.id)!;
+  assert.equal(validateResume(initial.data), null);
+  assert.equal(initial.data.basics.name, '테스트 사용자');
+  assert.equal(collectItems(initial.data).size, 1);
+  assert.ok(store.saveSubmissionPdf(saved.id, 'resume.pdf', Uint8Array.from([1, 2, 3])));
+  const revise = { ...resume, jobId, id: saved.id, title: '업데이트' };
+  await call('save_resume', revise, true);
+  const updated = await call('save_resume', {
+    ...revise,
+    expectedUpdatedAt: initial.updatedAt,
+    data: { ...initial.data, basics: undefined, template: undefined },
+  });
+  assert.equal(updated.hasSubmissionPdf, true);
+  assert.deepEqual(Array.from(store.getSubmissionPdf(saved.id)!.content), [1, 2, 3]);
+  assert.equal(store.getResume(saved.id)?.data.template, 'report');
+  assert.equal(store.getResume(saved.id)?.title, revise.title);
+  assert.equal(jobs.getApplication(application.id)?.status, '지원 예정');
+  const versions = store.db.prepare('SELECT title, data, content FROM application_versions WHERE application_id=? ORDER BY version').all(application.id);
+  assert.deepEqual(JSON.parse(String(versions[0].data)), initial.data);
+  assert.deepEqual(versions[1].content, Uint8Array.from([1, 2, 3]));
+  assert.equal(versions[2].content, null);
+  assert.equal(store.getResume(intro.id)?.updatedAt, intro.updatedAt);
+  assert.equal(store.getResume(intro.id)?.data.sections[0]?.title, example.data.sections[0]?.title);
+  assert.equal(store.getResume(intro.id)?.data.sections[0]?.entries[0]?.title, example.data.sections[0]?.entries[0]?.title);
+  assert.equal(store.getResume(intro.id)?.data.template, example.data.template);
+  assert.deepEqual(
+    versions.map((row) => row.title),
+    [resume.title, resume.title, revise.title],
+  );
+  await call('save_resume', { ...revise, expectedUpdatedAt: 'stale' }, true);
+  const extra = await call('save_resume', { ...resume, title: '대안', jobId });
+  assert.equal(extra.primary, false);
+  assert.equal(jobs.resumeForJob(jobId), saved.id);
+  assert.equal(jobs.documentsForJob(jobId).length, 3);
+  assert.deepEqual(events, [
+    'job.created',
+    'document.created',
+    'job.updated',
+    'document.created',
+    'job.updated',
+    'document.updated',
+    'document.created',
+    'job.updated',
+  ]);
+});
+
+test('서로 다른 공고에 공유된 문서는 수정하지 않고 새 맞춤 문서를 연결한다', async (t) => {
+  const { jobs, store, call } = await setup(t);
+  const first = await call('register_job', posting);
+  const second = await call('register_job', { ...posting, title: '다른 공고', url: 'https://example.com/jobs/5' });
+  const { id, updatedAt } = await call('save_resume', { ...resume, jobId: first.id });
+  jobs.attachDocument(second.id, id);
+  const edit = { ...resume, title: '수정 시도', jobId: second.id };
+  await call('save_resume', { ...edit, id, expectedUpdatedAt: updatedAt }, true);
+  const copy = await call('save_resume', edit);
+  assert.equal(store.getResume(id)?.title, resume.title);
+  assert.equal(jobs.resumeForJob(first.id), id);
+  assert.equal(jobs.resumeForJob(second.id), copy.id);
+});
+
+test('이력서 형식 오류와 잘못된 연결은 저장하지 않고 연결 실패 시 부분 저장을 취소한다', async (t) => {
+  const { store, call, events } = await setup(t);
+  const { id: jobId } = await call('register_job', posting);
+  const { id, updatedAt } = await call('save_resume', resume);
+  await call('save_resume', { ...resume, id, expectedUpdatedAt: updatedAt, jobId }, true);
+  await call('save_resume', { ...resume, documentType: '없는 탭' }, true);
+  const sentence = { id: 'duplicate', text: '문장' };
+  for (const patch of [
+    { template: 'other' },
+    { sections: [] },
+    { sections: [{ title: '경력', kind: 'experience', entries: [{ title: '', bullets: [sentence, sentence] }] }] },
+  ]) {
+    await call('save_resume', { ...resume, data: { ...resume.data, ...patch } }, true);
+  }
+  store.db.exec("CREATE TRIGGER reject_link BEFORE INSERT ON job_resumes BEGIN SELECT RAISE(ABORT,'internal error'); END");
+  const error = await call('save_resume', { ...resume, jobId }, true);
+  assert.doesNotMatch(error, /internal error/);
+  assert.deepEqual(events, ['job.created', 'document.created']);
+  assert.equal(store.listResumes().length, 1);
+});
+
+test('문장 메모를 편집할 때 최신 상태를 확인하고 기존 메모를 고아로 만드는 저장을 거절한다', async (t) => {
+  const { call, store } = await setup(t);
+  const other = await setup(t);
+  const { id, updatedAt } = await call('save_resume', resume);
+  const [itemId] = collectItems(store.getResume(id)!.data).keys();
+  const note = { resumeId: id, itemId, comment: '원문 확인' };
+  await call('save_resume_note', { ...note, itemId: 'missing' }, true);
+  const created = await call('save_resume_note', note);
+  const [read] = await call('list_resume_notes', { resumeId: id });
+  assert.equal(read.revision, created.revision);
+  assert.equal(read.text, resume.data.sections[0].entries[0].bullets[0].text);
+  await call('save_resume_note', { ...note, comment: '확인 완료' }, true);
+  await call('save_resume_note', { ...note, comment: '확인 완료', expectedRevision: created.revision });
+  await call('save_resume_note', { ...note, expectedRevision: created.revision }, true);
+  await call('save_resume', { ...resume, id, expectedUpdatedAt: updatedAt }, true);
+  assert.equal(store.listAnnotations(id)[0].comment, '확인 완료');
+  await other.call('list_resume_notes', { resumeId: id }, true);
+  await other.call('save_resume_note', note, true);
+  await other.call('save_resume', { ...resume, id, expectedUpdatedAt: updatedAt }, true);
+});
+
+test('포트폴리오 항목은 원문과 코멘트를 노출하지 않고 수정하며 관계, 분류, 날짜와 버전을 검증한다', async (t) => {
+  const { call, store, events } = await setup(t);
+  const other = await setup(t);
+  const graph = () => profileGraph(store.path);
+  const project = { name: '결제 프로젝트', categoryId: 'projects' };
+  const period = { start: '2024-02-29', end: '', ongoing: true };
+  const skill = await call('save_portfolio_item', { categoryId: 'skills', name: 'TypeScript' });
+  const item = await call('save_portfolio_item', {
+    ...project,
+    period,
+    detail: '첫 원문',
+    appendComment: '개인 메모',
+    links: [{ to: skill.id, label: '사용' }],
+  });
+  assert.doesNotMatch(JSON.stringify(item), /개인 메모|첫 원문/);
+  const patch = { ...project, id: item.id, expectedRevision: item.revision };
+  const changed = await call('save_portfolio_item', { ...patch, detail: '수정 내용', appendComment: '확인 예정' });
+  assert.notEqual(changed.revision, item.revision);
+  const snapshot = graph();
+  const saved = snapshot.items.find((i) => i.id === item.id)!;
+  assert.deepEqual(saved.period, period);
+  assert.equal(saved.comment, '개인 메모\n확인 예정');
+  assert.equal(saved.originalDetail, '첫 원문');
+  assert.equal(saved.detail, '수정 내용');
+  assert.equal(portfolioRevision({ ...saved, comment: '', originalDetail: '변경' }, snapshot.links), changed.revision);
+  assert.notEqual(portfolioRevision(saved, []), changed.revision);
+  assert.equal(snapshot.links.length, 1);
+  await other.call('save_portfolio_item', { ...patch, expectedRevision: changed.revision }, true);
+  await other.call('save_portfolio_item', { ...project, links: [{ to: item.id, label: '연결' }] }, true);
+  await call('save_portfolio_item', patch, true);
+  await call('save_portfolio_item', { ...project, name: '결제  프로젝트' }, true);
+  for (const bad of [
+    { comment: '교체' },
+    { detail: null },
+    { categoryId: 'missing' },
+    { period: { ...period, start: '2025-02-29' } },
+    { links: [{ to: item.id, label: '자기 자신' }] },
+  ]) {
+    await call('save_portfolio_item', { ...patch, expectedRevision: changed.revision, ...bad }, true);
+  }
+  assert.deepEqual(graph(), snapshot);
+  assert.deepEqual(events, ['career.updated', 'career.updated', 'career.updated']);
+});
+
+test('경력 메모는 원문이 같아도 과거 설명을 보존하고 같은 항목, 관계를 중복 생성하지 않는다', async (t) => {
+  const { store, call } = await setup(t);
+  const draft = {
+    text: '결제 서비스 배포 경험',
+    items: [
+      { kind: 'projects', name: '결제', detail: '배포' },
+      { kind: 'skills', name: 'Go', detail: '서비스 개발' },
+    ],
+    links: [{ from: 0, to: 1, label: '사용 기술' }],
+  };
+  const { itemIds } = await call('add_career_memo', draft);
+  assert.equal(itemIds.length, 2);
+  await call('add_career_memo', draft);
+  await call('add_career_memo', { ...draft, items: [{ ...draft.items[0], detail: '서비스 개발' }, draft.items[1]] });
+  await call('add_career_memo', { ...draft, links: [{ from: 0, to: 2, label: '사용' }] }, true);
+  await call('add_career_memo', { ...draft, items: [draft.items[0], draft.items[0]] }, true);
+  await call('add_career_memo', { ...draft, items: [{ ...draft.items[0], kind: 'none' }, draft.items[1]] }, true);
+  const graph = profileGraph(store.path);
+  assert.equal(graph.items.length, 2);
+  assert.deepEqual(graph.links, [{ from: itemIds[0], to: itemIds[1], label: '사용 기술' }]);
+  assert.deepEqual(new Set(graph.items.find((i) => i.id === itemIds[0])?.detail.split('\n')), new Set(['배포', '서비스 개발']));
+});

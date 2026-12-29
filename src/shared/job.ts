@@ -36,7 +36,7 @@ export interface JobRequirement {
 }
 
 export interface RequirementReview {
-  source: 'local' | 'ai' | 'fallback';
+  source: 'local' | 'agent' | 'ai' | 'fallback';
   resumeTitle: string | null;
   requirements: JobRequirement[];
   truncated: boolean;
@@ -55,7 +55,7 @@ export interface JobInsight {
   level: 'strong' | 'possible' | 'check' | 'unknown';
   matched: string[];
   missing: string[];
-  source: 'local' | 'ai';
+  source: 'local' | 'agent' | 'ai';
   summary: string;
   providerId?: string;
   model?: string | null;

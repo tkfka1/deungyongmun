@@ -1,3 +1,4 @@
+import { agentMode } from '../agentMode';
 import { draftWithEdits } from '../../shared/draftEdits';
 import { DraftInspection } from './DraftInspection';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -382,14 +383,16 @@ export function Drafts({ jobId, initial, checkpoint, restored, onCheckpoint, onD
               )}
             </>
           )}
-          <ModelChoice
-            provider={provider}
-            model={model}
-            onChange={(p, m) => {
-              setProvider(p);
-              setModel(m);
-            }}
-          />
+          {!agentMode && (
+            <ModelChoice
+              provider={provider}
+              model={model}
+              onChange={(p, m) => {
+                setProvider(p);
+                setModel(m);
+              }}
+            />
+          )}
         </fieldset>
       ) : (
         <>
@@ -404,9 +407,11 @@ export function Drafts({ jobId, initial, checkpoint, restored, onCheckpoint, onD
           )}
           {currentDoc && session && (
             <>
-              <fieldset disabled={!!busy || stale}>
-                <ModelChoice review {...reviewModel} onChange={(provider, model) => setReviewModel({ provider, model })} />
-              </fieldset>
+              {!agentMode && (
+                <fieldset disabled={!!busy || stale}>
+                  <ModelChoice review {...reviewModel} onChange={(provider, model) => setReviewModel({ provider, model })} />
+                </fieldset>
+              )}
               <DraftInspection
                 kind={currentDoc.kind}
                 session={session}

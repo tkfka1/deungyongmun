@@ -209,8 +209,9 @@ export function readGraph(c: Connection): CareerGraph {
   return { items, links, categories };
 }
 
-export function saveMemo(c: Connection, text: string, draft: CareerDraft): void {
-  const memoId = key(text);
+export function saveMemo(c: Connection, text: string, draft: CareerDraft, mode: 'edit' | 'append' = 'edit'): string[] {
+  // 에이전트는 메모를 추가만 한다. 같은 원문을 다시 정리해도 저장된 원문 설명을 덮어쓰지 않는다.
+  const memoId = mode === 'append' ? 'agent:' + key(JSON.stringify([text, draft])) : key(text);
   const saved = readGraph(c).items;
   const existing = new Map(saved.map((item) => [itemId({ kind: item.categoryId, name: item.name }), item.id]));
   const used = new Set(saved.map((item) => item.id));
@@ -245,4 +246,5 @@ export function saveMemo(c: Connection, text: string, draft: CareerDraft): void 
     );
     mergeLinks(c, Array.from(links.values()));
   });
+  return ids;
 }

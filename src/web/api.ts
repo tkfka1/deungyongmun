@@ -14,6 +14,8 @@ export type ResumeDetails = ResumeRecord & { hasSubmissionPdf: boolean };
 
 export interface McpOAuthGrant {
   id: string;
+  host: string;
+  write: boolean;
   name: string;
   createdAt: string;
   /** 마지막으로 list_unread_activity를 부른 때(Meta Muse 같은 정기 확인). */
@@ -45,12 +47,18 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (res.status === 204 ? undefined : await res.json()) as T;
 }
 
+// 다른 탭에서 프로필을 바꾼 뒤 이전 설정 화면으로 연결을 발급하거나 폐기하지 않도록 한다.
+const mcpHeaders = (profileId: string) => ({ 'X-Dym-Profile': profileId });
+
 export const api = {
-  mcpKeys: () => request<McpKeySummary[]>('/api/mcp/keys'),
-  issueMcpKey: (name: string) => request<McpKeySummary & { key: string }>('/api/mcp/keys', { method: 'POST', body: JSON.stringify({ name }) }),
-  revokeMcpKey: (id: string) => request<void>(`/api/mcp/keys/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  mcpOAuth: () => request<McpOAuthStatus>('/api/mcp/oauth'),
-  revokeMcpOAuth: (id: string) => request<void>(`/api/mcp/oauth/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  mcpKeys: (profileId: string) => request<McpKeySummary[]>('/api/mcp/keys', { headers: mcpHeaders(profileId) }),
+  issueMcpKey: (profileId: string, name: string, write: boolean) =>
+    request<McpKeySummary & { key: string }>('/api/mcp/keys', { method: 'POST', headers: mcpHeaders(profileId), body: JSON.stringify({ name, write }) }),
+  revokeMcpKey: (profileId: string, id: string) =>
+    request<void>(`/api/mcp/keys/${encodeURIComponent(id)}`, { method: 'DELETE', headers: mcpHeaders(profileId) }),
+  mcpOAuth: (profileId: string) => request<McpOAuthStatus>('/api/mcp/oauth', { headers: mcpHeaders(profileId) }),
+  revokeMcpOAuth: (profileId: string, id: string) =>
+    request<void>(`/api/mcp/oauth/${encodeURIComponent(id)}`, { method: 'DELETE', headers: mcpHeaders(profileId) }),
   webhooks: () => request<WebhookSummary[]>(webhooks),
   createWebhook: (input: WebhookInput) => request<{ webhook: WebhookSummary; secret?: string }>(webhooks, { method: 'POST', body: JSON.stringify(input) }),
   updateWebhook: (id: string, input: Partial<WebhookInput & { enabled: boolean }>) =>

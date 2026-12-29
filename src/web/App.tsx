@@ -1,5 +1,7 @@
+import { AgentProfile, ResumeAgent } from './AgentRequest';
 import { useCallback, useEffect, useState } from 'react';
-import { api, type ServerInfo } from './api';
+import { agentMode, serverInfo } from './agentMode';
+import type { ServerInfo } from './api';
 import { ChatPanel } from './ChatPanel';
 import { JobsView } from './jobs/JobsView';
 import { Onboarding, onboardingApi, type OnboardingState } from './Onboarding';
@@ -68,7 +70,9 @@ export function App() {
           }}
         />
       ) : (
-        <Shell key={me.id} me={me} state={state} reload={reload} />
+        <AgentProfile.Provider value={me.name}>
+          <Shell key={me.id} me={me} state={state} reload={reload} />
+        </AgentProfile.Provider>
       )}
     </DialogProvider>
   );
@@ -96,10 +100,7 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
   const documentError = ws.documentError?.id === requestedDocument && ws.documentError.jobId === requestedJob ? ws.documentError.message : null;
 
   useEffect(() => {
-    api
-      .info()
-      .then(setInfo)
-      .catch(() => setInfo(null));
+    serverInfo.then(setInfo).catch(() => setInfo(null));
     onboardingApi
       .get()
       .then(setOnboarding)
@@ -192,7 +193,7 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
               <div className="dym-work__main">
                 <ResumeView ws={ws} onClearJob={() => ws.clearJob()} />
               </div>
-              <ChatPanel ws={ws} />
+              {agentMode ? <ResumeAgent ws={ws} /> : <ChatPanel ws={ws} />}
             </div>
           )}
         </main>
@@ -218,6 +219,7 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
 
       {route.page === 'settings' && (
         <Settings
+          profile={me}
           info={info}
           providers={ws.providers}
           onChange={ws.reloadProviders}

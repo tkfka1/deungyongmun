@@ -154,8 +154,9 @@ export async function reviewRequirements(
   graph: CareerGraph,
   now: Date,
   analysis?: { ai: AiService; signal: AbortSignal },
+  classified?: PostingLine[],
 ): Promise<RequirementReview> {
-  const lines = postingLines(job.description, cleanDetail);
+  const lines = classified ? [...classified] : postingLines(job.description, cleanDetail);
   const experience = cleanDetail(job.experience ?? '');
   if (experience && parseHardMinYears(experience) !== null && !lines.some(({ text }) => text.includes(experience))) {
     lines.unshift({ kind: 'required', text: experience });
@@ -168,7 +169,7 @@ export async function reviewRequirements(
   const terms = termsFor(ordered, record, graph);
   const years = record ? resumeYears(record.data, now) : null;
   return {
-    source: aiLines ? 'ai' : analysis ? 'fallback' : 'local',
+    source: classified ? 'agent' : aiLines ? 'ai' : analysis ? 'fallback' : 'local',
     resumeTitle: record?.title ?? null,
     requirements: ordered.map((line) => compare(line, terms, evidence, years)),
     truncated: distinct.length > LIMIT,

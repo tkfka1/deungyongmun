@@ -1,6 +1,7 @@
 // MCP 연동 전체를 실제 HTTP 서버와 공식 MCP SDK 클라이언트로 확인한다:
 // OAuth(프로필 승인), 연결 키, 알림 도구(Grok·Paseo·dots), 설정 화면의 웹훅 관리 API, 예전 웹훅 표 옮기기.
 import assert from 'node:assert/strict';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -15,9 +16,10 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { McpError } from '@modelcontextprotocol/sdk/types.js';
 import { generateWebhookSecret, nodeTransport, pollRequest, verifyGrokWebhook, verifyStandardWebhook } from 'hkaimcp';
 import type { CareerGraph } from '../shared/career.js';
+import type { JobInsight, RequirementReview } from '../shared/job.js';
 import { MUSE_REQUEST } from '../shared/integrations.js';
 import { z } from 'zod';
-import { AiManager } from './ai/manager.js';
+import { portfolioRevision } from './agentTools.js';
 import { createApp } from './app.js';
 import { makeAccount } from './config.js';
 import { Store } from './db.js';
@@ -94,14 +96,12 @@ async function start(
     ...(options.withOAuth && { mcpOrigin: base }),
   };
   const pdf = { render: async () => Buffer.from('') };
-  const ai = new AiManager(store.db, () => null);
   hub = new ProfileHub({
     config,
     store,
     pdf,
-    ai,
     webhookPost: hooks.post,
-    createApp: (s, publish) => createApp({ config, store: s, pdf, ai, publish }),
+    createApp: (s, publish) => createApp({ config, store: s, pdf, publish }),
     ...(options.clientDocuments && { clientDocuments: options.clientDocuments }),
   });
   app = hub.root();
@@ -150,19 +150,170 @@ async function start(
   };
 }
 
-async function keyClient(app: Awaited<ReturnType<typeof start>>, name = 'agent') {
-  const issued = await app.call('POST', '/api/mcp/keys', { name });
-  assert.equal(issued.status, 201);
-  const { key, id } = (await issued.json()) as { key: string; id: string };
+async function connect(app: Awaited<ReturnType<typeof start>>, name: string, key: string) {
   const client = new Client({ name, version: '1' });
   await client.connect(new StreamableHTTPClientTransport(new URL(`${app.base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${key}` } } }));
-  return { client, key, id };
+  return client;
+}
+
+async function keyClient(app: Awaited<ReturnType<typeof start>>, name = 'agent', write?: boolean) {
+  const issued = await app.call('POST', '/api/mcp/keys', { name, write });
+  assert.equal(issued.status, 201);
+  const result = (await issued.json()) as { key: string; id: string; write: boolean };
+  assert.equal(result.write, write === true);
+  return { client: await connect(app, name, result.key), ...result };
 }
 
 const text = (result: unknown) => (result as { content: { text: string }[] }).content[0]?.text ?? '';
 const json = (result: unknown) => JSON.parse(text(result));
 
 describe('MCP connections and notifications', () => {
+  test('previous named keys and single keys keep read access but never gain write access', async (t) => {
+    const hooks = await receiver();
+    const key = `dym_mcp_${randomBytes(32).toString('base64url')}`;
+    const app = await start(hooks, {
+      before(dataDir) {
+        const db = new DatabaseSync(join(dataDir, 'deungyongmun.db'));
+        db.exec('CREATE TABLE mcp_connections (id TEXT PRIMARY KEY, profile_id TEXT, name TEXT, digest TEXT, created_at TEXT)');
+        db.prepare("INSERT INTO mcp_connections VALUES ('old', 'default', '기존', ?, '2025-01-01')").run(createHash('sha256').update(key).digest('hex'));
+        db.close();
+      },
+    });
+    t.after(async () => {
+      await app.close();
+      await hooks.close();
+    });
+    const legacy = (await (await app.call('POST', '/api/mcp/key', {})).json()) as { key: string };
+    for (const token of [key, legacy.key]) {
+      const client = await connect(app, 'old', token);
+      assert.deepEqual(json(await client.callTool({ name: 'get_workspace' })), { profile: '나', write: false });
+      assert.ok(!(await client.listTools()).tools.some((tool) => tool.name === 'save_resume'));
+      await client.close();
+    }
+    const keys = (await (await app.call('GET', '/api/mcp/keys')).json()) as { write: boolean }[];
+    assert.deepEqual(
+      keys.map((item) => item.write),
+      [false, false],
+    );
+  });
+
+  test('write keys, reads, events and keys in another browser tab stay with their own profile', async (t) => {
+    const hooks = await receiver();
+    const app = await start(hooks);
+    const reader = await keyClient(app, 'Muse 조회');
+    const writer = await keyClient(app, 'Muse 편집', true);
+    t.after(async () => {
+      await reader.client.close();
+      await writer.client.close();
+      await app.close();
+      await hooks.close();
+    });
+    assert.equal((await app.call('POST', '/api/mcp/keys', { name: '잘못된 권한', write: 'true' })).status, 400);
+    const allowed = (await reader.client.listTools()).tools.map(({ name }) => name);
+    const editable = (await writer.client.listTools()).tools.map(({ name }) => name);
+    for (const read of ['get_workspace', 'get_resume_format', 'search_jobs', 'search_wanted_jobs', 'analyze_job']) assert.ok(allowed.includes(read), read);
+    for (const change of [
+      'register_job',
+      'save_job_analysis',
+      'save_resume',
+      'save_portfolio_item',
+      'add_career_memo',
+      'list_resume_notes',
+      'save_resume_note',
+      'set_notification_webhook',
+    ]) {
+      assert.ok(!allowed.includes(change) && editable.includes(change), change);
+    }
+    const posting = { company: '예시 회사', title: '서비스 개발자', description: '웹 서비스 운영과 배포' };
+    assert.equal((await reader.client.callTool({ name: 'register_job', arguments: posting })).isError, true);
+    await assert.rejects(reader.client.request({ method: 'events/subscribe', params: {} }, z.looseObject({})), { code: -32601 });
+    assert.deepEqual(json(await reader.client.callTool({ name: 'list_jobs' })), []);
+    const other = (await (await app.call('POST', '/api/profiles/default/copy', { name: '다른 프로필' })).json()) as { id: string };
+    await app.call('POST', `/api/profiles/${other.id}/select`, {});
+    const stale = { 'X-Dym-Profile': 'default' };
+    assert.equal((await app.call('POST', '/api/mcp/keys', { name: '다른 탭', write: true }, stale)).status, 409);
+    assert.equal((await app.call('GET', '/api/mcp/oauth', undefined, stale)).status, 409);
+    assert.deepEqual(await (await app.call('GET', '/api/mcp/keys')).json(), []);
+    const second = await keyClient(app, 'Muse 편집', true);
+    assert.deepEqual(json(await second.client.callTool({ name: 'get_workspace' })), { profile: '다른 프로필', write: true });
+    assert.deepEqual(json(await writer.client.callTool({ name: 'get_workspace' })), { profile: '나', write: true });
+    const inserted = await writer.client.callTool({ name: 'register_job', arguments: posting });
+    assert.ok(!inserted.isError, text(inserted));
+    await app.deliver();
+    const [job] = json(await reader.client.callTool({ name: 'list_jobs' }));
+    assert.equal(job.title, posting.title);
+    const detail = json(await reader.client.callTool({ name: 'get_job', arguments: { id: job.id } }));
+    assert.deepEqual([detail.documents, detail.tailoredResumeId], [[], null]);
+    assert.deepEqual(json(await second.client.callTool({ name: 'list_jobs' })), []);
+    assert.equal((await second.client.callTool({ name: 'get_job', arguments: { id: job.id } })).isError, true);
+    const unread = json(await reader.client.callTool({ name: 'list_unread_activity' }));
+    assert.ok(unread.events.some((event: { id: string }) => event.id === job.id));
+    assert.deepEqual(json(await second.client.callTool({ name: 'list_unread_activity' })).events, []);
+    await second.client.close();
+    assert.equal((await app.call('DELETE', `/api/profiles/${other.id}`, {})).status, 204);
+    assert.equal((await app.call('POST', '/mcp', {}, { Authorization: `Bearer ${second.key}` })).status, 401);
+  });
+
+  test('an agent can classify a posting and attach a long formatted resume through MCP without a model provider', async (t) => {
+    const hooks = await receiver();
+    const app = await start(hooks);
+    const { client } = await keyClient(app, '이력서 작성', true);
+    t.after(async () => {
+      await client.close();
+      await app.close();
+      await hooks.close();
+    });
+    const run = async (name: string, args: Record<string, unknown> = {}) => {
+      const reply = await client.callTool({ name, arguments: args });
+      assert.ok(!reply.isError, text(reply).slice(0, 200));
+      return json(reply);
+    };
+    const { id: jobId } = await run('register_job', { company: '테스트', title: '서비스 개발자', description: 'Kubernetes를 이용한 서비스 운영 경험' });
+    await run('save_portfolio_item', { categoryId: 'projects', name: '컨테이너 전환', detail: 'Kubernetes에서 서비스를 운영했습니다.' });
+    const before = await run('analyze_job', { jobId });
+    assert.equal(before.source, 'local');
+    const classification = { jobId, revision: before.revision, requirements: [{ index: 0, kind: 'required' }] };
+    const insights = async () => ((await (await app.call('GET', '/api/jobs/insights')).json()) as JobInsight[])[0]!;
+    const review = async () => (await (await app.call('GET', `/api/jobs/${jobId}/requirements`)).json()) as RequirementReview;
+    for (const requirements of [[...classification.requirements, ...classification.requirements], [{ index: 500, kind: 'preferred' }]]) {
+      const rejected = await client.callTool({ name: 'save_job_analysis', arguments: { ...classification, requirements } });
+      assert.equal(rejected.isError, true, 'duplicate or invalid line');
+    }
+    assert.equal((await insights()).source, 'local');
+    const analysis = await run('save_job_analysis', classification);
+    assert.equal(analysis.source, 'agent');
+    assert.equal((await client.callTool({ name: 'save_job_analysis', arguments: classification })).isError, true, 'stale revision');
+    const updated = await run('analyze_job', { jobId });
+    assert.equal(updated.source, 'agent');
+    assert.equal(updated.lines[0].kind, 'required');
+    const insight = await insights();
+    assert.deepEqual([insight.source, insight.score], ['agent', analysis.score]);
+    const requirements = await review();
+    assert.deepEqual([requirements.source, requirements.requirements[0]?.kind], ['agent', 'required']);
+
+    await run('save_portfolio_item', { categoryId: 'skills', name: 'Docker' });
+    assert.equal((await insights()).source, 'local');
+    assert.equal((await review()).source, 'local');
+    assert.equal((await run('analyze_job', { jobId })).source, 'local');
+    const stale = await client.callTool({ name: 'save_job_analysis', arguments: { ...classification, revision: updated.revision } });
+    assert.equal(stale.isError, true, 'a portfolio change invalidates the previous result and revision');
+
+    const { example } = await run('get_resume_format');
+    example.data.sections[0].entries[0].bullets = Array.from({ length: 12 }, (_, index) => ({
+      text: `${index + 1}. ${'배포와 운영 절차를 개선했습니다. '.repeat(180)}`,
+    }));
+    assert.ok(Buffer.byteLength(JSON.stringify(example)) > 64 * 1024);
+    const resume = await run('save_resume', { ...example, jobId });
+    const detail = await run('get_job', { id: jobId });
+    assert.equal(detail.tailoredResumeId, resume.id);
+    assert.ok(detail.documents.some(({ id }: { id: string }) => id === resume.id));
+    const saved = await run('get_resume', { id: resume.id });
+    assert.equal(saved.hasSubmissionPdf, false);
+    assert.equal(saved.data.sections[0].entries[0].bullets.length, 12);
+    const response = await app.call('GET', `/api/resumes/${resume.id}`);
+    assert.deepEqual(await response.json(), saved, 'the browser and agent see the same document');
+  });
+
   test('get_career shares the edited details without the original text or private comments', async (t) => {
     const hooks = await receiver();
     const app = await start(hooks);
@@ -182,14 +333,17 @@ describe('MCP connections and notifications', () => {
     const { originalDetail, comment, ...shared } = graph.items[0]!;
     assert.equal(originalDetail, '이전 세부 내용');
     assert.equal(comment, item.comment);
-    assert.deepEqual(json(await client.callTool({ name: 'get_career', arguments: {} })), { ...graph, items: [shared] });
+    assert.deepEqual(json(await client.callTool({ name: 'get_career', arguments: {} })), {
+      ...graph,
+      items: [{ ...shared, revision: portfolioRevision(graph.items[0]!, graph.links) }],
+    });
   });
 
   test('a connection key gets the profile tools and the shared notification tool names', async () => {
     const hooks = await receiver();
     const app = await start(hooks);
     try {
-      const { client } = await keyClient(app);
+      const { client } = await keyClient(app, 'agent', true);
       const names = (await client.listTools()).tools.map((t) => t.name);
       for (const name of [
         'list_resumes',
@@ -216,7 +370,7 @@ describe('MCP connections and notifications', () => {
     const hooks = await receiver();
     const app = await start(hooks);
     try {
-      const { client } = await keyClient(app);
+      const { client } = await keyClient(app, 'agent', true);
       const prepared = json(await client.callTool({ name: 'prepare_grok_webhook', arguments: { url: hooks.url('/grok') } }));
       const tested = json(await client.callTool({ name: 'test_notification_webhook', arguments: { provider: 'grok', replacementId: prepared.replacementId } }));
       assert.equal(tested.status, 200);
@@ -239,7 +393,7 @@ describe('MCP connections and notifications', () => {
     const hooks = await receiver();
     const app = await start(hooks);
     try {
-      const { client, id } = await keyClient(app);
+      const { client, id } = await keyClient(app, 'agent', true);
       const secret = generateWebhookSecret();
       hooks.reply((hit) => {
         if (!verifyStandardWebhook({ headers: hit.headers as Record<string, string>, body: hit.body, secret })) return { status: 401 };
@@ -452,6 +606,7 @@ describe('MCP connections and notifications', () => {
       const page = await app.call('GET', consentPath);
       const html = await page.text();
       assert.match(html, /테스트 연결/);
+      assert.doesNotMatch(html, /name="write"/);
       assert.doesNotMatch(page.headers.get('content-security-policy') ?? '', /form-action/);
       const nonce = /name="nonce" value="([^"]+)"/.exec(html)?.[1] ?? '';
       const request = /name="request" value="([^"]+)"/.exec(html)?.[1] ?? '';
@@ -464,6 +619,10 @@ describe('MCP connections and notifications', () => {
       });
       assert.notEqual(forged.status, 303, 'without the approval cookie and profile it is refused');
 
+      const escalated = await app.call('POST', '/oauth/consent', new URLSearchParams({ request, nonce, decision: 'allow', write: '1' }).toString(), {
+        'content-type': 'application/x-www-form-urlencoded',
+      });
+      assert.equal(escalated.status, 400, 'legacy read-only requests cannot approve a write scope');
       const approved = await app.call('POST', '/oauth/consent', new URLSearchParams({ request, nonce, decision: 'allow' }).toString(), {
         'content-type': 'application/x-www-form-urlencoded',
       });
@@ -475,10 +634,13 @@ describe('MCP connections and notifications', () => {
       const client = new Client({ name: 'oauth', version: '1' });
       await client.connect(new StreamableHTTPClientTransport(new URL(`${app.base}/mcp`), { authProvider: provider }));
       assert.ok((await client.listTools()).tools.some((t) => t.name === 'list_resumes'));
+      assert.deepEqual(json(await client.callTool({ name: 'get_workspace' })), { profile: '나', write: false });
+      assert.ok(!(await client.listTools()).tools.some((t) => t.name === 'register_job'));
       await client.close();
 
-      const grants = (await (await app.call('GET', '/api/mcp/oauth')).json()) as { grants: { id: string; name: string }[] };
+      const grants = (await (await app.call('GET', '/api/mcp/oauth')).json()) as { grants: { id: string; name: string; write: boolean }[] };
       assert.equal(grants.grants[0]?.name, '테스트 연결');
+      assert.equal(grants.grants[0]?.write, false);
       assert.equal((await app.call('DELETE', `/api/mcp/oauth/${grants.grants[0]?.id}`)).status, 204);
       const denied = await fetch(`${app.base}/mcp`, {
         method: 'POST',
@@ -539,18 +701,28 @@ describe('Meta Muse', () => {
       assert.match(html, /<dd>Meta Muse<\/dd>/);
       assert.match(html, /앱 정보를 올린 곳<\/dt><dd>connectors\.muse\.ai<\/dd>/);
       assert.ok(html.includes(MUSE_REQUEST), 'what to tell Muse');
+      assert.match(html, /type="checkbox" name="write" value="1">/, 'write access requires explicit approval');
       const nonce = /name="nonce" value="([^"]+)"/.exec(html)?.[1] ?? '';
       const request = /name="request" value="([^"]+)"/.exec(html)?.[1] ?? '';
-      const approved = await app.call('POST', '/oauth/consent', new URLSearchParams({ request, nonce, decision: 'allow' }).toString(), {
+      const approval = new URLSearchParams({ request, nonce, decision: 'allow', write: '1' }).toString();
+      const other = (await (await app.call('POST', '/api/profiles', { name: '다른 탭에서 선택' })).json()) as { id: string };
+      const stale = await app.call('POST', '/oauth/consent', approval, { 'content-type': 'application/x-www-form-urlencoded' });
+      assert.equal(stale.status, 400, 'consent cannot silently move to a different profile');
+      await app.call('POST', '/api/profiles/default/select', {});
+      const approved = await app.call('POST', '/oauth/consent', approval, {
         'content-type': 'application/x-www-form-urlencoded',
       });
+      assert.equal(approved.status, 303);
       const code = new URL(approved.headers.get('location') ?? '').searchParams.get('code') ?? '';
       assert.equal(await auth(provider, { serverUrl: `${app.base}/mcp`, authorizationCode: code }), 'AUTHORIZED');
 
-      const grants = async () => ((await (await app.call('GET', '/api/mcp/oauth')).json()) as { grants: { lastPoll: string | null }[] }).grants;
+      const grants = async () => ((await (await app.call('GET', '/api/mcp/oauth')).json()) as { grants: { lastPoll: string | null; write: boolean }[] }).grants;
       assert.equal((await grants())[0]?.lastPoll, null);
+      assert.equal((await grants())[0]?.write, true);
       const client = new Client({ name: 'muse', version: '1' });
       await client.connect(new StreamableHTTPClientTransport(new URL(`${app.base}/mcp`), { authProvider: provider }));
+      assert.deepEqual(json(await client.callTool({ name: 'get_workspace' })), { profile: '나', write: true });
+      assert.ok((await client.listTools()).tools.some((t) => t.name === 'save_resume'));
       await client.callTool({ name: 'list_unread_activity', arguments: {} });
       await client.close();
       assert.match((await grants())[0]?.lastPoll ?? '', /^\d{4}-\d\d-\d\dT/, 'shown as 정기 확인');
@@ -561,6 +733,30 @@ describe('Meta Muse', () => {
       await polling.close();
       const keys = (await (await app.call('GET', '/api/mcp/keys')).json()) as { id: string; lastPoll: string | null }[];
       assert.match(keys.find((k) => k.id === id)?.lastPoll ?? '', /^\d{4}-/);
+
+      // The same client can obtain an independent read-only grant on another profile.
+      await app.call('POST', `/api/profiles/${other.id}/select`, {});
+      assert.deepEqual(await grants(), []);
+      delete state.tokens;
+      assert.equal(await auth(provider, { serverUrl: `${app.base}/mcp` }), 'REDIRECT');
+      const again = await fetch(state.authUrl as URL, { redirect: 'manual' });
+      const next = new URL(again.headers.get('location') ?? '');
+      const consent = await (await app.call('GET', next.pathname + next.search)).text();
+      const unchecked = new URLSearchParams({
+        request: /name="request" value="([^"]+)"/.exec(consent)?.[1] ?? '',
+        nonce: /name="nonce" value="([^"]+)"/.exec(consent)?.[1] ?? '',
+        decision: 'allow',
+      });
+      const read = await app.call('POST', '/oauth/consent', unchecked.toString(), { 'content-type': 'application/x-www-form-urlencoded' });
+      const authorizationCode = new URL(read.headers.get('location') ?? '').searchParams.get('code') ?? '';
+      assert.equal(await auth(provider, { serverUrl: `${app.base}/mcp`, authorizationCode }), 'AUTHORIZED');
+      assert.equal((await grants())[0]?.write, false);
+      const headers = { Authorization: `Bearer ${(state.tokens as { access_token: string }).access_token}` };
+      assert.equal((await app.call('GET', '/mcp', undefined, headers)).status, 405, 'valid token, POST required');
+      assert.equal((await app.call('DELETE', `/api/profiles/${other.id}`, {})).status, 204);
+      assert.equal((await app.call('POST', '/mcp', {}, headers)).status, 401);
+      await app.call('POST', '/api/profiles/default/select', {});
+      assert.equal((await grants())[0]?.write, true, 'the original grant is unaffected');
     } finally {
       await app.close();
       await hooks.close();
@@ -573,7 +769,7 @@ describe('unread activity per connection', () => {
     const hooks = await receiver();
     const app = await start(hooks);
     try {
-      const a = await keyClient(app, 'muse-a');
+      const a = await keyClient(app, 'muse-a', true);
       const b = await keyClient(app, 'muse-b');
       const read = async (c: Awaited<ReturnType<typeof keyClient>>) =>
         (json(await c.client.callTool({ name: 'list_unread_activity', arguments: {} })).events as { id: string }[]).map((e) => e.id);

@@ -41,6 +41,7 @@ export interface WebhookSummary {
 export interface McpKeySummary {
   id: string;
   name: string;
+  write: boolean;
   createdAt: string;
   /** 이 연결이 마지막으로 list_unread_activity를 부른 때(Meta Muse 같은 정기 확인). */
   lastPoll?: string | null;

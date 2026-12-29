@@ -95,7 +95,7 @@ let store: Store | null = null;
 let hub: ProfileHub | null = null;
 let app: ReturnType<ProfileHub['root']>;
 
-function reset(onboarding = false) {
+function reset(onboarding = false, agentMode = false) {
   // 앞 테스트의 요청이 아직 돌고 있을 수 있으니 이전 DB는 조금 뒤에 닫는다.
   const old = { store, hub, dataDir };
   if (old.store)
@@ -108,13 +108,13 @@ function reset(onboarding = false) {
   store = Store.open(dataDir);
   store.seedIfEmpty();
   // claude CLI가 설치된 것처럼 보이게 하고 켜 둔다. 실제 실행은 FakeAi.complete가 대신한다.
-  const ai = new FakeAi(store.db, (command) => (command === 'claude' ? '/usr/bin/claude' : null));
+  const ai = agentMode ? undefined : new FakeAi(store.db, (command) => (command === 'claude' ? '/usr/bin/claude' : null));
   const config = { host: '127.0.0.1', account: null, dataDir };
   hub = new ProfileHub({ config, store, pdf, ai, createApp: (s, publish) => createApp({ config, store: s, pdf, ai, publish }) });
   app = hub.root();
   hub.appFor('default'); // 표를 만든다 (migrate)
-  ai.saveSetting('claude', { enabled: true });
-  ai.setDefault('claude');
+  ai?.saveSetting('claude', { enabled: true });
+  ai?.setDefault('claude');
   // 기본은 처음 설정을 마친 상태. 처음 설정 테스트만 ?onboarding=1로 초기화한다.
   if (!onboarding) store.db.prepare("INSERT INTO app_settings (key, value) VALUES ('onboarding.done', 'e2e')").run();
 }
@@ -127,7 +127,7 @@ serve(
     fetch: (req) => {
       const url = new URL(req.url);
       if (url.pathname === '/__e2e/reset' && req.method === 'POST') {
-        reset(url.searchParams.get('onboarding') === '1');
+        reset(url.searchParams.get('onboarding') === '1', url.searchParams.get('agent') === '1');
         return new Response(null, { status: 204 });
       }
       return app.fetch(req);

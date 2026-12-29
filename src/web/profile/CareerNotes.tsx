@@ -1,3 +1,5 @@
+import { agentMode } from '../agentMode';
+import { AgentRequest } from '../AgentRequest';
 import { useEffect, useState } from 'react';
 import { DEFAULT_CAREER_CATEGORIES, type CareerDraft, type CareerGraph, type CareerItemPayload } from '../../shared/career.js';
 import { employmentMonths } from '../../shared/careerDates.js';
@@ -126,39 +128,61 @@ export function CareerNotes() {
       <p role="status" className="dym-career-notice">
         {notice}
       </p>
-      <form
-        className="hk-panel dym-career-panel dym-career-capture"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void run('organize', async () => setDraft(await request<CareerDraft>('/organize', { text })));
-        }}
-      >
-        <label className="hk-label" htmlFor="career-memo">
-          경력 메모
-        </label>
-        <textarea
-          id="career-memo"
-          className="hk-textarea"
-          rows={2}
-          placeholder="회사, 프로젝트, 기술을 자유롭게 적어 주세요."
-          maxLength={8000}
-          value={text}
-          disabled={busy !== null}
-          aria-describedby="career-memo-help"
-          onChange={(e) => {
-            setText(e.target.value);
-            setDraft(null);
+      {agentMode ? (
+        <div className="hk-cluster">
+          <AgentRequest
+            label="Muse로 경력 메모 정리"
+            task="이어 보낼 메모에서 회사, 기간, 맡은 일, 사용 기술과 결과를 정리해 줘. get_career에서 기존 분류와 기록을 확인하고 중복은 합쳐 줘. 불확실한 부분은 물어보고, 승인하면 새 메모와 관계를 add_career_memo로 추가하고 기존 기록은 save_portfolio_item으로 수정해 줘."
+          />
+          <button
+            className="hk-btn hk-btn--sm hk-btn--ghost"
+            type="button"
+            disabled={busy !== null}
+            onClick={() =>
+              void run('save', async () => {
+                setGraph(await request<CareerGraph>());
+                setNotice('최신 기록을 불러왔습니다.');
+              })
+            }
+          >
+            <Icon name="refresh" small /> 기록 다시 읽기
+          </button>
+        </div>
+      ) : (
+        <form
+          className="hk-panel dym-career-panel dym-career-capture"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void run('organize', async () => setDraft(await request<CareerDraft>('/organize', { text })));
           }}
-        />
-        <button className="hk-btn" disabled={!graph || busy !== null || !text.trim()} type="submit">
-          {busy === 'organize' ? '정리 중…' : 'AI로 정리'}
-        </button>
-        <p className="hk-help" id="career-memo-help">
-          {text.trim()
-            ? '메모와 분류, 일치하는 기록 이름을 기본 AI에 보냅니다. 정리 결과는 확인 후 저장합니다.'
-            : 'AI가 메모를 분류하고 관련 기록을 연결합니다.'}
-        </p>
-      </form>
+        >
+          <label className="hk-label" htmlFor="career-memo">
+            경력 메모
+          </label>
+          <textarea
+            id="career-memo"
+            className="hk-textarea"
+            rows={2}
+            placeholder="회사, 프로젝트, 기술을 자유롭게 적어 주세요."
+            maxLength={8000}
+            value={text}
+            disabled={busy !== null}
+            aria-describedby="career-memo-help"
+            onChange={(e) => {
+              setText(e.target.value);
+              setDraft(null);
+            }}
+          />
+          <button className="hk-btn" disabled={!graph || busy !== null || !text.trim()} type="submit">
+            {busy === 'organize' ? '정리 중…' : 'AI로 정리'}
+          </button>
+          <p className="hk-help" id="career-memo-help">
+            {text.trim()
+              ? '메모와 분류, 일치하는 기록 이름을 기본 AI에 보냅니다. 정리 결과는 확인 후 저장합니다.'
+              : 'AI가 메모를 분류하고 관련 기록을 연결합니다.'}
+          </p>
+        </form>
+      )}
       {draft && (
         <section className="hk-panel dym-career-panel" aria-labelledby="career-review">
           <h2 id="career-review">정리 결과 확인</h2>

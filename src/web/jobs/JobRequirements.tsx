@@ -1,3 +1,5 @@
+import { agentMode } from '../agentMode';
+import { AgentRequest, analysisTask } from '../AgentRequest';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RequirementReview, RequirementStatus } from '../../shared/job.js';
 import { href } from '../ui/route';
@@ -114,16 +116,25 @@ export function JobRequirements({ jobId }: { jobId: string }) {
               <a className="hk-btn hk-btn--sm" href={href('profile')}>
                 포트폴리오 보완하기
               </a>
-              <button type="button" className="hk-btn hk-btn--sm" disabled={busy} onClick={() => void load(data.source !== 'ai')}>
-                {busy ? '분류 중…' : data.source === 'ai' ? '기본 분류로 돌아가기' : 'AI로 요건 분류'}
-              </button>
-              <span role="status" className="hk-text-ui hk-text-muted">
-                {data.source === 'fallback'
-                  ? 'AI 결과를 확인할 수 없어 기본 분류를 표시합니다.'
-                  : data.source === 'ai'
-                    ? '이번 화면에만 AI 분류를 적용했습니다.'
-                    : 'AI 분류 시 공고 문장만 전송합니다.'}
-              </span>
+              {agentMode ? (
+                <>
+                  <AgentRequest label="Muse로 요건 분류" task={analysisTask([jobId])} />
+                  <span className="hk-help">{data.source === 'agent' ? '에이전트가 저장한 분류입니다.' : '공고 원문의 구분을 따릅니다.'}</span>
+                </>
+              ) : (
+                <>
+                  <button type="button" className="hk-btn hk-btn--sm" disabled={busy} onClick={() => void load(data.source !== 'ai')}>
+                    {busy ? '분류 중…' : data.source === 'ai' ? '기본 분류로 돌아가기' : 'AI로 요건 분류'}
+                  </button>
+                  <span role="status" className="hk-text-ui hk-text-muted">
+                    {data.source === 'fallback'
+                      ? 'AI 결과를 확인할 수 없어 기본 분류를 표시합니다.'
+                      : data.source === 'ai'
+                        ? '이번 화면에만 AI 분류를 적용했습니다.'
+                        : 'AI 분류 시 공고 문장만 전송합니다.'}
+                  </span>
+                </>
+              )}
             </div>
           </>
         ))}

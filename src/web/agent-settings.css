@@ -1,0 +1,40 @@
+.dym-settings.dym-settings--agent {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "mcp" "account" "webhooks" "info";
+}
+
+@media (min-width: 900px) {
+  .dym-settings.dym-settings--agent {
+    grid-template-columns: minmax(0, 2fr) minmax(17rem, 1fr);
+    grid-template-rows: auto auto 1fr;
+    grid-template-areas: "mcp account" "mcp webhooks" "mcp info";
+  }
+}
+
+.dym-settings__mcp {
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+
+.dym-settings__mcp .hk-list__title,
+.dym-settings__mcp .hk-list__meta {
+  white-space: normal;
+}
+
+.dym-settings__mcp .dym-connection-steps > li + li {
+  margin-block-start: var(--hk-space-2);
+}
+
+@container (max-width: 24rem) {
+  .dym-settings__mcp .dym-connection-copy,
+  .dym-settings__mcp .hk-list__item {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .dym-settings__mcp .dym-connection-copy > input,
+  .dym-settings__mcp .hk-list__main {
+    flex: none;
+    inline-size: 100%;
+  }
+}

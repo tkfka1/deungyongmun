@@ -52,7 +52,7 @@ function linkedDocuments(ctx: AppContext) {
 }
 
 // 전체 공고를 비교할 때도 경력 그래프는 한 번만 읽는다. 개인 메모는 제외하고 인턴 기간은 연차에 합산하지 않는다.
-function portfolio(ctx: AppContext, repo: JobsRepo, now: Date) {
+function portfolio(ctx: Pick<AppContext, 'store'>, repo: JobsRepo, now: Date) {
   const today = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
   // 그래프가 비었을 때만 일반 이력서를 쓴다. 맞춤 문서는 자신의 일치도에 영향을 주지 않는다.
   const graph = profileGraph(ctx.store.path);
@@ -160,6 +160,39 @@ function compare(job: JobPosting, lines: PostingLine[], p: Portfolio): Match {
   return { score, level, matched, missing, summary };
 }
 
+type Stored = Analysis & { kinds?: PostingLine['kind'][] };
+
+// 에이전트가 분류하는 동안 원문, 경력 또는 이전 분석이 바뀌면 결과를 덮어쓰지 않는다.
+export function agentComparison(store: AppContext['store'], repo: JobsRepo, job: JobPosting, date: Date) {
+  const p = portfolio({ store }, repo, date);
+  const key = fingerprint(job, p);
+  const row = store.db.prepare('SELECT analysis FROM job_insights WHERE job_id=? AND fingerprint=?').get(job.id, key) as { analysis: string } | undefined;
+  const prior: Stored | undefined = row && JSON.parse(row.analysis);
+  const original = postingLines(job.description, cleanDetail);
+  const saved = prior?.source === 'agent' && prior.kinds?.length === original.length ? prior.kinds : undefined;
+  const lines = saved ? original.map((line, i) => ({ ...line, kind: saved[i] })) : original;
+  const revision = digest([job.id, key, row?.analysis]);
+  return {
+    revision,
+    lines,
+    saved: !!saved,
+    match: () => compare(job, lines, p),
+    save(classification: { index: number; kind: PostingLine['kind'] }[]) {
+      const next = lines.map((line) => ({ ...line }));
+      for (const { index, kind } of classification) next[index].kind = kind;
+      const fit = compare(job, next, p);
+      if (fit.score === null) return { error: fit.summary };
+      const analysis: Analysis = { source: 'agent', ...fit, analyzedAt: date.toISOString() };
+      store.db
+        .prepare(
+          'INSERT INTO job_insights(job_id,fingerprint,analysis) VALUES (?,?,?) ON CONFLICT(job_id) DO UPDATE SET fingerprint=excluded.fingerprint,analysis=excluded.analysis',
+        )
+        .run(job.id, key, JSON.stringify({ ...analysis, kinds: next.map((line) => line.kind) }));
+      return analysis;
+    },
+  };
+}
+
 export function registerInsights(app: Hono, ctx: AppContext, repo: JobsRepo, now: () => Date) {
   app.get('/insights', (c) => {
     c.header('Cache-Control', 'private, no-store');
@@ -172,7 +205,8 @@ export function registerInsights(app: Hono, ctx: AppContext, repo: JobsRepo, now
     return c.json(
       jobs.map((job): JobInsight => {
         const saved = cache.get(job.id);
-        const analysis: Analysis | undefined = saved && saved.fingerprint === fingerprint(job, p) ? JSON.parse(saved.analysis) : undefined;
+        const analysis: Stored | undefined = saved && saved.fingerprint === fingerprint(job, p) ? JSON.parse(saved.analysis) : undefined;
+        if (analysis) delete analysis.kinds;
         // 이전 버전에서 클라우드 운영 기록을 인식하지 못한 공고만 기본 비교로 갱신한다.
         const match: Analysis =
           analysis && !(analysis.missing.includes('클라우드') && p.work.has('클라우드'))
