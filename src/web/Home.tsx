@@ -1,218 +1,323 @@
-// 홈: 맨 위 큰 배너는 「이어서 다듬기」(최근 이력서), 그 아래로 가로 카드 줄.
-import { useEffect, useState } from 'react';
-import type { JobPosting } from '../shared/job.js';
-import type { ResumeRecord } from '../shared/resume.js';
-import { api } from './api';
-import { APPLICATION_STATUSES, type Application, jobsApi } from './jobs/api';
-import { profileApi } from './profile/profileApi';
-import { Match, PaperThumb, Row } from './ui/browse';
-import { toast } from './ui/hk';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { JobInsight } from '../shared/job';
+import { aiApi, type ProviderView } from './aiApi';
+import { request } from './api';
+import { errorMessage, type JobListItem } from './jobs/api';
+import { FormDialog } from './ui/FormDialog';
 import { Icon } from './ui/Icon';
 import { ErrorBanner } from './ui/parts';
-import { go, href } from './ui/route';
+import { href } from './ui/route';
+import { toast } from './ui/hk';
 
-const ACTIVE = APPLICATION_STATUSES.filter((s) => !['최종 합격', '불합격', '보류'].includes(s));
-
-function ago(iso: string): string {
-  const s = (Date.now() - new Date(iso).getTime()) / 1000;
-  if (s < 60) return '방금';
-  if (s < 3600) return `${Math.floor(s / 60)}분 전`;
-  if (s < 86400) return `${Math.floor(s / 3600)}시간 전`;
-  return `${Math.floor(s / 86400)}일 전`;
+const levels = { strong: '잘 맞음', possible: '지원 가능성 있음', check: '보완 필요', unknown: '판단 보류' };
+export function FitLabel({ info }: { info: JobInsight }) {
+  const now = new Date();
+  const today = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const expired = info.deadline && info.deadline < today;
+  return (
+    <span className="dym-fit" data-level={expired ? 'expired' : info.level}>
+      <strong className="dym-match">{info.score === null ? '비교 자료 부족' : `${info.score}% 일치`}</strong>
+      {expired ? <span>접수 기한 지남</span> : info.score !== null && <span>{levels[info.level]}</span>}
+    </span>
+  );
 }
 
-export function Home({ name, pending }: { name: string; pending: number }) {
-  const [resumes, setResumes] = useState<ResumeRecord[] | null>(null);
-  const [jobs, setJobs] = useState<JobPosting[]>([]);
-  const [recent, setRecent] = useState<JobPosting[]>([]);
-  const [apps, setApps] = useState<Application[]>([]);
-  const [error, setError] = useState<string | null>(null);
-
+export function useInsights(tick: number) {
+  const [data, setData] = useState<Map<string, JobInsight>>();
+  const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
+  const [loading, setLoading] = useState(true);
+  // 공고를 다시 불러오는 동안 완료된 AI 분석은 이전 목록 응답보다 우선한다.
+  const completed = useRef(new Map<string, JobInsight>());
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 공고 변경 또는 재시도 때마다 서버의 최신 결과를 읽는다.
   useEffect(() => {
-    document.title = '홈 · 登龍門';
-    (async () => {
-      const list = await api.resumes();
-      setResumes(await Promise.all(list.slice(0, 12).map((r) => api.resume(r.id))));
-      const [fit, latest, applications] = await Promise.all([jobsApi.list('all', '', 'fit'), jobsApi.list('new', '', 'recent'), jobsApi.applications()]);
-      setJobs(fit.filter((j) => (j.fitScore ?? 0) > 0).slice(0, 15));
-      setRecent(latest.slice(0, 15));
-      setApps(applications);
-    })().catch((e: Error) => setError(e.message));
-  }, []);
-
-  const newResume = async () => {
-    try {
-      const r = await profileApi.create('새 이력서');
-      toast('새 이력서를 만들었습니다.');
-      go('resume', `edit/${r.id}`);
-    } catch (e) {
-      setError((e as Error).message);
-    }
+    const ctrl = new AbortController();
+    completed.current.clear();
+    setError('');
+    setLoading(true);
+    request<JobInsight[]>('/api/jobs/insights', { signal: ctrl.signal })
+      .then((rows) => {
+        if (!ctrl.signal.aborted) {
+          const next = new Map(rows.map((item) => [item.jobId, item]));
+          for (const [id, item] of completed.current) next.set(id, item);
+          setData(next);
+        }
+      })
+      .catch((e) => {
+        if (!ctrl.signal.aborted) {
+          setData(completed.current.size ? new Map(completed.current) : undefined);
+          setError(errorMessage(e));
+        }
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoading(false);
+      });
+    return () => ctrl.abort();
+  }, [tick, retry]);
+  return {
+    data,
+    error,
+    loading,
+    reload: () => setRetry((n) => n + 1),
+    update: (row: JobInsight) => {
+      completed.current.set(row.jobId, row);
+      setData((old) => new Map(old).set(row.jobId, row));
+    },
   };
+}
 
-  const hero = resumes?.[0] ?? null;
-  const active = apps.filter((a) => ACTIVE.includes(a.status));
-
+type AnalysisProps = {
+  jobs: JobListItem[];
+  providers: ProviderView[];
+  update: (result: JobInsight) => void;
+  close: () => void;
+};
+function Analysis({ jobs, providers, update, close }: AnalysisProps) {
+  const available = providers.filter((p) => p.enabled);
+  const [chosen, setChosen] = useState('');
+  const provider = available.find((p) => p.id === chosen) ?? available.find((p) => p.isDefault) ?? available[0];
+  const id = provider?.id;
+  const [model, setModel] = useState('');
+  const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof aiApi.models>>>();
+  const [warning, setWarning] = useState('');
+  const [progress, setProgress] = useState('');
+  const [error, setError] = useState('');
+  const [remaining, setRemaining] = useState(jobs);
+  const ctrl = useRef<AbortController | null>(null);
+  useEffect(() => () => ctrl.current?.abort(), []);
+  useEffect(() => {
+    let active = true;
+    setCatalog(undefined);
+    setWarning('');
+    if (id)
+      void aiApi
+        .models(id)
+        .then((c) => {
+          if (active) setCatalog(c);
+        })
+        .catch(() => {
+          if (active) setWarning('모델 목록을 가져오지 못해 기본 모델을 사용합니다.');
+        });
+    return () => {
+      active = false;
+    };
+  }, [id]);
+  async function start() {
+    if (!id || ctrl.current) return;
+    const runner = new AbortController();
+    ctrl.current = runner;
+    setError('');
+    const failed: JobListItem[] = [];
+    let reason = '';
+    for (const [i, job] of remaining.entries()) {
+      setProgress(`${i + 1} / ${remaining.length} · ${job.company} 분석 중`);
+      try {
+        const row = await request<JobInsight>(`/api/jobs/${encodeURIComponent(job.id)}/insights`, {
+          method: 'POST',
+          signal: runner.signal,
+          body: JSON.stringify({ providerId: id, model: model || undefined }),
+        });
+        if (runner.signal.aborted) return;
+        update(row);
+      } catch (e) {
+        if (runner.signal.aborted) return;
+        failed.push(job);
+        reason = errorMessage(e);
+      }
+    }
+    ctrl.current = null;
+    setProgress('');
+    if (failed.length) {
+      setRemaining(failed);
+      setError(`${failed.length}건을 분석하지 못했습니다. ${reason}${jobs.length > 1 ? ' 실패한 공고만 다시 시도할 수 있습니다.' : ''}`);
+      return;
+    }
+    toast(`공고 ${jobs.length}건의 AI 분석을 마쳤습니다.`);
+    close();
+  }
   return (
-    <main id="main" className="dym-page dym-page--flush">
-      <section className="dym-hero" aria-labelledby="hero-title">
-        {hero && (
-          <div className="dym-hero__art" aria-hidden="true">
-            <PaperThumb data={hero.data} />
+    <FormDialog
+      open
+      title="공고 AI 분석"
+      busy={!!progress}
+      onClose={() => {
+        ctrl.current?.abort();
+        close();
+      }}
+      submitLabel={!id ? 'AI 연결 설정' : progress ? '분석 중…' : `${remaining.length}건 분석하기`}
+      onSubmit={() => {
+        if (!id) {
+          close();
+          window.location.hash = href('settings');
+        } else void start();
+      }}
+      error={error}
+    >
+      <div className="hk-stack dym-insight-dialog">
+        <strong>{jobs.length === 1 ? `${jobs[0].company} · ${jobs[0].title}` : `현재 목록의 공고 ${jobs.length}건`}</strong>
+        <p>선택한 AI가 공고에서 중요한 요건을 고릅니다. 내 포트폴리오와의 비교는 이 서버에서 처리합니다.</p>
+        <p className="hk-text-muted hk-text-ui">AI에는 공고 내용만 보냅니다. 일치율은 공고 요건과의 일치 정도입니다. 합격 확률을 예측하지 않습니다.</p>
+        {provider ? (
+          <div className="dym-two">
+            <label className="hk-field">
+              <span className="hk-label">분석용 AI</span>
+              <span className="hk-select">
+                <select
+                  value={id}
+                  disabled={!!progress}
+                  onChange={(e) => {
+                    setChosen(e.target.value);
+                    setModel('');
+                  }}
+                >
+                  {available.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </span>
+            </label>
+            <label className="hk-field">
+              <span className="hk-label">분석 모델</span>
+              <span className="hk-select">
+                <select value={model} disabled={!!progress} onChange={(e) => setModel(e.target.value)}>
+                  <option value="">기본 모델{catalog?.current ? ` · ${catalog.current}` : ''}</option>
+                  {catalog?.options.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </span>
+            </label>
           </div>
+        ) : (
+          <p>설정에서 사용할 AI를 먼저 연결하세요.</p>
         )}
-        <div className="dym-hero__body">
-          <p className="dym-hero__kicker">{hero ? '이어서 다듬기' : `${name}님, 환영합니다`}</p>
-          <h1 id="hero-title">{hero ? hero.title : '용문에 오를 첫 이력서'}</h1>
-          {hero ? (
-            <>
-              <p className="dym-hero__meta">
-                <span>{ago(hero.updatedAt)} 고침</span>
-                {pending > 0 && <strong>AI 제안 {pending}건 검토 대기</strong>}
-                {jobs[0] && (
-                  <span>
-                    가장 잘 맞는 공고 <Match score={jobs[0].fitScore} />
-                  </span>
-                )}
-              </p>
-              {hero.data.basics.headline && <p className="dym-hero__desc">{hero.data.basics.headline}</p>}
-            </>
-          ) : (
-            <p className="dym-hero__desc">이력서를 만들거나 가져오세요.</p>
-          )}
-          <div className="dym-hero__actions">
-            {hero ? (
-              <a className="dym-play" href={href('resume', hero.id)}>
-                <Icon name="play" />
-                이어서 다듬기
-              </a>
-            ) : (
-              <button className="dym-play" type="button" onClick={() => void newResume()}>
-                <Icon name="plus" />새 이력서
-              </button>
-            )}
-            <a className="dym-ghost" href={hero ? href('resume', `edit/${hero.id}`) : href('resume', 'import')}>
-              <Icon name={hero ? 'pencil' : 'upload'} />
-              {hero ? '내용 편집' : '이력서 가져오기'}
-            </a>
-          </div>
+        {warning && <p className="hk-text-warning">{warning}</p>}
+        {progress && <p role="status">{progress} · 취소해도 완료한 결과는 남습니다.</p>}
+      </div>
+    </FormDialog>
+  );
+}
+
+interface Props {
+  jobs: JobListItem[];
+  insights: ReturnType<typeof useInsights>;
+  providers: ProviderView[];
+  inProgress: string[];
+  selectedId: string | null;
+  byFit: boolean;
+}
+
+export function Home({ jobs, insights, providers, inProgress, selectedId, byFit }: Props) {
+  const [selection, setSelection] = useState<JobListItem[]>([]);
+  const { data } = insights;
+  const rows = useMemo(() => (byFit ? [...jobs].sort((a, b) => (data?.get(b.id)?.score ?? -1) - (data?.get(a.id)?.score ?? -1)) : jobs), [jobs, byFit, data]);
+  const comparable = rows.filter((j) => data?.get(j.id)?.score != null);
+  const fresh = comparable.filter((j) => data?.get(j.id)?.source !== 'ai');
+  const batch = fresh.length ? fresh : comparable;
+  const basis = data?.values().next().value?.basis === 'resume' ? '일반 이력서' : '포트폴리오';
+  return (
+    <section className="dym-board" aria-label="공고별 포트폴리오 분석">
+      {insights.error && (
+        <div className="hk-cluster">
+          <ErrorBanner message={insights.error} />
+          <button className="hk-btn hk-btn--sm" onClick={insights.reload} type="button">
+            분석 다시 불러오기
+          </button>
         </div>
-      </section>
-
-      <div className="dym-rows">
-        {error && (
-          <div className="dym-page dym-page--narrow">
-            <ErrorBanner message={error} onClose={() => setError(null)} />
-          </div>
-        )}
-
-        <Row id="row-resumes" title="내 이력서" more={<a href={href('resume', 'list')}>모두 보기</a>}>
-          {(resumes ?? []).map((r) => (
-            <li key={r.id}>
-              <a className="dym-card" href={href('resume', r.id)}>
-                <div className="dym-card__art dym-card__art--paper">
-                  <PaperThumb data={r.data} />
-                </div>
-                <div className="dym-card__info">
-                  <span className="dym-card__title">{r.title}</span>
-                  <span className="dym-card__meta">
-                    <span>{ago(r.updatedAt)}</span>
-                    <span className="dym-tag">{r.data.sections.reduce((n, s) => n + s.entries.reduce((m, e) => m + e.bullets.length, 0), 0)}문장</span>
-                  </span>
-                </div>
-              </a>
-            </li>
-          ))}
-          <li>
-            <button className="dym-card dym-card--add" type="button" onClick={() => void newResume()}>
-              <Icon name="plus" />새 이력서
-            </button>
-          </li>
-        </Row>
-
-        {active.length > 0 && (
-          <Row id="row-apps" title="지원 진행 중" more={<a href={href('tracker')}>지원 현황</a>}>
-            {active.map((a) => {
-              const step = ACTIVE.indexOf(a.status) + 1;
-              return (
-                <li key={a.id}>
-                  <a className="dym-card" href={href('tracker')}>
-                    <div className="dym-card__art">
-                      <span className="dym-card__mark" aria-hidden="true">
-                        門
-                      </span>
-                      <span className="dym-card__brand">{a.company}</span>
-                      <span className="dym-card__sub">{a.title}</span>
-                    </div>
-                    <div className="dym-progress" role="img" aria-label={`${ACTIVE.length}단계 중 ${step}단계`}>
-                      <span style={{ inlineSize: `${(step / ACTIVE.length) * 100}%` }} />
-                    </div>
-                    <div className="dym-card__info">
-                      <span className="dym-card__title">{a.status}</span>
-                      <span className="dym-card__meta">
-                        {a.nextStep ? `다음: ${a.nextStep}` : a.appliedAt ? `지원일 ${a.appliedAt}` : '다음 할 일을 적어 두세요'}
-                      </span>
-                    </div>
-                  </a>
-                </li>
-              );
-            })}
-          </Row>
-        )}
-
-        <Row id="row-fit" title="내 이력서와 잘 맞는 공고" more={<a href={href('jobs')}>공고 모두 보기</a>}>
-          {jobs.map((j) => (
-            <li key={j.id}>
-              <a className="dym-card" href={href('jobs', j.id)}>
-                <div className="dym-card__art">
-                  <span className="dym-card__mark" aria-hidden="true">
-                    龍
-                  </span>
-                  <span className="dym-card__brand">{j.company}</span>
-                  <span className="dym-card__sub">{j.title}</span>
-                </div>
-                <div className="dym-card__info">
-                  <span className="dym-card__meta">
-                    <Match score={j.fitScore} />
-                    {j.experience && <span className="dym-tag">{j.experience}</span>}
-                  </span>
-                  <span className="dym-card__meta">{j.location ?? ''}</span>
-                </div>
-              </a>
-            </li>
-          ))}
-          <li>
-            <a className="dym-card dym-card--add" href={href('jobs')}>
-              <Icon name="download" />
-              {jobs.length ? '공고 더 모으기' : '공고 모으기'}
-            </a>
-          </li>
-        </Row>
-
-        {recent.length > 0 && (
-          <Row id="row-new" title="새로 들어온 공고">
-            {recent.map((j) => (
-              <li key={j.id}>
-                <a className="dym-card" href={href('jobs', j.id)}>
-                  <div className="dym-card__art">
-                    <span className="dym-card__mark" aria-hidden="true">
-                      登
-                    </span>
-                    <span className="dym-card__brand">{j.company}</span>
-                    <span className="dym-card__sub">{j.title}</span>
-                  </div>
-                  <div className="dym-card__info">
-                    <span className="dym-card__meta">
-                      <Match score={j.fitScore} />
-                      <span>{ago(j.createdAt)}</span>
-                    </span>
-                  </div>
-                </a>
-              </li>
-            ))}
-          </Row>
+      )}
+      <div className="dym-board__intro">
+        <p>{basis} 기준으로 공고 요건을 비교합니다. 일치율은 합격 확률과 다릅니다.</p>
+        {batch.length > 0 && (
+          <button className="hk-btn hk-btn--sm" type="button" disabled={insights.loading} onClick={() => setSelection(batch)}>
+            <Icon name="target" small />
+            {fresh.length ? 'AI 분석' : 'AI 재분석'} {batch.length}건
+          </button>
         )}
       </div>
-    </main>
+      <div className="dym-board__head" aria-hidden="true">
+        <span>회사 · 직무</span>
+        <span>일치율</span>
+        <span>경험 비교</span>
+        <span>맞춤 이력서</span>
+        <span>분석</span>
+      </div>
+      <ul className="dym-board__list" aria-label="공고 목록">
+        {rows.map((job) => {
+          const info = data?.get(job.id);
+          const matched = info?.matched.slice(0, 4).join(' · ');
+          const missing = info?.missing.slice(0, 3).join(' · ');
+          const ai = info?.source === 'ai';
+          const source = ai ? (providers.find((p) => p.id === info.providerId)?.label ?? info.providerId) : undefined;
+          return (
+            <li key={job.id} className="dym-board__row">
+              <a href={href('jobs', job.id)} aria-current={selectedId === job.id ? 'true' : undefined} className="dym-board__link">
+                <span className="dym-role">
+                  <span className="dym-role__company">
+                    {job.company}
+                    {job.status === 'saved' && <span className="dym-role__saved">저장</span>}
+                  </span>
+                  <strong>{job.title}</strong>
+                  {(job.location || job.experience) && <span className="dym-role__meta">{[job.location, job.experience].filter(Boolean).join(' · ')}</span>}
+                </span>
+                {info ? <FitLabel info={info} /> : <span className="dym-fit">{insights.error ? '분석 보류' : '비교 중…'}</span>}
+                <span className="dym-evidence">
+                  {matched && (
+                    <span>
+                      <b>일치</b>
+                      {matched}
+                    </span>
+                  )}
+                  {missing && (
+                    <span>
+                      <b className="dym-gap">확인</b>
+                      {missing}
+                    </span>
+                  )}
+                  {!matched && !missing && info && <span>{info.summary}</span>}
+                </span>
+                <span className="dym-workfiles">
+                  {info?.resumeId ? (
+                    <strong>
+                      <Icon name="file" small />
+                      이력서 보기
+                    </strong>
+                  ) : (
+                    <span>{inProgress.includes(job.id) ? '임시 초안' : '이력서 준비'}</span>
+                  )}
+                  <span>
+                    {job.documentCount ? `서류 ${job.documentCount}개` : '서류 없음'}
+                    {info?.hasSubmissionPdf ? ' · PDF' : ''}
+                  </span>
+                  {info?.resumeId && inProgress.includes(job.id) && <span>임시 초안</span>}
+                </span>
+              </a>
+              <button
+                type="button"
+                className="hk-btn hk-btn--sm hk-btn--ghost dym-assess"
+                data-ai={ai}
+                disabled={insights.loading || info?.score === null}
+                aria-label={`${job.company} ${job.title} AI ${ai ? '분석 완료 · 재분석' : '분석'}`}
+                title={
+                  info?.score === null
+                    ? info.summary
+                    : ai
+                      ? `${source} · ${info.model || '기본 모델'}로 분석함`
+                      : '현재 기본 비교 결과를 표시하고 있습니다. AI로 공고 분석'
+                }
+                onClick={() => setSelection([job])}
+              >
+                <Icon name={ai ? 'check' : 'target'} small />
+                {ai ? 'AI 분석 완료' : 'AI 분석'}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {selection.length > 0 && <Analysis jobs={selection} providers={providers} update={insights.update} close={() => setSelection([])} />}
+    </section>
   );
 }

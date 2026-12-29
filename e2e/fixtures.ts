@@ -40,6 +40,30 @@ export class App {
     await expect(this.page.locator('h1').first()).toBeVisible();
   }
 
+  /** 공고 비교에서 제외되는 초기 예시와 별도로 일반 이력서를 등록한다. */
+  async addGeneralResume() {
+    const data = {
+      version: 1,
+      basics: { name: '테스트 지원자', links: [] },
+      sections: [
+        {
+          id: 'experience',
+          kind: 'experience',
+          title: '경력',
+          entries: [
+            {
+              id: 'orders',
+              title: '가상 주문 서비스',
+              period: '2020.01 – 2024.01',
+              bullets: [{ id: 'order-api', text: 'Spring Boot + Kotlin 기반 주문 API 개발' }],
+            },
+          ],
+        },
+      ],
+    };
+    await expect(await this.page.request.post('/api/editor/resumes', { data: { title: '기본 이력서', data } })).toBeOK();
+  }
+
   /** 이력서 미리보기 iframe 안 */
   get paper() {
     return this.page.frameLocator('iframe.dym-paper__frame');
@@ -58,8 +82,13 @@ export class App {
     return this.page.locator('dialog[open]');
   }
 
-  /** 상단 메뉴(넓은 화면) 또는 아래 탭 바(좁은 화면)에서 고른다. */
-  async nav(label: string) {
+  /** 공고와 포트폴리오는 모바일에서 아래 탭 바를 사용한다. 서류와 지원 현황은 항상 상단에 있다. */
+  async nav(label: '공고' | '포트폴리오' | '이력서' | '지원 현황') {
+    if (label === '이력서' || label === '지원 현황') {
+      const tools = this.page.getByRole('navigation', { name: '서류 및 지원' });
+      await tools.getByRole('link', { name: label === '이력서' ? '이력서 보관함' : label, exact: true }).click();
+      return;
+    }
     const top = this.page.getByRole('navigation', { name: '주 메뉴' }).getByRole('link', { name: label, exact: true });
     if (await top.isVisible()) await top.click();
     else await this.page.getByRole('navigation', { name: '아래 메뉴' }).getByRole('link', { name: label, exact: true }).click();

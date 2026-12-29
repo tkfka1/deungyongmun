@@ -8,9 +8,19 @@ import { Icon } from '../ui/Icon';
 interface DialogProps {
   graph: CareerGraph;
   item?: SavedCareerItem;
+  initialCategory?: string;
   onClose: () => void;
   onSave: (payload: CareerItemPayload) => Promise<void>;
 }
+
+const prompts: Record<CareerKind, string> = {
+  experience: '어느 팀에서 무슨 일을 맡았나요? 담당 업무와 주요 성과를 적어 주세요.',
+  projects: '어떤 문제를 해결했나요? 본인이 맡은 일과 사용 기술, 결과를 적어 주세요.',
+  skills: '어떤 프로젝트에서 이 기술을 어떻게 사용했나요?',
+  education: '전공, 학위, 졸업 여부 등을 적어 주세요.',
+  certifications: '발급 기관과 자격 등급 등을 적어 주세요.',
+  custom: '경험의 내용과 결과를 적어 주세요.',
+};
 
 const emptyPeriod: CareerPeriod = { start: '', end: '', ongoing: false };
 
@@ -200,10 +210,10 @@ function RecordLinks({ graph, itemId, rows, onChange }: { graph: CareerGraph; it
   );
 }
 
-export function CareerItemDialog({ graph, item, onClose, onSave }: DialogProps) {
+export function CareerItemDialog({ graph, item, initialCategory, onClose, onSave }: DialogProps) {
   const [interview, setInterview] = useState(false);
   const [name, setName] = useState(item?.name ?? '');
-  const [categoryId, setCategory] = useState(item?.categoryId ?? graph.categories[0]!.id);
+  const [categoryId, setCategory] = useState(item?.categoryId ?? initialCategory ?? graph.categories[0]!.id);
   const [comment, setComment] = useState(item?.comment ?? '');
   const [detail, setDetail] = useState(item?.detail ?? '');
   const [periodEdit, setPeriodEdit] = useState<CareerPeriod | null>();
@@ -314,7 +324,15 @@ export function CareerItemDialog({ graph, item, onClose, onSave }: DialogProps) 
             </button>
           )}
         </div>
-        <textarea id="career-edit-detail" className="hk-textarea" rows={4} maxLength={8000} value={detail} onChange={(e) => setDetail(e.target.value)} />
+        <textarea
+          id="career-edit-detail"
+          placeholder={prompts[category.kind]}
+          className="hk-textarea"
+          rows={4}
+          maxLength={8000}
+          value={detail}
+          onChange={(e) => setDetail(e.target.value)}
+        />
       </div>
       <div className="hk-field">
         <label className="hk-label" htmlFor="career-edit-comment">

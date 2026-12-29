@@ -1,0 +1,99 @@
+.dym-job-resume {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--hk-space-3);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.dym-job-resume__header,
+.dym-job-resume__row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--hk-space-3);
+}
+.dym-job-resume__row > div:first-child {
+  flex: 1 1 18rem;
+}
+.dym-job-resume__header h3,
+.dym-job-resume__row p,
+.dym-job-resume__page p {
+  margin: 0;
+}
+.dym-job-resume__header h3 {
+  font-size: 1.125rem;
+}
+.dym-job-resume__row p {
+  line-height: 1.6;
+}
+.dym-job-resume__pdf {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--hk-space-2);
+}
+.dym-job-resume__paging {
+  display: flex;
+  align-items: center;
+  gap: var(--hk-space-1);
+  font: var(--hk-text-ui);
+  color: var(--hk-color-fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+.dym-job-resume__page,
+.dym-job-resume__loading {
+  grid-column: 1 / -1;
+  margin: 0;
+  background: var(--hk-color-fg-on-accent);
+  color: var(--dym-ink-1);
+  border-radius: var(--hk-radius-md);
+}
+.dym-job-resume__loading {
+  display: grid;
+  place-items: center;
+  block-size: min(22rem, 40dvh);
+}
+.dym-job-resume__page {
+  max-block-size: min(28rem, 46dvh);
+  overflow: auto;
+  color-scheme: light;
+}
+.dym-job-resume__page:focus-visible {
+  outline: 2px solid var(--hk-color-border-focus);
+  outline-offset: 3px;
+}
+.dym-job-resume__page img {
+  display: block;
+  inline-size: 100%;
+}
+.dym-job-resume__text {
+  white-space: pre-line;
+  font-size: 0.9375rem;
+  line-height: 1.7;
+  padding: 5% 7%;
+}
+.dym-job-resume__name {
+  font-size: 1.375rem;
+}
+.dym-job-resume__text h4 {
+  border-block-end: 1px solid currentColor;
+  padding-block-end: var(--hk-space-1);
+  margin: var(--hk-space-5) 0 var(--hk-space-2);
+}
+.dym-job-resume__entry + .dym-job-resume__entry {
+  margin-block-start: var(--hk-space-3);
+}
+.dym-job-resume__text ul {
+  padding-inline-start: 1.25rem;
+  margin: var(--hk-space-1) 0;
+}
+.dym-job-resume__contact {
+  display: flex;
+  gap: 0 var(--hk-space-3);
+  flex-wrap: wrap;
+  font: var(--hk-text-ui);
+}
+.dym-job-resume__contact span {
+  min-inline-size: 0;
+}

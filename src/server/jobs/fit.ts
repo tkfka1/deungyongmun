@@ -86,6 +86,17 @@ export const BASE_TERMS: Term[] = [
   latin('CKAD'),
   latin('CKS'),
   latin('Istio'),
+  latin('Linkerd'),
+  ko('서비스 메시', '서비스 메쉬', 'Service Mesh'),
+  latin('Envoy'),
+  latin('API Gateway', 'API 게이트웨이'),
+  latin('AI Gateway', 'AI 게이트웨이'),
+  latin('GitLab Runner'),
+  latin('GitLab CI', 'GitLab CI/CD'),
+  latin('FluxCD', 'Flux CD'),
+  latin('Argo Workflows'),
+  latin('OpenTofu'),
+  latin('CloudFormation'),
   latin('Vault'),
   latin('GitOps'),
   latin('IaC', 'Infrastructure as Code'),
@@ -105,6 +116,8 @@ export const BASE_TERMS: Term[] = [
   latin('Datadog'),
   latin('ECS'),
   latin('EKS'),
+  latin('GKE'),
+  latin('AKS'),
   latin('Lambda'),
   // 프론트·모바일
   latin('React'),
@@ -222,12 +235,19 @@ function termRegex(pattern: string, caseSensitive: boolean): RegExp {
   return new RegExp(pre + body + post, caseSensitive ? 'u' : 'iu');
 }
 
+// ‘광고 플랫폼의 서버 운영’에서 제품 분야를 지원자의 직무 요건으로 간주하지 않는다.
+const domains = new Set(['커머스', '마케팅', '광고', '게임', '물류', '핀테크']);
+const productContext =
+  /(?:이?커머스|마케팅|광고|게임|물류|핀테크)(?:[ \t]+(?:AI|마케팅|광고|추천|모바일|온라인)){0,3}[ \t]*(?:서비스|플랫폼|시스템|제품)(?:의|에서|에\s*필요한|[을를]\s*위한)/giu;
+
 function matcher(term: Term): (text: string, squashed: string) => boolean {
   // 단어 사이의 공백을 지우면 ‘줄인 사례’도 인사가 된다. 채용 공지 역시 직무가 아니다.
+  if (term.name === '서비스 메시') return (text) => /서비스\s*메(?:시(?!지)|쉬)|\bservice\s*mesh\b/iu.test(text);
+  if (domains.has(term.name)) return (text, sq) => sq.includes(term.name) && squash(text.replace(productContext, '')).includes(term.name);
   if (term.name === '인사') return (text) => /인사(?!례|업|이[트드])/.test(text);
   if (term.name === '채용')
     return (text) =>
-      /채용(?!\s*(?:공고|페이지|안내|절차|과정|일정|전형|정보|사이트|문의|링크|중|합니다|하고\s*있|시(?:\s|$))(?!\s*(?:운영|개발|기획|담당|구축|설계|관리|개선)))/.test(
+      /채용(?!\s*(?:공고|페이지|안내|절차|과정|일정|전형|정보|사이트|문의|링크|중|입니다|이에요|예요|이다|합니다|하고\s*있|시(?:\s|$))(?!\s*(?:운영|개발|기획|담당|구축|설계|관리|개선)))/.test(
         text,
       );
   if (term.kind === 'ko') {
@@ -254,6 +274,7 @@ export function matchingEvidence(text: string, terms: readonly Term[], direct = 
   const matched = new Set(direct);
   for (const term of terms) {
     if (matched.has(term)) continue;
+    if (term.name === '서비스 메시' && /\b(?:Istio|Linkerd)\b/iu.test(text)) matched.add(term);
     if (term.name === 'IaC' && /(?:\b(?:Terraform|CloudFormation|Pulumi|OpenTofu)\b|테라폼)/iu.test(text)) matched.add(term);
     if (term.name === 'Kubernetes' && /\b(?:EKS|GKE|AKS)\b/iu.test(text)) matched.add(term);
     if (term.name === 'CI/CD' && /\bCI\b[^.!?\n]{0,45}\bCD\b/iu.test(text) && /배포|자동화|파이프라인|연동|pipeline|deploy/iu.test(text)) matched.add(term);
@@ -344,18 +365,20 @@ export const SKIP_TOLERANCE_YEARS = 0.5;
 function parsePeriod(period: string, now: Date): [number, number] | null {
   const m = period.normalize('NFKC').match(/(\d{4})(?:[.\-/년\s]+(\d{1,2}))?\D*?[–~\-—]\s*(현재|재직\s*중|재직|now|present|(\d{4})(?:[.\-/년\s]+(\d{1,2}))?)/i);
   if (!m) return null;
+  if ([m[2], m[5]].some((value) => value && (Number(value) < 1 || Number(value) > 12))) return null;
   const start = Number(m[1]) * 12 + (m[2] ? Number(m[2]) - 1 : 0);
-  const end = m[4] ? Number(m[4]) * 12 + (m[5] ? Number(m[5]) - 1 : 11) : now.getFullYear() * 12 + now.getMonth();
+  const current = now.getFullYear() * 12 + now.getMonth();
+  const end = m[4] ? Math.min(current, Number(m[4]) * 12 + (m[5] ? Number(m[5]) - 1 : 11)) : current;
   return end >= start ? [start, end + 1] : null;
 }
 
-/** 경력 섹션 기간을 합쳐 연차를 낸다. 인턴은 뺀다. 기간이 하나도 없으면 null. */
-export function resumeYears(resume: Resume, now = new Date()): number | null {
+/** 경력 섹션 기간을 합쳐 근무한 달 수를 낸다. 인턴은 뺀다. 기간이 하나도 없으면 null. */
+export function resumeMonths(resume: Resume, now = new Date()): number | null {
   const spans: [number, number][] = [];
   for (const s of resume.sections) {
     if (s.kind !== 'experience') continue;
     for (const e of s.entries) {
-      if (/인턴|intern/i.test(`${e.title} ${e.subtitle ?? ''}`)) continue;
+      if (/인턴|\bintern(?:ship)?\b/i.test(`${e.title} ${e.subtitle ?? ''}`)) continue;
       const p = e.period && parsePeriod(e.period, now);
       if (p) spans.push(p);
     }
@@ -372,7 +395,12 @@ export function resumeYears(resume: Resume, now = new Date()): number | null {
     }
   }
   months += ce - cs;
-  return Math.round((months / 12) * 10) / 10;
+  return months;
+}
+
+export function resumeYears(resume: Resume, now = new Date()): number | null {
+  const months = resumeMonths(resume, now);
+  return months === null ? null : Math.round((months / 12) * 10) / 10;
 }
 
 // ---- 점수 ----

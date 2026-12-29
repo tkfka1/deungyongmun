@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { ApplicationStatus, JobPosting } from '../../shared/job.js';
 import type { ResumeRecord } from '../../shared/resume.js';
+import { sampleResume } from '../../shared/sample.js';
 
 export { APPLICATION_STATUSES, type ApplicationStatus } from '../../shared/job.js';
 
@@ -52,6 +53,10 @@ export function migrateJobs(db: DatabaseSync): void {
       PRIMARY KEY (job_id, resume_id)
     );
     CREATE INDEX IF NOT EXISTS job_documents_resume ON job_documents (resume_id);
+    CREATE TABLE IF NOT EXISTS job_insights (
+      job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+      fingerprint TEXT NOT NULL, analysis TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS applications (
       id TEXT PRIMARY KEY,
       job_id TEXT REFERENCES jobs(id) ON DELETE SET NULL,
@@ -190,16 +195,16 @@ export class JobsRepo {
     return row ? toJob(row) : null;
   }
 
-  generalResumeId(documentType: string, excludedData: string | null = null): string | null {
+  generalResumeId(documentType: string): string | null {
     const row = this.db
       .prepare(`
         SELECT id FROM resumes
-        WHERE document_type = ? AND (? IS NULL OR data <> ?)
+        WHERE document_type = ? AND data <> ?
           AND NOT EXISTS (SELECT 1 FROM job_resumes WHERE resume_id = resumes.id)
           AND NOT EXISTS (SELECT 1 FROM job_documents WHERE resume_id = resumes.id)
         ORDER BY updated_at DESC, id LIMIT 1
       `)
-      .get(documentType, excludedData, excludedData) as { id: string } | undefined;
+      .get(documentType, JSON.stringify(sampleResume)) as { id: string } | undefined;
     return row?.id ?? null;
   }
 
@@ -407,9 +412,13 @@ export class JobsRepo {
   scoreInputs() {
     return this.db
       .prepare(`
-      SELECT job_resumes.job_id, job_resumes.resume_id, resumes.updated_at
-      FROM job_resumes JOIN resumes ON resumes.id = job_resumes.resume_id
-      ORDER BY job_resumes.job_id
+      WITH linked AS (
+        SELECT job_id,resume_id,1 AS is_primary FROM job_resumes
+        UNION ALL SELECT job_id,resume_id,0 AS is_primary FROM job_documents
+      )
+      SELECT l.job_id, l.resume_id, l.is_primary, r.document_type, r.updated_at
+      FROM linked l JOIN resumes r ON r.id = l.resume_id
+      ORDER BY l.job_id, l.is_primary DESC, l.resume_id
     `)
       .all();
   }

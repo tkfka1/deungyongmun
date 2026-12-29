@@ -255,10 +255,10 @@ export function ResumeView({ ws, onClearJob }: { ws: Workspace; onClearJob: () =
         <div className="hk-empty hk-panel">
           <Icon name="file" />
           <h2 className="hk-empty__title">아직 이력서가 없습니다</h2>
-          <p className="hk-empty__desc">내 경력에서 만들거나 가져오세요.</p>
+          <p className="hk-empty__desc">포트폴리오에서 만들거나 가져오세요.</p>
           <div className="hk-empty__actions">
             <a className="hk-btn" href={href('profile')}>
-              내 경력에서 만들기
+              포트폴리오에서 만들기
             </a>
           </div>
         </div>

@@ -1,23 +1,33 @@
 import { expect, test } from './fixtures';
 
 test.describe('셸', () => {
-  test('상단 메뉴로 모든 화면을 오간다', async ({ app, page }) => {
+  test('두 주 메뉴와 서류 및 지원 메뉴로 이동하고 로고로 공고 목록에 돌아온다', async ({ app, page }) => {
     await app.open('#/home');
-    for (const [label, h1, hash] of [
-      ['공고', '공고', '#/jobs'],
-      ['지원 현황', '지원 현황', '#/tracker'],
-      ['내 경력', '내 경력', '#/profile'],
-      ['이력서', '이력서 목록', '#/resume/list'],
-      ['홈', '예시 이력서 (가상 인물)', '#/home'],
+    const main = page.getByRole('navigation', { name: '주 메뉴' });
+    const tools = page.getByRole('navigation', { name: '서류 및 지원' });
+    await expect(main.getByRole('link')).toHaveText(['공고', '포트폴리오']);
+    await expect(main.locator('[aria-current="page"]')).toHaveText('공고');
+    for (const [label, h1, hash, nav] of [
+      ['포트폴리오', '포트폴리오', '#/profile', main],
+      ['공고', '공고', '#/jobs', main],
+      ['지원 현황', '지원 현황', '#/tracker', tools],
+      ['이력서', '이력서 목록', '#/resume/list', tools],
     ] as const) {
       await app.nav(label);
       await expect(page).toHaveURL(new RegExp(`${hash}$`));
       await expect(page.locator('h1').first()).toHaveText(h1);
-      await expect(page.getByRole('navigation', { name: '주 메뉴' }).locator('[aria-current="page"]')).toHaveText(label);
+      await expect(nav.locator('[aria-current="page"]')).toHaveAccessibleName(label === '이력서' ? '이력서 보관함' : label);
       await expect(page).toHaveTitle(`${label} · 登龍門`);
     }
     await page.getByRole('banner').getByRole('link', { name: '설정' }).click();
     await expect(page.locator('h1')).toHaveText('설정');
+    await page
+      .getByRole('banner')
+      .getByRole('link', { name: /登龍門/ })
+      .click();
+    await expect(page).toHaveURL(/#\/home$/);
+    await expect(page.locator('h1')).toHaveText('공고');
+    await expect(page).toHaveTitle('공고 · 登龍門');
   });
 
   test('주소로 바로 들어가고 뒤로 가기가 된다', async ({ app, page }) => {
@@ -34,15 +44,24 @@ test.describe('셸', () => {
     await expect(app.paper.locator('html')).toHaveAttribute('data-theme', 'light');
   });
 
-  test('홈: 빌보드에서 이어서 다듬기, 카드 줄에서 이력서를 연다', async ({ app, page }) => {
+  test('홈에서 공고에 연결한 이력서를 확인하고 다듬은 뒤 보관함에서 새 이력서를 만든다', async ({ app, page, request }) => {
+    const job = await request.post('/api/jobs', { data: { company: '예시회사', title: '서버 개발자', description: 'Kotlin 개발 경험' } });
+    await expect(job).toBeOK();
+    const { id } = await job.json();
+    const [resume] = await (await request.get('/api/resumes')).json();
+    await expect(await request.put(`/api/jobs/${id}/documents/${resume.id}`, { data: { primary: true } })).toBeOK();
     await app.open('#/home');
-    await expect(page.locator('.dym-hero__kicker')).toHaveText('이어서 다듬기');
-    await page.getByRole('link', { name: '이어서 다듬기' }).click();
-    await expect(page).toHaveURL(/#\/resume\/[\w-]+$/);
-    await expect(page.locator('h1')).toHaveText('예시 이력서 (가상 인물)');
-    await app.nav('홈');
-    const row = page.getByRole('region', { name: '내 이력서' });
-    await row.getByRole('button', { name: '새 이력서' }).click();
+    const row = page.getByRole('list', { name: '공고 목록' }).getByRole('link', { name: /예시회사.*서버 개발자/ });
+    await expect(row).toContainText('이력서 보기');
+    await row.click();
+    await expect(page).toHaveURL(new RegExp(`#/jobs/${id}$`));
+    const panel = app.dialog.getByRole('region', { name: '맞춤 이력서', exact: true });
+    await expect(panel.getByRole('region', { name: '편집본 미리보기' })).toContainText('Kotlin');
+    await panel.getByRole('button', { name: '이력서 다듬기' }).click();
+    await expect(page).toHaveURL(new RegExp(`#/resume/${resume.id}\\?job=${id}$`));
+    await expect(page.locator('h1')).toHaveText(resume.title);
+    await app.nav('이력서');
+    await page.getByRole('button', { name: '새 이력서' }).click();
     await app.toast('새 이력서를 만들었습니다.');
     await expect(page).toHaveURL(/#\/resume\/edit\/[\w-]+$/);
   });

@@ -114,7 +114,7 @@ test.describe('AI 수정 제안', () => {
       await request.post('/api/jobs', { data: { company: '예시페이', title: '백엔드 개발자', description: 'Kotlin, Spring Boot, Kafka 경험' } })
     ).json();
     await app.open(`#/jobs/${job.id}`);
-    await page.getByRole('button', { name: '이 공고용 이력서 만들기' }).click();
+    await page.getByRole('button', { name: '맞춤 이력서 만들기' }).click();
     await expect(page).toHaveURL(new RegExp(`#/resume/[\\w-]+\\?job=${job.id}$`));
     const tailoredUrl = page.url();
     const tailoredId = new URL(tailoredUrl).hash.split('?')[0]?.split('/').at(-1);
@@ -128,7 +128,7 @@ test.describe('AI 수정 제안', () => {
     await page.getByRole('button', { name: '공고 선택 해제' }).click();
     await expect(page.locator('.dym-context')).not.toContainText('공고:');
     await app.open(`#/jobs/${job.id}`);
-    await page.getByRole('button', { name: '이 공고용 이력서 열기' }).click();
+    await page.getByRole('button', { name: '이력서 다듬기' }).click();
     await expect(page).toHaveURL(tailoredUrl);
     await expect(page.locator('.dym-context')).toContainText('공고: 예시페이');
     expect(await (await request.get('/api/resumes')).json()).toHaveLength(3);

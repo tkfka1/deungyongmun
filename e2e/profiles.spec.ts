@@ -9,7 +9,7 @@ test.describe('프로필 (누가 쓰나요?)', () => {
     await expect(page.getByRole('heading', { name: '누가 쓰나요?' })).toBeVisible();
     await page.getByRole('button', { name: '나', exact: true }).click();
     await expect(page).toHaveURL(/#\/home$/);
-    await expect(page.locator('.dym-hero__kicker')).toHaveText('이어서 다듬기');
+    await expect(page.getByRole('heading', { level: 1, name: '공고', exact: true })).toBeVisible();
     await page.reload();
     await expect(page.getByRole('button', { name: '프로필 메뉴: 나' })).toBeVisible();
   });

@@ -523,7 +523,7 @@ export function Drafts({ jobId, initial, checkpoint, restored, onCheckpoint, onD
       {error && (
         <>
           <ErrorBanner message={error} onClose={() => setError('')} />
-          {(error.includes('경력 기록이 없') || error.includes('공고에 맞는 기록')) && <a href={href('profile')}>내 경력 열기</a>}
+          {(error.includes('경력 기록이 없') || error.includes('공고에 맞는 기록')) && <a href={href('profile')}>포트폴리오 열기</a>}
         </>
       )}
       {busy && <p role="status">{busy}</p>}

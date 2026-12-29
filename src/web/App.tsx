@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type ServerInfo } from './api';
 import { ChatPanel } from './ChatPanel';
-import { Home } from './Home';
 import { JobsView } from './jobs/JobsView';
 import { Onboarding, onboardingApi, type OnboardingState } from './Onboarding';
 import { CareerNotes } from './profile/CareerNotes';
@@ -19,11 +18,11 @@ import { go, href, useRoute, type Page } from './ui/route';
 import { useWorkspace } from './workspace';
 
 const TITLES: Record<Page, string> = {
-  home: '홈',
+  home: '공고',
   resume: '이력서',
   jobs: '공고',
   tracker: '지원 현황',
-  profile: '내 경력',
+  profile: '포트폴리오',
   settings: '설정',
   welcome: '처음 설정',
   profiles: '프로필',
@@ -117,7 +116,7 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
   const { reloadList, selectResume, record, setError } = ws;
   // biome-ignore lint/correctness/useExhaustiveDependencies: 열린 이력서(record)가 바뀔 때마다 다시 읽지 않도록 주소만 본다
   useEffect(() => {
-    if (!resumeWorkbench && route.page !== 'home') return;
+    if (!resumeWorkbench) return;
     let active = true;
     if (requestedDocument) void selectResume(requestedDocument, requestedJob);
     void reloadList()
@@ -132,10 +131,11 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
     };
   }, [route.page, requestedDocument, requestedJob, resumeWorkbench, reloadList, selectResume, setError]);
 
+  const section = route.page === 'home' ? 'jobs' : route.page;
   useEffect(() => {
-    document.title = `${TITLES[route.page]} · 登龍門`;
+    document.title = `${TITLES[section]} · 登龍門`;
     window.scrollTo(0, 0);
-  }, [route.page]);
+  }, [section]);
 
   const others = state.profiles.filter((p) => p.id !== me.id);
   const switchTo = async (p: Profile) => {
@@ -169,8 +169,6 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
         onLeave={() => void leave()}
       />
 
-      {route.page === 'home' && <Home key={record?.id ?? 'none'} name={me.name} pending={ws.pending.length} />}
-
       {resumeWorkbench && (
         <main id="main" className="dym-page">
           {requestedDocument && !matchingDocument ? (
@@ -200,10 +198,11 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
         </main>
       )}
 
-      {route.page === 'jobs' && (
+      {(route.page === 'jobs' || route.page === 'home') && (
         <JobsView
           beforeLeave={beforeLeave}
-          selectedId={route.sub}
+          selectedId={route.page === 'jobs' ? route.sub : null}
+          providers={ws.providers}
           onResume={(id, jobId) => {
             ws.restoreJob();
             go('resume', id, { jobId });

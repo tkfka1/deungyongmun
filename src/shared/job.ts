@@ -41,3 +41,31 @@ export interface RequirementReview {
   requirements: JobRequirement[];
   truncated: boolean;
 }
+
+/** 공고별 포트폴리오 일치도. 점수는 확인한 요건과의 일치 정도이며 합격 확률을 뜻하지 않는다. */
+export interface JobInsight {
+  basis: 'portfolio' | 'resume';
+  deadline: string | null;
+  jobId: string;
+  resumeId: string | null;
+  resumeTitle: string | null;
+  documentCount: number;
+  hasSubmissionPdf: boolean;
+  score: number | null;
+  level: 'strong' | 'possible' | 'check' | 'unknown';
+  matched: string[];
+  missing: string[];
+  source: 'local' | 'ai';
+  summary: string;
+  providerId?: string;
+  model?: string | null;
+  analyzedAt?: string;
+}
+
+/** 사용자가 지정한 대표 문서를 우선한다. 나머지 문서 중에는 이력서 탭의 최신 문서만 선택한다. */
+export function jobResume<T extends { id: string; documentType: string }>(documents: T[], primary: string | null, defaultType = '이력서'): T | undefined {
+  return (
+    documents.find((doc) => doc.id === primary) ??
+    documents.find(({ documentType }) => documentType === defaultType || /(?:이력서|\br[eé]sum[eé]|\bCV)$/iu.test(documentType.trim()))
+  );
+}

@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Basics } from '../../shared/resume.js';
 import { onboardingApi } from '../Onboarding';
 import { FormDialog } from '../ui/FormDialog';
+import { Icon } from '../ui/Icon';
 import { toast } from '../ui/hk';
 
 const fields = [
@@ -11,7 +12,22 @@ const fields = [
   { key: 'phone', label: '전화번호', type: 'tel', maxLength: 50, autoComplete: 'tel' },
 ] as const;
 
-export function CareerProfile() {
+export function CareerProfile({ duration }: { duration: string }) {
+  const [saved, setSaved] = useState<Basics | null>(null);
+  useEffect(() => {
+    let active = true;
+    onboardingApi
+      .get()
+      .then(({ profile }) => {
+        if (active) setSaved(profile);
+      })
+      .catch((err: Error) => {
+        if (active) toast(err.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   const [basics, setBasics] = useState<Basics | null>(null);
   const [links, setLinks] = useState('');
   const [loading, setLoading] = useState(false);
@@ -37,7 +53,7 @@ export function CareerProfile() {
     setSaving(true);
     setError(null);
     try {
-      await onboardingApi.saveProfile({ ...basics, links: links.split('\n') });
+      setSaved(await onboardingApi.saveProfile({ ...basics, links: links.split('\n') }));
       setBasics(null);
       toast('기본 정보를 저장했습니다.');
     } catch (err) {
@@ -49,9 +65,14 @@ export function CareerProfile() {
 
   return (
     <>
-      <button type="button" className="hk-btn" disabled={loading} onClick={() => void open()}>
-        기본 정보 편집
-      </button>
+      <div className="dym-portfolio-identity">
+        {saved && <strong>{saved.name}</strong>}
+        {saved?.headline && <span>{saved.headline}</span>}
+        {duration && <span title="인턴 근무 기간을 포함하고 겹치는 달은 한 번만 계산합니다.">근무 기간 {duration}</span>}
+        <button type="button" className="hk-btn hk-btn--sm hk-btn--ghost" disabled={loading} onClick={() => void open()}>
+          <Icon name="pencil" small /> 기본 정보 편집
+        </button>
+      </div>
       {basics && (
         <FormDialog open title="기본 정보 편집" submitLabel="저장" busy={saving} error={error} onClose={() => setBasics(null)} onSubmit={() => void save()}>
           <p className="hk-text-ui hk-text-muted">새로 만드는 이력서에 이 정보를 채웁니다.</p>

@@ -59,17 +59,33 @@ test.describe('공고', () => {
     await expect(app.dialog.getByLabel('회사명')).toHaveValue('테스트 회사');
   });
 
-  test('직접 추가하면 적합도와 키워드가 나온다', async ({ app, page }) => {
+  test('예시 이력서만 있으면 공고 일치율을 표시하지 않는다', async ({ app, page }) => {
+    await app.open('#/jobs');
+    await addJob(app);
+    await expect(app.dialog.getByText('비교 자료 부족')).toBeVisible();
+    await closeModal(app);
+    await expect(jobLinks(page)).toContainText('비교 자료 부족');
+    await expect(jobLinks(page)).not.toContainText(/\d+% 일치/);
+  });
+
+  test('기본 이력서가 있으면 공고를 직접 추가한 뒤 적합도와 키워드가 나온다', async ({ app, page }) => {
+    await app.addGeneralResume();
     await app.open('#/jobs');
     await addJob(app);
     await expect(page).toHaveURL(/#\/jobs\/[\w-]+$/);
     const modal = page.locator('dialog.dym-modal[open]');
-    await expect(modal.locator('.dym-match').first()).toContainText(/\d+% 일치/);
-    await expect(modal.getByRole('heading', { name: '맞는 키워드' })).toBeVisible();
-    await expect(modal.locator('.hk-badge--success').filter({ hasText: 'Kotlin' })).toBeVisible();
+    const fit = modal.locator('.dym-fit .dym-match');
+    await expect(fit).toContainText(/\d+% 일치/);
+    const score = (await fit.textContent()) ?? '';
+    const keywords = modal.getByRole('region', { name: '이력서 키워드 비교' });
+    await expect(keywords.getByRole('heading', { name: '맞는 키워드' })).toBeVisible();
+    await expect(keywords.locator('.hk-badge--success').filter({ hasText: 'Kotlin' })).toBeVisible();
     await closeModal(app);
     await expect(page).toHaveURL(/#\/jobs$/);
-    await expect(jobLinks(page).filter({ hasText: '예시페이' }).locator('.dym-match')).toContainText(/\d+% 일치/);
+    const row = jobLinks(page).filter({ hasText: '예시페이' });
+    await expect(row.locator('.dym-match')).toHaveText(score);
+    await expect(row).toContainText('Kotlin');
+    await expect(row).toContainText('Kafka');
   });
 
   test('필수 칸이 비면 대화상자 안에서 알려 준다', async ({ app, page }) => {

@@ -112,7 +112,7 @@ export function JobRequirements({ jobId }: { jobId: string }) {
             {data.truncated && <p className="hk-text-ui hk-text-muted">요건이 많아 처음 40개만 비교했습니다.</p>}
             <div className="hk-cluster">
               <a className="hk-btn hk-btn--sm" href={href('profile')}>
-                내 경력 보완하기
+                포트폴리오 보완하기
               </a>
               <button type="button" className="hk-btn hk-btn--sm" disabled={busy} onClick={() => void load(data.source !== 'ai')}>
                 {busy ? '분류 중…' : data.source === 'ai' ? '기본 분류로 돌아가기' : 'AI로 요건 분류'}

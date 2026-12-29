@@ -5,11 +5,16 @@ const PAGES = ['#/home', '#/resume', '#/resume/list', '#/jobs', '#/tracker', '#/
 test.describe('모바일', () => {
   test('아래 탭 바로 화면을 오간다', async ({ app, page }) => {
     await app.open('#/home');
-    await expect(page.getByRole('navigation', { name: '아래 메뉴' })).toBeVisible();
+    const tabs = page.getByRole('navigation', { name: '아래 메뉴' });
+    await expect(tabs.getByRole('link')).toHaveText(['공고', '포트폴리오']);
+    await app.nav('포트폴리오');
+    await expect(page.locator('h1')).toHaveText('포트폴리오');
     await app.nav('공고');
     await expect(page.locator('h1')).toHaveText('공고');
     await app.nav('지원 현황');
     await expect(page.locator('h1')).toHaveText('지원 현황');
+    await app.nav('이력서');
+    await expect(page.locator('h1')).toHaveText('이력서 목록');
   });
 
   test('AI 패널은 아래에 붙어 있고 입력하면 펼쳐진다', async ({ app, page }) => {
@@ -45,6 +50,7 @@ test.describe('모바일', () => {
     const records = page.getByRole('region', { name: '저장한 기록' });
     const item = records.getByRole('button', { name, exact: true });
     await expect(item).toBeVisible();
+    await records.getByRole('combobox', { name: '분류' }).selectOption(kind);
     await records.getByLabel('기록 검색').fill('Reliability');
     await expect(records.getByText('기록 1건')).toBeVisible();
     await page.evaluate(() => document.fonts.ready);

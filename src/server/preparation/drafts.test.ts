@@ -383,6 +383,8 @@ test('공고에 명시한 자격을 먼저 고르고 기록된 만료일이 지�
         period: { start, end, ongoing: false },
       });
     cert('가상기술사', '2004');
+    cert('미래 시험', '2999-01');
+    saveItem(c, undefined, { categoryId: 'certifications', name: '예정 자격', detail: '취득 준비 중', comment: '' });
     cert('가상기술사 실습', '2021-01', '2022-02');
     for (let n = 0; n < 7; n++) cert(`다른 자격 ${n}`, '2021-03');
     saveItem(c, undefined, { categoryId: 'certifications', name: '과거 자격', detail: '2020.04 취득. 만료일 2021.04.', comment: '' });
@@ -391,7 +393,67 @@ test('공고에 명시한 자격을 먼저 고르고 기록된 만료일이 지�
   const entries = result.documents[0].data.sections.find((section) => section.kind === 'certifications')!.entries;
   assert.equal(entries[0].title, '가상기술사');
   assert.equal(entries.length, 6);
-  assert.doesNotMatch(JSON.stringify(result.documents), /가상기술사 실습|과거 자격/);
+  assert.doesNotMatch(JSON.stringify(result.documents), /가상기술사 실습|과거 자격|예정 자격|미래 시험/);
+  assert.match(result.warnings.join(' '), /취득하지 않은 자격 2건/);
   assert.match(result.warnings.join(' '), /만료일이 지난 자격 2건/);
   assert.doesNotMatch((await preview({ kinds: ['career'] })).warnings.join(' '), /만료일/);
+});
+
+test('공고 자동 생성은 관련 기록이 있을 때만 미리보기 한 건을 만들고 다른 탭의 저장과 중복되지 않는다', async (t) => {
+  const { repo, id, post, preview, store, changes, add, calls } = setup(t);
+  const automatic = { kinds: ['resume'], primaryOnly: true };
+  const skipped = async (reason: RegExp) => {
+    const response = await post('preview', automatic);
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.match(result.skipped, reason);
+    assert.equal(result.token, undefined);
+  };
+  await skipped(/포트폴리오/);
+  // 일반 이력서의 직무가 무관하면 전체 복사하지 않는다.
+  store.createResume('일반 이력서', {
+    version: 1,
+    basics: { name: '가상 지원자', links: [] },
+    sections: [{ id: 'skill', kind: 'skills', title: '기술', entries: [{ id: 'item', title: 'Figma', bullets: [] }] }],
+  });
+  await skipped(/포트폴리오/);
+  careerGraph(`${store.path}.career.lbug`, (c) => saveItem(c, undefined, { categoryId: 'education', name: '가상 학교', comment: '' }));
+  await skipped(/포트폴리오/);
+  const unrelated = await preview({ kinds: ['resume'] });
+  assert.equal((await post('save', { token: unrelated.token, primaryOnly: true })).status, 422);
+  add();
+  assert.equal((await post('preview', { ...automatic, providerId: 'test' })).status, 400);
+  assert.equal((await post('preview', { ...automatic, kinds: ['resume', 'career'] })).status, 400);
+  const first = await preview(automatic);
+  const second = await preview(automatic);
+  assert.equal(first.documents.length, 1);
+  assert.match(JSON.stringify(first.documents[0]), /배포 자동화/);
+  const saved = await post('save', { token: first.token, primaryOnly: true });
+  assert.equal(saved.status, 201);
+  assert.equal((await post('save', { token: second.token })).status, 409);
+  await skipped(/이미 연결/);
+  assert.deepEqual(changes, (await saved.json()).ids);
+  assert.deepEqual(changes, [repo.resumeForJob(id)]);
+  assert.equal(repo.documentsForJob(id).length, 1);
+  assert.equal(calls.length, 0);
+});
+
+test('공고 자동 생성 중 이력서를 연결하거나 초안을 임시 저장하면 기존 작업을 유지한다', async (t) => {
+  const { repo, id, post, preview, store, changes, add } = setup(t);
+  add();
+  const automatic = { kinds: ['resume'], primaryOnly: true };
+  const { token } = await preview(automatic);
+  const existing = store.createResume('작성한 이력서', sampleResume, '지원 이력서');
+  repo.attachDocument(id, existing.id);
+  assert.equal((await post('save', { token, primaryOnly: true })).status, 409);
+  assert.match((await (await post('preview', automatic)).json()).skipped, /이미 연결/);
+  repo.detachDocument(id, existing.id);
+  const manual = await preview({ kinds: ['career'] });
+  const saved = await post('checkpoint', { token: manual.token, edits: {} });
+  assert.equal(saved.status, 200);
+  assert.equal((await post('save', { token, primaryOnly: true })).status, 409);
+  assert.match((await (await post('preview', automatic)).json()).skipped, /초안/);
+  assert.equal((await (await post('restore', {})).json()).revision, (await saved.json()).revision);
+  assert.equal(repo.resumeForJob(id), null);
+  assert.deepEqual(changes, []);
 });

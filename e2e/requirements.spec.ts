@@ -1,6 +1,7 @@
 import { expect, test } from './fixtures';
 
 test('공고 요건에서 이력서 근거를 확인하고 AI 분류가 실패해도 기본 결과를 유지한다', async ({ app, page }) => {
+  await app.addGeneralResume();
   await app.open('#/jobs');
   await page.getByRole('button', { name: '공고 추가', exact: true }).click();
   await app.dialog.getByRole('button', { name: '직접 입력' }).click();

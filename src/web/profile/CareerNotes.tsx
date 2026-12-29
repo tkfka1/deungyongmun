@@ -8,6 +8,7 @@ import { FormDialog } from '../ui/FormDialog';
 import { ErrorBanner } from '../ui/parts';
 import { go, href } from '../ui/route';
 import { CareerProfile } from './CareerProfile';
+import './portfolio.css';
 
 async function request<T>(path = '', body?: unknown): Promise<T> {
   const response = await fetch(
@@ -26,7 +27,7 @@ async function request<T>(path = '', body?: unknown): Promise<T> {
   return data as T;
 }
 
-type Edit = { type: 'category'; id: string; name: string } | { type: 'item'; id?: string };
+type Edit = { type: 'category'; id: string; name: string } | { type: 'item'; id?: string; categoryId?: string };
 
 export function CareerNotes() {
   const [text, setText] = useState('');
@@ -94,27 +95,33 @@ export function CareerNotes() {
   }
 
   return (
-    <main id="main" className="dym-page dym-page--narrow dym-career">
-      <div className="hk-page-header">
-        <div className="hk-page-header__text">
-          <h1>내 경력</h1>
-          <p className="hk-page-header__desc">
-            {duration ? (
-              <>
-                <strong>근무 기간 {duration}</strong> · 인턴 포함, 겹친 달은 한 번만 계산
-              </>
-            ) : (
-              '회사, 프로젝트, 기술과 자격을 기록하세요.'
-            )}
-          </p>
+    <main id="main" className="dym-page dym-career dym-portfolio">
+      <header className="dym-portfolio-head">
+        <div>
+          <h1>포트폴리오</h1>
+          <CareerProfile duration={duration} />
         </div>
-        <div className="hk-page-header__actions">
-          <CareerProfile />
-          <a className="hk-btn" href={href('resume', 'list')}>
-            이력서 목록
+        <div className="hk-cluster">
+          <a className="hk-btn hk-btn--ghost hk-btn--sm" href={href('resume', 'list')}>
+            <Icon name="file" small /> 이력서 목록
           </a>
+          {graph && graph.items.length > 0 && (
+            <button
+              className="hk-btn hk-btn--sm"
+              type="button"
+              disabled={busy !== null}
+              onClick={() =>
+                void run('resume', async () => {
+                  const resume = await request<{ id: string }>('/resume', {});
+                  go('resume', `edit/${resume.id}`);
+                })
+              }
+            >
+              {busy === 'resume' ? '초안 만드는 중…' : '이력서 초안 만들기'}
+            </button>
+          )}
         </div>
-      </div>
+      </header>
       {error && <ErrorBanner message={error} onClose={() => setError(null)} />}
       <p role="status" className="dym-career-notice">
         {notice}
@@ -133,24 +140,24 @@ export function CareerNotes() {
           id="career-memo"
           className="hk-textarea"
           rows={2}
-          placeholder="프로젝트 이름, 맡은 일, 성과를 자유롭게 적으세요."
+          placeholder="회사, 프로젝트, 기술, 학력, 자격증을 순서 없이 적어도 됩니다."
           maxLength={8000}
           value={text}
           disabled={busy !== null}
+          aria-describedby="career-memo-help"
           onChange={(e) => {
             setText(e.target.value);
             setDraft(null);
           }}
         />
-        <div className="hk-cluster">
-          <button className="hk-btn hk-btn--primary" disabled={busy !== null || !text.trim()} type="submit">
-            {busy === 'organize' ? '정리 중…' : 'AI로 정리'}
-          </button>
-          <button className="hk-btn" type="button" disabled={!graph || busy !== null} onClick={() => openEdit({ type: 'item' })}>
-            <Icon name="plus" small />
-            직접 추가
-          </button>
-        </div>
+        <button className="hk-btn" disabled={!graph || busy !== null || !text.trim()} type="submit">
+          {busy === 'organize' ? '정리 중…' : 'AI로 정리'}
+        </button>
+        <p className="hk-help" id="career-memo-help">
+          {text.trim()
+            ? '메모와 분류, 일치하는 기록 이름을 기본 AI에 보냅니다. 정리 결과는 확인 후 저장합니다.'
+            : '여러 기록을 한 번에 적으면 AI가 분류하고 연관된 항목을 연결합니다.'}
+        </p>
       </form>
       {draft && (
         <section className="hk-panel dym-career-panel" aria-labelledby="career-review">
@@ -261,46 +268,25 @@ export function CareerNotes() {
           </button>
         </section>
       )}
-      <section className="hk-panel dym-career-panel" aria-labelledby="career-saved">
-        <div className="hk-cluster dym-career-saved__header">
-          <h2 id="career-saved">저장한 기록</h2>
-          <div className="hk-cluster">
-            <button
-              className="hk-btn hk-btn--sm hk-btn--ghost"
-              type="button"
-              disabled={!graph || busy !== null}
-              onClick={() => openEdit({ type: 'category', id: '', name: '' })}
-            >
-              분류 관리
-            </button>
-            {graph && graph.items.length > 0 && (
-              <button
-                className="hk-btn hk-btn--sm"
-                type="button"
-                disabled={busy !== null}
-                onClick={() =>
-                  void run('resume', async () => {
-                    const resume = await request<{ id: string }>('/resume', {});
-                    go('resume', `edit/${resume.id}`);
-                  })
-                }
-              >
-                {busy === 'resume' ? '초안 만드는 중…' : '이력서 초안 만들기'}
-              </button>
-            )}
-          </div>
-        </div>
-        {!graph && !error && <p className="hk-text-muted">기록을 불러오고 있습니다.</p>}
-        {graph && !graph.items.length && <p>저장한 경력 기록이 없습니다. 메모를 AI로 정리하거나 직접 추가하세요.</p>}
-        {graph && graph.items.length > 0 && (
-          <>
-            <p className="hk-help">초안에는 전체 기록을, AI 채팅에는 요청과 관련된 기록을 사용합니다. 코멘트는 제외합니다.</p>
-            <CareerRecords graph={graph} today={today} onEdit={(item) => openEdit({ type: 'item', id: item.id })} />
-          </>
-        )}
-      </section>
+      {!graph && !error && <p className="hk-text-muted">기록을 불러오고 있습니다.</p>}
+      {graph && (
+        <CareerRecords
+          graph={graph}
+          today={today}
+          busy={busy !== null}
+          onAdd={(categoryId) => openEdit({ type: 'item', categoryId })}
+          onManage={() => openEdit({ type: 'category', id: '', name: '' })}
+          onEdit={(item) => openEdit({ type: 'item', id: item.id })}
+        />
+      )}
       {edit?.type === 'item' && graph && (
-        <CareerItemDialog graph={graph} item={graph.items.find((item) => item.id === edit.id)} onClose={() => setEdit(null)} onSave={saveItem} />
+        <CareerItemDialog
+          graph={graph}
+          initialCategory={edit.categoryId}
+          item={graph.items.find((item) => item.id === edit.id)}
+          onClose={() => setEdit(null)}
+          onSave={saveItem}
+        />
       )}
       {edit?.type === 'category' && (
         <FormDialog open title="분류 관리" submitLabel="저장" error={editError} busy={editing} onClose={() => setEdit(null)} onSubmit={() => void saveEdit()}>

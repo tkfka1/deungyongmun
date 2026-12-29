@@ -1,15 +1,15 @@
 // 공고 대시보드 + 지원 현황. /api/jobs 아래에 붙는다.
 import { Hono } from 'hono';
 import type { DatabaseSync } from 'node:sqlite';
-import type { JobPosting } from '../../shared/job.js';
+import { jobResume, type JobPosting } from '../../shared/job.js';
 import type { Resume, ResumeRecord } from '../../shared/resume.js';
-import { sampleResume } from '../../shared/sample.js';
 import { profileGraph } from '../career/graph.js';
 import { addCareerItems } from '../career/resume.js';
 import type { AppContext, FeatureModule } from '../context.js';
 import { cleanCareerGraph } from '../preparation/clean.js';
 import { savedProfile, starterResume } from '../onboarding/index.js';
 import { emptyResume } from '../profile/importer.js';
+import { registerInsights } from './insights.js';
 import { reviewRequirements } from './requirements.js';
 import { recommendCareer } from './career.js';
 import { importJob, JobImportError } from './import.js';
@@ -76,19 +76,20 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
       const now = opts.now ?? (() => new Date());
       const fetchFn: FetchLike = opts.fetch ?? ((url, init) => fetch(url, init));
 
-      const generalResume = (excludedData: string | null = null): ResumeRecord | null => {
-        const id = repo.generalResumeId(ctx.store.defaultDocumentType(), excludedData);
+      const generalResume = (): ResumeRecord | null => {
+        const id = repo.generalResumeId(ctx.store.defaultDocumentType());
         return id ? ctx.store.getResume(id) : null;
       };
+      const attachedResume = (jobId: string) => jobResume(repo.documentsForJob(jobId), null, ctx.store.defaultDocumentType())?.id;
       const resumeForFit = (jobId: string, fallback = generalResume()): ResumeRecord | null => {
-        const primaryId = repo.resumeForJob(jobId);
-        return primaryId ? (ctx.store.getResume(primaryId) ?? fallback) : fallback;
+        const resumeId = repo.resumeForJob(jobId) ?? attachedResume(jobId);
+        return resumeId ? (ctx.store.getResume(resumeId) ?? fallback) : fallback;
       };
       const fitOf = (job: Pick<JobPosting, 'title' | 'experience' | 'description'>, resume: { data: Resume } | null): FitResult | null =>
         resume ? scoreFit(job, resume.data, now()) : null;
       const jobDocuments = (job: JobPosting) => {
         const tailoredResumeId = repo.resumeForJob(job.id);
-        const resume = tailoredResumeId ? (ctx.store.getResume(tailoredResumeId) ?? generalResume()) : generalResume();
+        const resume = resumeForFit(job.id);
         return {
           tailoredResumeId,
           documents: repo.documentsForJob(job.id).map((record) => ({ ...record, hasSubmissionPdf: ctx.store.hasSubmissionPdf(record.id) })),
@@ -100,7 +101,14 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
       function refreshScores(force = false) {
         const fallback = generalResume();
         // 대표 문서만 교체해도 연결 관계가 바뀐다. 공고의 수정 시각은 점수 캐시 갱신에 사용하지 않는다.
-        const stamp = JSON.stringify([now().getFullYear(), now().getMonth(), fallback?.id, fallback?.updatedAt, repo.scoreInputs()]);
+        const stamp = JSON.stringify([
+          now().getFullYear(),
+          now().getMonth(),
+          ctx.store.defaultDocumentType(),
+          fallback?.id,
+          fallback?.updatedAt,
+          repo.scoreInputs(),
+        ]);
         if (!force && scoreStamp === stamp) return null;
         const jobs = repo.all();
         let hasResume = !!fallback;
@@ -211,6 +219,7 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
       app.route('/applications', apps);
 
       // ---- 공고 ----
+      registerInsights(app, ctx, repo, now);
 
       app.get('/', (c) => {
         const status = c.req.query('status') || null;
@@ -418,7 +427,12 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
             return c.json({ resumeId: existing });
           }
 
-          const base = generalResume(JSON.stringify(sampleResume))?.data;
+          const linked = !items.length && attachedResume(jobId);
+          if (linked) {
+            db.exec('COMMIT');
+            return c.json({ resumeId: linked });
+          }
+          const base = generalResume()?.data;
           const profile = base ? null : savedProfile(db);
           const data = base ?? (profile ? starterResume(profile) : emptyResume());
           const title = `${job.company.slice(0, 80)} · ${job.title.slice(0, 110)} 이력서`;

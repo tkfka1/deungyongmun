@@ -96,8 +96,8 @@ test.describe('이력서 목록 및 편집', () => {
     await request.delete(`/api/editor/resumes/${r.id}`);
     await app.open('#/resume');
     await expect(page.getByRole('heading', { name: '아직 이력서가 없습니다' })).toBeVisible();
-    await page.getByRole('link', { name: '내 경력에서 만들기' }).click();
-    await expect(page.locator('h1')).toHaveText('내 경력');
+    await page.getByRole('link', { name: '포트폴리오에서 만들기' }).click();
+    await expect(page.locator('h1')).toHaveText('포트폴리오');
   });
 });
 

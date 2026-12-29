@@ -5,7 +5,7 @@ import { essayIssues, type DraftCheckpoint, type DraftKind, type EssayQuestion, 
 import { draftWithEdits, editProblem } from '../../shared/draftEdits.js';
 import { inspectDraft, consult, ReviewInputError } from './inspect.js';
 import { validateResume } from '../../shared/resume.js';
-import type { JobPosting } from '../../shared/job.js';
+import { jobResume, type JobPosting } from '../../shared/job.js';
 import type { FeatureModule } from '../context.js';
 import { JobsRepo } from '../jobs/repo.js';
 import { registerPreviewPdf } from './previewPdf.js';
@@ -16,6 +16,8 @@ interface Pending {
   signature: string;
   bundles: DraftBundle[];
   warnings: string[];
+  matched?: boolean;
+  primaryOnly?: boolean;
   revision?: string;
   edits?: Record<string, string>;
 }
@@ -40,6 +42,7 @@ const checkpointRequest = z.strictObject({
 });
 const finalEdits = z.record(z.string().uuid(), z.string().trim().min(1).max(10000));
 const saveRequest = z.object({
+  primaryOnly: z.boolean().optional(),
   token: z.string().uuid(),
   revision: z.string().uuid().optional(),
   edits: finalEdits.optional(),
@@ -48,6 +51,8 @@ const inspectRequest = saveRequest.extend({
   kind: z.enum(['resume', 'career', 'essay', 'portfolio']),
   ...draftRequest.pick({ providerId: true, model: true }).shape,
 });
+const noMatch = '포트폴리오에서 이 공고에 맞는 경력이나 프로젝트, 기술을 찾지 못했습니다.';
+const exists = '이미 연결된 이력서나 작성 중인 초안이 있습니다.';
 const conflict = { error: '임시 저장한 초안이 변경되었거나 삭제되었습니다. 최신 초안을 다시 확인해 주세요.' };
 
 export const preparationModule: FeatureModule = {
@@ -86,6 +91,10 @@ export const preparationModule: FeatureModule = {
       return db.prepare('SELECT revision,saved_at AS savedAt,signature,bundles,warnings,edits FROM draft_checkpoints WHERE job_id=?').get(jobId) as unknown as
         | StoredDraft
         | undefined;
+    }
+
+    function hasResumeOrDraft(jobId: string) {
+      return !!(jobResume(repo.documentsForJob(jobId), repo.resumeForJob(jobId), store.defaultDocumentType()) || checkpoint(jobId));
     }
 
     function metadata(job: JobPosting, { revision, savedAt, signature }: StoredDraft, bundles: DraftBundle[]): DraftCheckpoint {
@@ -179,14 +188,21 @@ export const preparationModule: FeatureModule = {
       if (!parsed.success) return c.json({ error: '서류 종류, 문항과 글자 수 또는 모델 설정을 확인해 주세요.' }, 400);
       const job = repo.get(c.req.param('jobId'));
       if (!job) return c.json({ error: '공고를 찾을 수 없습니다.' }, 404);
+      const { primaryOnly, kinds, providerId, model } = parsed.data;
+      if (primaryOnly) {
+        if (kinds.length !== 1 || kinds[0] !== 'resume' || providerId || model)
+          return c.json({ error: '자동 생성은 포트폴리오의 기록으로 이력서 한 건만 만듭니다.' }, 400);
+        if (hasResumeOrDraft(job.id)) return c.json({ skipped: exists });
+      }
       const material = materials(ctx, job);
-      const { bundles, warnings } = makeDrafts(job, parsed.data, material, store.defaultDocumentType());
+      const { bundles, warnings, matched } = makeDrafts(job, parsed.data, material, store.defaultDocumentType());
+      if (primaryOnly && (!matched || !bundles.length)) return c.json({ skipped: noMatch });
       if (!bundles.length)
         return c.json(
           {
             error: material.graph.items.length
               ? '이 공고에 맞는 기록을 찾지 못했습니다. 공고 요건과 관련 경력을 확인해 주세요.'
-              : '쓸 수 있는 경력 기록이 없습니다. 내 경력에 회사나 프로젝트를 먼저 추가해 주세요.',
+              : '쓸 수 있는 경력 기록이 없습니다. 포트폴리오에 회사나 프로젝트를 먼저 추가해 주세요.',
           },
           422,
         );
@@ -198,7 +214,7 @@ export const preparationModule: FeatureModule = {
           warnings.push('AI 응답을 사용할 수 없어 경력 기록으로 초안을 구성했습니다.');
         }
       }
-      return c.json(preview({ jobId: job.id, signature: material.signature, bundles, warnings }));
+      return c.json(preview({ jobId: job.id, signature: material.signature, bundles, warnings, matched, primaryOnly }));
     });
     app.delete('/:jobId/preview/:token', (c) => {
       const { jobId, token } = c.req.param();
@@ -263,6 +279,17 @@ export const preparationModule: FeatureModule = {
       const ids: string[] = [];
       db.exec('BEGIN IMMEDIATE');
       try {
+        // 새 공고 등록과 동시에 생성하는 경우 이미 연결한 서류와 다른 탭의 작업을 보호한다.
+        if (state.primaryOnly || parsed.data.primaryOnly) {
+          if (hasResumeOrDraft(job.id)) {
+            db.exec('ROLLBACK');
+            return c.json({ error: exists }, 409);
+          }
+          if (!state.matched || bundles.length !== 1 || bundles[0]?.doc.kind !== 'resume') {
+            db.exec('ROLLBACK');
+            return c.json({ error: noMatch }, 422);
+          }
+        }
         if (state.revision && !discard(job.id, state.revision)) {
           db.exec('ROLLBACK');
           return c.json(conflict, 409);

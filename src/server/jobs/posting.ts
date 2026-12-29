@@ -10,7 +10,7 @@ type Section = RequirementKind | 'skip';
 const headings: [Section, RegExp][] = [
   [
     'required',
-    /^(?:필수(?:조건|요건|사항|역량|자격)?|자격(?:요건|사항|조건)|지원(?:자격|요건)|이런분(?:을(?:찾아요|찾습니다|원해요|기다려요|모셔요)|과함께하고싶어요|이필요해요)|필수자격요건|(?:minimum|basic|required)?qualifications|requirements|musthaves?)$/i,
+    /^(?:필수(?:조건|요건|사항|역량|자격)?|자격(?:요건|사항|조건)|지원(?:자격|요건|경험)|이런분(?:을(?:찾아요|찾습니다|원해요|기다려요|모셔요)|과함께하고싶어요|이필요해요)|필수자격요건|(?:minimum|basic|required)?qualifications|requirements|musthaves?)$/i,
   ],
   [
     'preferred',
@@ -34,6 +34,8 @@ function heading(text: string): Section | undefined {
 
 // 공고의 실제 문장은 유지하고 채용 안내와 제출 지시만 비교 대상에서 제외한다.
 function instruction(text: string): boolean {
+  if (/채용(?:입니다|이에요|예요|이다)[.。]?$/u.test(text) && !/경험|필수|우대|자격|담당/u.test(text)) return true;
+  if (/^(?:채용\s*)?(?:문의(?:처)?|연락처|담당자|리크루터|담당\s*리크루터|지원\s*문의)(?:[:：\s]|$)/u.test(text)) return true;
   if (/(?:정규직|계약직|인턴)\s*채용(?:입니다|이다|합니다|한다)?[.。]?$/u.test(text) && !/경험|경력|역량|필수|우대|자격|담당/u.test(text)) return true;
   if (/^지원\s*시\s/u.test(text) && /(?:포트폴리오|이력서|지원서|링크).*(?:필요|필수)/u.test(text) && !/경험|역량/u.test(text)) return true;
   if (/(?:이력서|포트폴리오|지원서|자기소개서).*(?:작성|제출|첨부|적어|보여|담아|포함|기재|알려)/.test(text)) return true;
@@ -46,7 +48,7 @@ function instruction(text: string): boolean {
 
 // 공고 아래에 따로 붙인 개인 검토 기록은 채용 요건과 AI 입력에서 제외한다.
 export function postingBody(description: string) {
-  const marker = /^[\t #>*•[【_-]*(?:지원|공고)[\t ]*(?:검토[\t ]*)?(?:메모|노트)(?=[\t :：\]】(（*]|$)/mu;
+  const marker = /^[\t #>*•[【_-]*(?:(?:지원|공고)[\t ]*(?:검토[\t ]*)?|(?:개인|비공개|내부|검토)[\t ]*)(?:메모|노트)(?=[\t :：\]】(（*]|$)/mu;
   const start = description.search(marker);
   return start < 0 ? description : description.slice(0, start).trimEnd();
 }
@@ -70,4 +72,21 @@ export function postingLines(description: string, prepare?: (text: string) => st
     result.push({ kind, text });
   }
   return result;
+}
+
+// 본문에 연월일과 마감 표현이 명시된 경우만 표시한다. 접수 시작일이나 개인 메모의 날짜는 쓰지 않는다.
+export function postingDeadline(description: string): string | null {
+  const body = postingBody(description);
+  const dates = new Set<string>();
+  const pattern =
+    /(?<label>(?:접수|지원)\s*(?:기한|기간)|(?:(?:접수|지원)\s*)?마감(?:일시|일)?)\s*(?:은|는|[:：])?\s*(20\d\d)\s*[.년/-]\s*(\d{1,2})\s*[.월/-]\s*(\d{1,2})(?!\d)\s*일?/gu;
+  for (const match of body.matchAll(pattern)) {
+    const after = body.slice(match.index + match[0].length, match.index + match[0].length + 40);
+    if (/^[^\n]{0,15}(?:부터|[~∼–—]|-\s*\d)/u.test(after)) continue;
+    if (match[1].endsWith('기간') && !/^[^\n]{0,30}까지/u.test(after)) continue;
+    const date = [match[2], match[3].padStart(2, '0'), match[4].padStart(2, '0')].join('-');
+    const time = Date.parse(date);
+    if (Number.isFinite(time) && new Date(time).toISOString().startsWith(date)) dates.add(date);
+  }
+  return dates.size === 1 ? [...dates][0] : null;
 }

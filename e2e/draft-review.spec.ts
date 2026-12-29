@@ -168,7 +168,7 @@ test('미리보기가 만료되어도 같은 저장본에서 PDF 검사와 편�
   expect(await (await page.request.get(`${base}checkpoint`)).json()).toBeNull();
 });
 
-test('뒤로 가기와 내 경력 이동을 취소하면 작성하던 초안과 방문 기록이 남는다', async ({ page, app }) => {
+test('뒤로 가기와 포트폴리오 이동을 취소하면 작성하던 초안과 방문 기록이 남는다', async ({ page, app }) => {
   await app.open('#/jobs');
   const { button, panel } = await prepare(page);
   const url = page.url();
@@ -184,7 +184,7 @@ test('뒤로 가기와 내 경력 이동을 취소하면 작성하던 초안과 
   };
   await page.goBack();
   await cancel();
-  await page.getByRole('link', { name: '내 경력 보완하기' }).click();
+  await page.getByRole('link', { name: '포트폴리오 보완하기' }).click();
   await cancel();
   await page.goBack();
   await page.getByRole('button', { name: '저장하지 않고 나가기' }).click();

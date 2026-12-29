@@ -227,7 +227,7 @@ describe('http: /api/jobs', () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'dym-jobs-http-'));
   dirs.push(dataDir);
   const store = Store.open(dataDir);
-  store.seedIfEmpty();
+  store.createResume('기본 이력서', { ...sampleResume, basics: { ...sampleResume.basics, name: '가상 지원자' } });
   let next: FetchLike = async () => json(fixture);
   const requested: string[] = [];
   const jobs = createJobsModule({
@@ -493,7 +493,7 @@ describe('http: /api/jobs', () => {
       return (await response.json()).id as string;
     };
     const [target, unrelated] = [await makeJob('검증용 클라우드'), await makeJob('비교용 인프라')];
-    const general = store.createResume('일반 이력서 검증', sampleResume);
+    const general = store.createResume('일반 이력서 검증', { ...sampleResume, basics: { ...sampleResume.basics, name: '가상 지원자' } });
     const tailoredData = { ...sampleResume, basics: { ...sampleResume.basics, headline: 'Kubernetes Terraform 운영' } };
     const tailored = store.createResume('공고별 이력서 검증', tailoredData);
     const timestamp = store.db.prepare('UPDATE resumes SET updated_at = ? WHERE id = ?');

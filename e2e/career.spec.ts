@@ -2,7 +2,7 @@ import { expect, test } from './fixtures';
 
 test('경력 메모가 프로필별 그래프에 저장되고 이력서로 이어진다', async ({ app, page }) => {
   await app.open('#/profile');
-  await expect(page.getByRole('heading', { name: '내 경력', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '포트폴리오', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: /예시 이력서/ })).toHaveCount(0);
   await page.getByLabel('경력 메모').fill('정산 배치, Kotlin, 장애 대응');
   await page.getByRole('button', { name: 'AI로 정리' }).click();
@@ -18,7 +18,7 @@ test('경력 메모가 프로필별 그래프에 저장되고 이력서로 이�
   await saved.getByLabel('기록 검색').fill('장애');
   await expect(saved.getByRole('button', { name: '정산 배치', exact: true })).toBeVisible();
   await expect(saved.getByRole('button', { name: 'Kotlin', exact: true })).toHaveCount(0);
-  await saved.getByLabel('분류').selectOption('skills');
+  await saved.getByRole('button', { name: /^기술 1\s*건$/ }).click();
   await expect(saved.getByText('검색 조건에 맞는 기록이 없습니다.')).toBeVisible();
   await saved.getByLabel('기록 검색').clear();
   await expect(saved.getByRole('button', { name: 'Kotlin', exact: true })).toBeVisible();
@@ -65,7 +65,7 @@ test('공고 키워드와 연결된 경력을 추천하고 같은 작업본에 �
   await expect(page.getByText('공고 키워드 · Kotlin')).toBeVisible();
   await expect(page.getByText('Kotlin과 연결됨 · 사용 기술')).toBeVisible();
   await expect(page.getByRole('checkbox', { name: /운전면허/ })).toHaveCount(0);
-  await page.getByRole('button', { name: '이 공고용 이력서 만들기' }).click();
+  await page.getByRole('button', { name: '맞춤 이력서 만들기' }).click();
   await expect(page).toHaveURL(new RegExp(`#/resume/[^/?]+\\?job=${job.id}$`));
   const resumeId = new URL(page.url()).hash.split('?')[0]?.split('/').at(-1);
   const automatic = await (await page.request.get(`/api/resumes/${resumeId}`)).json();
@@ -155,6 +155,15 @@ test('경력 합계, 연도별 기록, 양방향 관계 및 자격 갱신 확인
   await app.open('#/profile');
   const region = page.getByRole('region', { name: '저장한 기록' });
   await expect(page.getByText('근무 기간 1년 2개월')).toBeVisible();
+  await region.getByRole('button', { name: /^스펙 3\s*건$/ }).click();
+  await expect(region.getByRole('listitem')).toHaveCount(3);
+  await expect(region.getByRole('list').getByRole('heading', { level: 3 })).toHaveText(['기술', '자격증']);
+  await region.getByRole('button', { name: /^자격증 2\s*건$/ }).click();
+  await expect(region.getByRole('listitem')).toHaveCount(2);
+  await region.getByRole('button', { name: '직접 추가' }).click();
+  await expect(app.dialog.getByLabel('분류', { exact: true })).toHaveValue('certifications');
+  await app.dialog.getByRole('button', { name: '취소', exact: true }).click();
+  await region.getByRole('button', { name: '조건 지우기' }).click();
   await region.getByRole('button', { name: '타임라인' }).click();
   await expect(region.getByRole('heading', { level: 3 })).toHaveText(['2020년', '2019년', '날짜 미입력']);
   await expect(region.getByRole('listitem').first()).toContainText('도서 검색');

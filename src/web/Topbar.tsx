@@ -1,16 +1,13 @@
-// 상단 바: 로고, 메뉴, 프로필 메뉴. 스크롤하면 바탕이 채워진다. 모바일에서는 아래 탭 바를 쓴다.
-import { useEffect, useRef, useState } from 'react';
+// 모바일에서는 주 메뉴를 하단에, 보관함과 지원 현황을 상단에 둔다.
+import { useEffect, useRef } from 'react';
 import { initial, type Profile } from './profilesApi';
 import { Icon, type IconName } from './ui/Icon';
 import { withHk } from './ui/hk';
 import { href, type Page } from './ui/route';
 
 export const NAV: { page: Page; sub?: string; label: string; icon: IconName }[] = [
-  { page: 'home', label: '홈', icon: 'home' },
-  { page: 'resume', sub: 'list', label: '이력서', icon: 'file' },
   { page: 'jobs', label: '공고', icon: 'briefcase' },
-  { page: 'tracker', label: '지원 현황', icon: 'chart' },
-  { page: 'profile', label: '내 경력', icon: 'user' },
+  { page: 'profile', label: '포트폴리오', icon: 'user' },
 ];
 
 export function Topbar({
@@ -30,16 +27,10 @@ export function Topbar({
   onManage: () => void;
   onLeave: () => void;
 }) {
-  const [solid, setSolid] = useState(false);
+  const section = page === 'home' || page === 'tracker' ? 'jobs' : page;
   const menu = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    const on = () => setSolid(window.scrollY > 8);
-    on();
-    window.addEventListener('scroll', on, { passive: true });
-    return () => window.removeEventListener('scroll', on);
-  }, []);
-
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 프로필을 추가하면 메뉴 항목도 초기화한다.
   useEffect(() => {
     if (menu.current) {
       const el = menu.current;
@@ -52,7 +43,7 @@ export function Topbar({
       <a className="hk-skip-link" href="#main">
         본문으로 건너뛰기
       </a>
-      <header className="dym-topbar" data-solid={solid || page !== 'home' ? '' : undefined}>
+      <header className="dym-topbar" data-solid="">
         <a className="dym-logo" href={href('home')}>
           <span lang="zh-Hant">登龍門</span>
           <span className="dym-logo__sub">등용문</span>
@@ -61,20 +52,30 @@ export function Topbar({
           <ul className="dym-topnav">
             {NAV.map((n) => (
               <li key={n.page}>
-                <a href={href(n.page, n.sub)} aria-current={page === n.page ? 'page' : undefined}>
+                <a href={href(n.page, n.sub)} aria-current={section === n.page ? 'page' : undefined}>
                   {n.label}
-                  {n.page === 'resume' && pending > 0 && (
-                    <span className="dym-topnav__count">
-                      {pending}
-                      <span className="hk-visually-hidden">건 검토 대기</span>
-                    </span>
-                  )}
                 </a>
               </li>
             ))}
           </ul>
         </nav>
         <div className="dym-topbar__end">
+          <nav aria-label="서류 및 지원" className="dym-header-tools">
+            <a href={href('resume', 'list')} aria-current={page === 'resume' ? 'page' : undefined}>
+              <Icon name="file" small />
+              <span className="dym-header-label">이력서 보관함</span>
+              {page === 'resume' && pending > 0 && (
+                <span className="dym-topnav__count" title="검토 대기">
+                  {pending}
+                  <span className="hk-visually-hidden">건 검토 대기</span>
+                </span>
+              )}
+            </a>
+            <a href={href('tracker')} aria-label="지원 현황" aria-current={page === 'tracker' ? 'page' : undefined}>
+              <Icon name="chart" small />
+              <span>지원 현황</span>
+            </a>
+          </nav>
           <a className="hk-btn hk-btn--icon" href={href('settings')} aria-label="설정" data-hk-tooltip="">
             <Icon name="settings" />
           </a>
@@ -118,7 +119,7 @@ export function Topbar({
       </header>
       <nav className="dym-tabbar" aria-label="아래 메뉴">
         {NAV.map((n) => (
-          <a key={n.page} href={href(n.page, n.sub)} aria-current={page === n.page ? 'page' : undefined}>
+          <a key={n.page} href={href(n.page, n.sub)} aria-current={section === n.page ? 'page' : undefined}>
             <Icon name={n.icon} />
             {n.label}
           </a>
