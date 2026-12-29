@@ -330,3 +330,16 @@ test('AI 사용 한도에 도달하면 이전 결과를 유지하고 내부 오�
     assert.deepEqual(await list(), before);
   }
 });
+
+test('클라우드 운영은 실제 구축 기록으로 확인하고 다른 공급자나 자격 취득으로 확대하지 않는다', async (t) => {
+  const { id, store, repo, list } = setup(t);
+  repo.update(id, { title: '개발자', description: '필수 조건\n클라우드 운영 경험\n우대 사항\nAzure 인프라 관리\nAWS 자격증' });
+  careerGraph(store.path + '.career.lbug', (c) => saveItem(c, undefined, { categoryId: 'projects', name: '이전 계획', detail: 'AWS 도입 예정', comment: '' }));
+  assert.deepEqual((await list())[0].matched, []);
+  careerGraph(store.path + '.career.lbug', (c) =>
+    saveItem(c, undefined, { categoryId: 'experience', name: '예시 회사', detail: 'AWS에서 주문 시스템을 운영했습니다.', comment: '' }),
+  );
+  const [next] = await list();
+  assert.deepEqual(next.matched, ['클라우드']);
+  assert.deepEqual(next.missing, ['Azure', '인프라', 'AWS 자격']);
+});

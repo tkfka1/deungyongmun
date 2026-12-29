@@ -172,9 +172,11 @@ export function registerInsights(app: Hono, ctx: AppContext, repo: JobsRepo, now
     return c.json(
       jobs.map((job): JobInsight => {
         const saved = cache.get(job.id);
+        const analysis: Analysis | undefined = saved && saved.fingerprint === fingerprint(job, p) ? JSON.parse(saved.analysis) : undefined;
+        // 이전 버전에서 클라우드 운영 기록을 인식하지 못한 공고만 기본 비교로 갱신한다.
         const match: Analysis =
-          saved && saved.fingerprint === fingerprint(job, p)
-            ? JSON.parse(saved.analysis)
+          analysis && !(analysis.missing.includes('클라우드') && p.work.has('클라우드'))
+            ? analysis
             : { source: 'local', ...compare(job, postingLines(job.description, cleanDetail), p) };
         return { ...match, basis: p.basis, deadline: postingDeadline(job.description), ...documents(job.id) };
       }),

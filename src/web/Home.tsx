@@ -159,8 +159,8 @@ function Analysis({ jobs, providers, update, close }: AnalysisProps) {
     >
       <div className="hk-stack dym-insight-dialog">
         <strong>{jobs.length === 1 ? `${jobs[0].company} · ${jobs[0].title}` : `현재 목록의 공고 ${jobs.length}건`}</strong>
-        <p>선택한 AI가 공고에서 중요한 요건을 고릅니다. 내 포트폴리오와의 비교는 이 서버에서 처리합니다.</p>
-        <p className="hk-text-muted hk-text-ui">AI에는 공고 내용만 보냅니다. 일치율은 공고 요건과의 일치 정도입니다. 합격 확률을 예측하지 않습니다.</p>
+        <p>선택한 AI가 공고의 업무와 필수·우대 요건을 구분합니다.</p>
+        <p className="hk-text-muted hk-text-ui">공고 문장만 AI에 보냅니다. 내 경력과 비교하고 일치율을 계산하는 작업은 이 서버에서 처리합니다.</p>
         {provider ? (
           <div className="dym-two">
             <label className="hk-field">

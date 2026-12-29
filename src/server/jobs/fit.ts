@@ -274,6 +274,7 @@ export function matchingEvidence(text: string, terms: readonly Term[], direct = 
   const matched = new Set(direct);
   for (const term of terms) {
     if (matched.has(term)) continue;
+    if (term.name === '클라우드' && /\b(?:AWS|Azure|GCP|EKS|GKE|AKS|Amazon Web Services|Google Cloud)\b/iu.test(text)) matched.add(term);
     if (term.name === '서비스 메시' && /\b(?:Istio|Linkerd)\b/iu.test(text)) matched.add(term);
     if (term.name === 'IaC' && /(?:\b(?:Terraform|CloudFormation|Pulumi|OpenTofu)\b|테라폼)/iu.test(text)) matched.add(term);
     if (term.name === 'Kubernetes' && /\b(?:EKS|GKE|AKS)\b/iu.test(text)) matched.add(term);

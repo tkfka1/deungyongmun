@@ -66,6 +66,10 @@ test('좁은 화면에서 이력서 생성을 끄고 공고만 저장해도 일�
   await expect(posting).toContainText('Kotlin');
   await expect(posting).toContainText('Python');
   await app.expectAccessible();
+  await page.getByRole('button', { name: /가상서점.*AI 분석$/ }).click();
+  await app.dialog.getByRole('button', { name: '1건 분석하기' }).hover();
+  await app.expectAccessible();
+  await app.dialog.getByRole('button', { name: '취소', exact: true }).click();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   expect(await (await request.get('/api/resumes')).json()).toEqual(before);
 });
