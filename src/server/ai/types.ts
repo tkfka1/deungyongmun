@@ -15,6 +15,8 @@ export interface CompletionRequest {
   providerId?: string;
   /** 모델 id. 없으면 제공자 기본값 */
   model?: string;
+  /** 제공자가 반환하는 모델 식별자를 별도로 확인한다. */
+  reportModel?: boolean;
   /** 응답 조각을 받을 콜백 (스트리밍 가능한 제공자만 호출) */
   onChunk?: (text: string) => void;
   signal?: AbortSignal;
@@ -25,7 +27,10 @@ export interface CompletionRequest {
 export interface CompletionResult {
   text: string;
   providerId: string;
+  /** 요청 또는 연결 설정에 지정된 모델. 별칭일 수 있다. */
   model: string | null;
+  /** 제공자 응답에 명시된 단일 모델. */
+  reportedModel?: string;
 }
 
 export interface AiService {

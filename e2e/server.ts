@@ -50,7 +50,12 @@ class FakeAi extends AiManager {
     await new Promise((r) => setTimeout(r, 1000)); // 진행 중 화면을 확인할 수 있게 1초 기다린다
     // 모델을 명시한 공고 목록 분석에서만 성공한다. 개별 요건 검토는 기존의 잘못된 응답도 시험한다.
     if (req.system?.startsWith('채용 공고의 직무 요건') && req.providerId === 'claude' && req.model === 'sonnet') {
-      return { text: JSON.stringify({ requirements: [{ index: 0, kind: 'required' }] }), providerId: req.providerId, model: req.model };
+      return {
+        text: JSON.stringify({ requirements: [{ index: 0, kind: 'required' }] }),
+        providerId: req.providerId,
+        model: req.model,
+        reportedModel: 'claude-sonnet-example',
+      };
     }
     if (req.prompt.includes('<revision>')) {
       const proposals = [

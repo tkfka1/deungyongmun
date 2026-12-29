@@ -5,14 +5,16 @@ import type { Resume, TemplateId } from '../../shared/resume.js';
 import { Icon } from './Icon';
 
 /** 제목이 있는 가로 줄. 카드는 <li>로 넘긴다. 마우스가 있으면 좌우 화살표로 한 화면씩 넘긴다. */
-export function Row({ id, title, more, children }: { id: string; title: string; more?: ReactNode; children: ReactNode }) {
+export function Row({ id, title, label, more, children }: { label?: string; id: string; title: string; more?: ReactNode; children: ReactNode }) {
   const track = useRef<HTMLUListElement>(null);
   const [edge, setEdge] = useState({ start: true, end: false });
 
   const update = () => {
     const el = track.current;
     if (!el) return;
-    setEdge({ start: el.scrollLeft <= 4, end: el.scrollLeft + el.clientWidth >= el.scrollWidth - 4 });
+    const start = el.scrollLeft <= 4;
+    const end = el.scrollLeft + el.clientWidth >= el.scrollWidth - 4;
+    setEdge((previous) => (previous.start === start && previous.end === end ? previous : { start, end }));
   };
 
   useEffect(() => {
@@ -21,7 +23,12 @@ export function Row({ id, title, more, children }: { id: string; title: string; 
     if (!el) return;
     const ro = new ResizeObserver(update);
     ro.observe(el);
-    return () => ro.disconnect();
+    const items = new MutationObserver(update);
+    items.observe(el, { childList: true });
+    return () => {
+      items.disconnect();
+      ro.disconnect();
+    };
   }, []);
 
   const page = (dir: 1 | -1) => {
@@ -43,7 +50,7 @@ export function Row({ id, title, more, children }: { id: string; title: string; 
             <Icon name="chevron-left" />
           </button>
         )}
-        <ul className="dym-row__track" ref={track} onScroll={update}>
+        <ul aria-label={label ?? title} className="dym-row__track" ref={track} onScroll={update}>
           {children}
         </ul>
         {!edge.end && (

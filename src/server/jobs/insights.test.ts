@@ -44,6 +44,7 @@ function setup(t: TestContext) {
   const id = row.job.id;
   const calls: CompletionRequest[] = [];
   const fake = {
+    reportedModel: undefined as string | undefined,
     run: () =>
       JSON.stringify({
         requirements: [
@@ -53,7 +54,7 @@ function setup(t: TestContext) {
       }),
     async complete(req: CompletionRequest) {
       calls.push(req);
-      return { text: fake.run(), providerId: 'test', model: req.model ?? null };
+      return { text: fake.run(), providerId: 'test', model: req.model ?? null, reportedModel: fake.reportedModel };
     },
   };
   const app = jobs.routes({ config: { host: 'localhost', account: null, dataDir: dir }, store, db: store.db, ai: fake });
@@ -132,6 +133,7 @@ test('공고만 AI로 분류하고 선택한 모델과 결과를 보관한다. �
   assert.equal(local.score, 50);
   assert.equal(local.source, 'local');
   assert.equal(calls.length, 0);
+  fake.reportedModel = 'test:small-v2';
   const res = await post();
   assert.equal(res.status, 200);
   const analysis = (await res.json()) as JobInsight;
@@ -140,6 +142,8 @@ test('공고만 AI로 분류하고 선택한 모델과 결과를 보관한다. �
   assert.equal(analysis.score, 80);
   assert.equal(analysis.level, 'possible');
   assert.equal(analysis.model, input.model);
+  assert.equal(analysis.reportedModel, fake.reportedModel);
+  assert.equal(calls[0].reportModel, true);
   assert.equal(analysis.providerId, input.providerId);
   assert.match(analysis.summary, /Kotlin.*Redis/);
   assert.equal(calls[0].model, input.model);
@@ -156,6 +160,7 @@ test('공고만 AI로 분류하고 선택한 모델과 결과를 보관한다. �
   career('Redis');
   const [changed] = await list();
   assert.equal(changed.source, 'local');
+  assert.equal(changed.reportedModel, undefined);
   assert.equal(changed.score, 100);
   fake.run = () => JSON.stringify({ requirements: [{ index: 0, kind: 'required' }] });
   assert.equal((await post()).status, 200);

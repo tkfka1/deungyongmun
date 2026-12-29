@@ -88,6 +88,40 @@ test.describe('모바일', () => {
     await app.expectAccessible();
   });
 
+  test('좁은 화면에서 공고 줄만 가로로 넘기고 화면 밖 카드의 공고를 연다', async ({ app, page, request }) => {
+    await page.setViewportSize({ width: 320, height: 760 });
+    await app.addGeneralResume();
+    for (const company of ['가상서점', '가상문구점', '가상상점', '가상마트']) {
+      const result = await request.post('/api/jobs', {
+        data: { company, title: '플랫폼 엔지니어', description: 'Kotlin 개발 경험' },
+      });
+      await expect(result).toBeOK();
+    }
+    await app.open('#/home');
+    const row = page.getByRole('list', { name: '공고 목록' });
+    const cards = row.getByRole('link');
+    await expect(cards).toHaveCount(4);
+    await expect(page.getByRole('region', { name: '추천 공고' })).toBeInViewport();
+    await expect(page.getByRole('region', { name: '추천 공고' }).getByRole('button', { name: '다음 추천 공고' })).toBeInViewport();
+    const filters = page.getByRole('button', { name: '필터', exact: true });
+    await filters.click();
+    await expect(page.getByRole('group', { name: '상태로 거르기' })).toBeVisible();
+    await page.getByRole('button', { name: '일치율순' }).click();
+    await filters.click();
+    await row.scrollIntoViewIfNeeded();
+    await expect(cards.first()).toBeInViewport();
+    await expect(cards.last()).not.toBeInViewport();
+    await cards.last().focus();
+    await expect(cards.last()).toBeInViewport();
+    await expect(cards.first()).not.toBeInViewport();
+    expect(await row.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    const target = await cards.last().getAttribute('href');
+    await page.keyboard.press('Enter');
+    await expect(app.dialog).toBeVisible();
+    expect(new URL(page.url()).hash).toBe(target);
+  });
+
   test('공고 목록에서 바로 지원하고 긴 공고명의 버전 두 개를 작은 화면에서도 비교한다', async ({ app, page, request }) => {
     await page.setViewportSize({ width: 320, height: 760 });
     const company = '가상상점';
@@ -109,6 +143,7 @@ test.describe('모바일', () => {
     await page.reload();
     await expect(saved).toBeVisible();
     await expect(apply).toHaveCount(0);
+    await expect(page.getByRole('region', { name: '추천 공고' })).toHaveCount(0);
     await saved.click();
     const preview = page.getByRole('region', { name: '편집본 미리보기' });
     await page.getByRole('button', { name: '이전 버전과 비교' }).click();

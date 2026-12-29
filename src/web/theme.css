@@ -1066,3 +1066,57 @@ body {
 .dym-template[aria-busy="true"] .dym-template__paper {
   opacity: 0.6;
 }
+
+/* 공고별 풍경. 밝은 테마에서도 표지의 명암과 흰 글자를 유지한다. */
+.dym-jobs {
+  --dym-scene-night: #080c20;
+  --dym-scene-sky: #714465;
+  --dym-scene-horizon: #fd7748;
+  --dym-scene-mist: #ed8d82;
+  --dym-scene-light: #ffe2a3;
+  --dym-poster-ink: #101115;
+  --dym-poster-white: #fff;
+  --dym-poster-sub: #e1e1e9;
+  --dym-poster-accent: #6defaa;
+  --dym-poster-check: #fcd688;
+  --dym-poster-button: #171822d9;
+  --dym-poster-fade: linear-gradient(180deg, transparent 8%, #03051238 30%, #040611ed 100%);
+  --dym-feature-shade: linear-gradient(90deg, #090809 2%, #09080aef 20%, #09080ab3 40%, transparent 67%);
+  --dym-feature-floor: linear-gradient(0deg, var(--dym-ink-0) 0%, transparent 26%);
+  --dym-feature-small: linear-gradient(0deg, #09080a 0%, #09080af7 33%, #09080acc 54%, transparent 86%);
+}
+.dym-job-art[data-palette="1"] {
+  --dym-scene-night: #0d1626;
+  --dym-scene-sky: #236883;
+  --dym-scene-horizon: #44d8c0;
+  --dym-scene-mist: #89eae5;
+  --dym-scene-light: #efffd5;
+}
+.dym-job-art[data-palette="2"] {
+  --dym-scene-night: #120b28;
+  --dym-scene-sky: #674bb7;
+  --dym-scene-horizon: #ee79c1;
+  --dym-scene-mist: #bb83d6;
+  --dym-scene-light: #ffe1d1;
+}
+.dym-job-art[data-palette="3"] {
+  --dym-scene-night: #081125;
+  --dym-scene-sky: #2e5bb4;
+  --dym-scene-horizon: #84d2f7;
+  --dym-scene-mist: #77aaf4;
+  --dym-scene-light: #e6fbff;
+}
+.dym-job-art[data-palette="4"] {
+  --dym-scene-night: #261525;
+  --dym-scene-sky: #99444d;
+  --dym-scene-horizon: #ff9e53;
+  --dym-scene-mist: #ff8083;
+  --dym-scene-light: #fff0b7;
+}
+.dym-job-art[data-palette="5"] {
+  --dym-scene-night: #101b2a;
+  --dym-scene-sky: #297071;
+  --dym-scene-horizon: #d2be65;
+  --dym-scene-mist: #e3cc9c;
+  --dym-scene-light: #ffffd5;
+}

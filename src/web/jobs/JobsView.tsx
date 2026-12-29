@@ -5,7 +5,7 @@ import { useDialogs } from '../ui/dialogs';
 import { FormDialog } from '../ui/FormDialog';
 import { Icon } from '../ui/Icon';
 import { toast, withHk } from '../ui/hk';
-import { Home, FitLabel, useInsights, APPLY_HINT } from '../Home';
+import { Home, JobFeature, FitLabel, useInsights, APPLY_HINT, AnalysisRecord } from '../Home';
 import type { ProviderView } from '../aiApi';
 import { JobResume } from './JobResume';
 import type { DraftPreview } from '../../shared/preparation';
@@ -95,6 +95,7 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
   const [years, setYears] = useState('');
   const [filter, setFilter] = useState<JobListFilter>('all');
   const [sort, setSort] = useState<'recent' | 'fit'>('recent');
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [qInput, setQInput] = useState('');
   const [q, setQ] = useState('');
   const [jobs, setJobs] = useState<JobListItem[] | null>(null);
@@ -481,68 +482,69 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
 
   return (
     <main id="main" className="dym-page dym-jobs">
-      <div className="dym-head">
-        <div className="hk-cluster">
-          <h1>공고</h1>
-          {jobs && (
-            <span className="hk-text-ui hk-text-muted" role="status">
-              {jobs.length.toLocaleString('ko-KR')}건
-            </span>
+      <h1 className="hk-visually-hidden">공고</h1>
+      {jobs && !q && filter === 'all' && <JobFeature jobs={jobs} data={insights.data} providers={providers} />}
+      {error && <ErrorBanner message={error} onClose={() => setError(null)} />}
+      <div className="dym-job-controls">
+        <label className="dym-job-search">
+          <span className="hk-visually-hidden">검색</span>
+          <Icon name="search" small />
+          <input
+            className="hk-input"
+            id="job-search"
+            type="search"
+            value={qInput}
+            placeholder="회사명, 직무, 키워드 검색"
+            onChange={(e) => setQInput(e.target.value)}
+          />
+        </label>
+        <button
+          className="hk-btn hk-btn--sm dym-filter-toggle"
+          type="button"
+          aria-controls="job-filters"
+          aria-expanded={filtersOpen}
+          onClick={() => setFiltersOpen(!filtersOpen)}
+        >
+          {filter === 'all' ? '필터' : FILTERS.find((f) => f.id === filter)?.label}
+          <Icon name={filtersOpen ? 'chevron-up' : 'chevron-down'} small />
+        </button>
+        <div id="job-filters" className="dym-board-filter" data-open={filtersOpen}>
+          <div className="hk-chips" role="group" aria-label="상태로 거르기">
+            {FILTERS.map((f) => (
+              <button key={f.id} type="button" className="hk-chip" aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>
+                {f.label}
+              </button>
+            ))}
+          </div>
+          <div className="hk-chips" role="group" aria-label="정렬">
+            <button type="button" className="hk-chip" aria-pressed={sort === 'recent'} onClick={() => setSort('recent')}>
+              최신순
+            </button>
+            <button type="button" className="hk-chip" aria-pressed={sort === 'fit'} onClick={() => setSort('fit')}>
+              일치율순
+            </button>
+          </div>
+
+          {jobs && jobs.length > 0 && (
+            <button
+              className="hk-btn hk-btn--ghost hk-btn--sm dym-jobs-rescore"
+              type="button"
+              onClick={() => setListTick((n) => n + 1)}
+              disabled={insights.loading}
+              aria-busy={insights.loading || undefined}
+            >
+              <Icon name="refresh" small /> 다시 비교
+            </button>
           )}
-        </div>
-        <div className="hk-cluster">
-          <button className="hk-btn hk-btn--primary" type="button" onClick={() => openDialog('add')}>
-            <Icon name="plus" small />
-            공고 추가
-          </button>
-          <button className="hk-btn" type="button" onClick={() => openDialog('collect')}>
+          <button className="hk-btn hk-btn--sm hk-btn--ghost" type="button" onClick={() => openDialog('collect')}>
             <Icon name="download" small />
             원티드에서 가져오기
           </button>
         </div>
-      </div>
-
-      {error && <ErrorBanner message={error} onClose={() => setError(null)} />}
-
-      <div className="dym-toolbar dym-board-filter">
-        <label className="hk-visually-hidden" htmlFor="job-search">
-          검색
-        </label>
-        <input
-          className="hk-input"
-          id="job-search"
-          type="search"
-          value={qInput}
-          placeholder="회사명, 직무, 키워드 검색"
-          onChange={(e) => setQInput(e.target.value)}
-        />
-        <div className="hk-chips" role="group" aria-label="상태로 거르기">
-          {FILTERS.map((f) => (
-            <button key={f.id} type="button" className="hk-chip" aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>
-              {f.label}
-            </button>
-          ))}
-        </div>
-        <div className="hk-chips" role="group" aria-label="정렬">
-          <button type="button" className="hk-chip" aria-pressed={sort === 'recent'} onClick={() => setSort('recent')}>
-            최신순
-          </button>
-          <button type="button" className="hk-chip" aria-pressed={sort === 'fit'} onClick={() => setSort('fit')}>
-            일치율순
-          </button>
-        </div>
-
-        {jobs && jobs.length > 0 && (
-          <button
-            className="hk-btn hk-btn--ghost hk-btn--sm dym-jobs-rescore"
-            type="button"
-            onClick={() => setListTick((n) => n + 1)}
-            disabled={insights.loading}
-            aria-busy={insights.loading || undefined}
-          >
-            <Icon name="refresh" small /> 다시 비교
-          </button>
-        )}
+        <button className="hk-btn hk-btn--primary hk-btn--sm dym-add-job" type="button" onClick={() => openDialog('add')}>
+          <Icon name="plus" small />
+          공고 추가
+        </button>
       </div>
 
       {jobs === null ? (
@@ -581,6 +583,7 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
           inProgress={inProgress}
           selectedId={selectedId}
           byFit={sort === 'fit'}
+          filtered={!!q || filter !== 'all'}
           applyingId={busy?.startsWith('apply:') ? busy.slice(6) : null}
           onApply={addToTracker}
         />
@@ -710,7 +713,7 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
               {insight && (
                 <div className="dym-job-detail__full dym-insight-note">
                   <strong>
-                    {insight.source === 'ai' ? 'AI 분석 · ' + (providers.find((p) => p.id === insight.providerId)?.label ?? insight.providerId) : '기본 비교'}
+                    <AnalysisRecord info={insight} providers={providers} />
                   </strong>
                   <span>{insight.summary}</span>
                   {insight.score !== null && (

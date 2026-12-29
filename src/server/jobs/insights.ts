@@ -14,7 +14,7 @@ import type { JobsRepo } from './repo.js';
 import { AnalysisLimitError, classifyPosting } from './requirements.js';
 
 type Match = Pick<JobInsight, 'score' | 'level' | 'matched' | 'missing' | 'summary'>;
-type Analysis = Match & Pick<JobInsight, 'source' | 'providerId' | 'model' | 'analyzedAt'>;
+type Analysis = Match & Pick<JobInsight, 'source' | 'providerId' | 'model' | 'reportedModel' | 'analyzedAt'>;
 type Linked = { jobId: string; id: string; title: string; documentType: string; isPrimary: number; pdf: number };
 const selection = z.strictObject({ providerId: z.string().regex(/^[a-zA-Z0-9_-]{1,60}$/), model: z.string().refine(isModelId).optional() });
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -211,7 +211,14 @@ export function registerInsights(app: Hono, ctx: AppContext, repo: JobsRepo, now
       return c.json({ error: '공고 또는 포트폴리오가 변경됐습니다. 새로고침 후 다시 분석하세요.' }, 409);
     const fit = compare(job, [...result.lines, ...lines.slice(40)], p);
     if (fit.score === null) return c.json({ error: fit.summary }, 422);
-    const analysis: Analysis = { source: 'ai', ...fit, providerId: result.providerId, model: result.model, analyzedAt: now().toISOString() };
+    const analysis: Analysis = {
+      source: 'ai',
+      ...fit,
+      providerId: result.providerId,
+      model: result.model,
+      reportedModel: result.reportedModel,
+      analyzedAt: now().toISOString(),
+    };
     ctx.db
       .prepare(
         'INSERT INTO job_insights(job_id,fingerprint,analysis) VALUES (?,?,?) ON CONFLICT(job_id) DO UPDATE SET fingerprint=excluded.fingerprint,analysis=excluded.analysis',

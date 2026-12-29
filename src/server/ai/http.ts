@@ -9,6 +9,7 @@ export interface HttpRunOptions {
   baseUrl: string;
   timeoutMs: number;
   signal?: AbortSignal;
+  onModel?: (id: unknown) => void;
 }
 
 async function post(url: string, headers: Record<string, string>, body: unknown, opts: HttpRunOptions): Promise<any> {
@@ -50,6 +51,7 @@ export async function runOpenAiCompatible(opts: HttpRunOptions): Promise<string>
   const j = await post(`${trimSlash(opts.baseUrl)}/chat/completions`, headers, { model: opts.model, messages }, opts);
   const content = j.choices?.[0]?.message?.content;
   if (typeof content !== 'string') throw new HttpProviderError('응답 형식을 해석하지 못했습니다.');
+  opts.onModel?.(j.model);
   return content;
 }
 
@@ -65,6 +67,7 @@ export async function runAnthropic(opts: HttpRunOptions): Promise<string> {
     .map((b: any) => b.text)
     .join('');
   if (!text) throw new HttpProviderError('응답 형식을 해석하지 못했습니다.');
+  opts.onModel?.(j.model);
   return text;
 }
 
@@ -80,5 +83,6 @@ export async function runGemini(opts: HttpRunOptions): Promise<string> {
   );
   const text = (j.candidates?.[0]?.content?.parts ?? []).map((p: any) => p.text ?? '').join('');
   if (!text) throw new HttpProviderError('응답 형식을 해석하지 못했습니다.');
+  opts.onModel?.(j.modelVersion);
   return text;
 }

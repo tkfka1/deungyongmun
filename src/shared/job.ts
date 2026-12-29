@@ -59,6 +59,7 @@ export interface JobInsight {
   summary: string;
   providerId?: string;
   model?: string | null;
+  reportedModel?: string;
   analyzedAt?: string;
 }
 

@@ -4,8 +4,8 @@ import { delimiter, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { listAcpModels, runAcp } from './acp.js';
 import { buildCliArgs, findPreset, PRESETS, type ProviderPreset } from './catalog.js';
-import { apiModels, cliModels } from './modelCatalog.js';
-import { runHeadless } from './headless.js';
+import { apiModels, cliModels, isModelId } from './modelCatalog.js';
+import { readClaudeResult, runHeadless } from './headless.js';
 import { runAnthropic, runGemini, runOpenAiCompatible } from './http.js';
 import { AiNotConfiguredError, type AiService, type CompletionRequest, type CompletionResult } from './types.js';
 
@@ -191,29 +191,48 @@ export class AiManager implements AiService {
     const timeoutMs = req.timeoutMs ?? DEFAULT_TIMEOUT;
     const env = childEnv();
     let text: string;
+    let reportedModel: string | undefined;
+    let sessionModel: string | undefined;
+    const safeModel = (value: unknown) => {
+      if (!req.reportModel || !isModelId(value) || /[@\s]|:\/\//.test(value) || (setting.apiKey && value.includes(setting.apiKey))) return;
+      return value;
+    };
+    const onModel = (value: unknown) => {
+      reportedModel = safeModel(value);
+    };
 
     if (preset.kind === 'api') {
       const baseUrl = setting.baseUrl ?? preset.baseUrl ?? '';
       if (!baseUrl) throw new Error(`${preset.label}: 서버 주소를 설정하세요.`);
       if (preset.needsKey && !setting.apiKey) throw new Error(`${preset.label}: API 키를 설정하세요.`);
       if (!model) throw new Error(`${preset.label}: 모델을 설정하세요.`);
-      const opts = { system: req.system, prompt: req.prompt, model, apiKey: setting.apiKey ?? undefined, baseUrl, timeoutMs, signal: req.signal };
+      const opts = { system: req.system, prompt: req.prompt, model, apiKey: setting.apiKey ?? undefined, baseUrl, timeoutMs, signal: req.signal, onModel };
       text = preset.flavor === 'anthropic' ? await runAnthropic(opts) : preset.flavor === 'gemini' ? await runGemini(opts) : await runOpenAiCompatible(opts);
       req.onChunk?.(text);
     } else {
       // CLI 에이전트는 시스템 지시를 프롬프트 앞에 붙인다.
       const prompt = req.system ? `${req.system}\n\n---\n\n${req.prompt}` : req.prompt;
       if (preset.kind === 'cli') {
+        const args = buildCliArgs(preset, model);
+        const format = args.indexOf('--output-format');
+        const captureClaude = req.reportModel && preset.id === 'claude' && format >= 0;
+        if (captureClaude) args[format + 1] = 'json';
         text = await runHeadless({
           command: preset.command!,
-          args: buildCliArgs(preset, model),
+          args,
           prompt,
           env,
           timeoutMs,
           signal: req.signal,
-          onChunk: req.onChunk,
+          onChunk: captureClaude ? undefined : req.onChunk,
           readOutFile: preset.readOutFile,
         });
+        if (captureClaude) {
+          const result = readClaudeResult(text);
+          onModel(result.model);
+          text = result.text;
+          req.onChunk?.(text);
+        }
       } else {
         text = await runAcp({
           command: preset.command!,
@@ -225,9 +244,12 @@ export class AiManager implements AiService {
           signal: req.signal,
           onChunk: req.onChunk,
           model: model ?? undefined,
+          onSessionModel(value) {
+            sessionModel = safeModel(value);
+          },
         });
       }
     }
-    return { text: text.trim(), providerId: preset.id, model };
+    return { text: text.trim(), providerId: preset.id, model: model ?? sessionModel ?? null, ...(reportedModel && { reportedModel }) };
   }
 }

@@ -83,14 +83,16 @@ test('AI 분석은 선택한 모델을 사용하고, 한꺼번에 분석할 때 
     await expect(job).toBeOK();
     ids.push((await job.json()).id);
   }
-  await app.open('#/home');
-  const list = page.getByRole('list', { name: '공고 목록' });
-  const row = (company: string) => list.getByRole('listitem').filter({ hasText: company });
-  await expect(list.getByText('50% 일치')).toHaveCount(3);
   const calls: string[] = [];
   page.on('request', (req) => {
     if (req.method() === 'POST' && req.url().endsWith('/insights')) calls.push(new URL(req.url()).pathname);
   });
+  await app.open('#/home');
+  const list = page.getByRole('list', { name: '공고 목록' });
+  const row = (company: string) => list.getByRole('listitem').filter({ hasText: company });
+  await expect(list.getByText('50% 일치')).toHaveCount(3);
+  await expect(row(companies[0])).toContainText('기본 비교');
+  expect(calls).toEqual([]);
   const chooseModel = async () => {
     await expect(app.dialog.getByLabel('분석용 AI')).toHaveValue('claude');
     await app.dialog.getByLabel('분석 모델').selectOption('sonnet');
@@ -99,10 +101,12 @@ test('AI 분석은 선택한 모델을 사용하고, 한꺼번에 분석할 때 
     .getByRole('button', { name: /AI 분석$/ })
     .click();
   await chooseModel();
+  expect(calls).toEqual([]);
   await app.dialog.getByRole('button', { name: '1건 분석하기' }).click();
   await expect(app.dialog.getByRole('status')).toContainText('분석 중');
   await expect(row(companies[0])).toContainText('100% 일치');
-  await expect(row(companies[0]).getByRole('button', { name: /재분석/ })).toHaveAttribute('title', /sonnet/);
+  await expect(row(companies[0])).toContainText(/Claude Code.*claude-sonnet-example/);
+  await expect(row(companies[0]).getByRole('button', { name: /AI 재분석/ })).toBeVisible();
   const paths = ids.map((id) => `/api/jobs/${id}/insights`);
   await page.route(`**${paths[1]}`, (route) => route.fulfill({ status: 409, json: { error: '공고가 변경됐습니다.' } }), { times: 1 });
   await page.getByRole('button', { name: 'AI 분석 2건' }).click();
@@ -112,17 +116,19 @@ test('AI 분석은 선택한 모델을 사용하고, 한꺼번에 분석할 때 
   await expect(app.dialog.getByRole('alert')).toContainText('공고가 변경됐습니다.');
   const partial = await (await request.get('/api/jobs/insights')).json();
   expect(partial).toContainEqual(expect.objectContaining({ jobId: ids[1], source: 'local', score: 50 }));
-  expect(partial).toContainEqual(expect.objectContaining({ jobId: ids[2], source: 'ai', score: 100, model: 'sonnet' }));
+  expect(partial).toContainEqual(expect.objectContaining({ jobId: ids[2], source: 'ai', score: 100, model: 'sonnet', reportedModel: 'claude-sonnet-example' }));
   await app.dialog.getByRole('button', { name: '1건 분석하기' }).click();
   await expect(app.dialog).toHaveCount(0);
   expect(calls.sort()).toEqual([...paths, paths[1]].sort());
   await page.reload();
   await expect(list.getByText('100% 일치')).toHaveCount(3);
   await expect(list.getByRole('button', { name: /재분석/ })).toHaveCount(3);
+  await expect(list.getByRole('listitem').filter({ hasText: 'claude-sonnet-example' })).toHaveCount(3);
   // 새 경력을 반영할 때 기존 AI 결과로 오해하지 않도록 비교 출처도 바뀐다.
   await expect(await request.post('/api/career/items', { data: { categoryId: 'skills', name: 'Python', detail: '', comment: '' } })).toBeOK();
   await page.getByRole('button', { name: '다시 비교' }).click();
   await expect(list.getByRole('button', { name: /AI 분석$/ })).toHaveCount(3);
+  await expect(list).not.toContainText('claude-sonnet-example');
   await expect(list.getByText('100% 일치')).toHaveCount(3);
   expect(calls).toHaveLength(4);
 });
@@ -142,6 +148,9 @@ test('공고를 일치율순으로 정렬하고 기한이 지난 공고는 지�
   const links = list.getByRole('link');
   await expect(links.first()).toContainText('100% 일치');
   await expect(links.first()).toContainText('접수 기한 지남');
+  // 마감된 공고는 일치율이 높아도 추천에서 제외한다.
+  const feature = page.getByRole('region', { name: '추천 공고' });
+  await expect(feature).toContainText('가상마트');
   await expect(links.first()).not.toContainText('지원 가능성 있음');
   await expect(links.nth(1)).toContainText('50% 일치');
   await expect(links.last()).toContainText('비교 자료 부족');
@@ -155,6 +164,7 @@ test('공고를 일치율순으로 정렬하고 기한이 지난 공고는 지�
   await page.getByRole('searchbox', { name: '검색' }).fill('가상마트');
   await expect(links).toHaveCount(1);
   await expect(page.getByRole('button', { name: 'AI 분석 1건' })).toBeVisible();
+  await expect(feature).toHaveCount(0);
   await links.first().click();
   await page.goBack();
   await expect(app.dialog).toHaveCount(0);
@@ -192,6 +202,78 @@ test('사용 한도에 도달하면 일괄 요청을 멈추고 완료한 공고�
   await expect(app.dialog).toHaveCount(0);
   expect(paths).toHaveLength(3);
   expect(new Set(paths).size).toBe(3);
-  await expect(page.getByText('AI 분석 완료', { exact: true })).toHaveCount(3);
+  const list = page.getByRole('list', { name: '공고 목록' });
+  await expect(list.getByRole('button', { name: /AI 재분석/ })).toHaveCount(3);
+  await expect(list.getByRole('listitem').filter({ hasText: /Claude Code.*sonnet/i })).toHaveCount(3);
   await app.expectAccessible();
+});
+
+test('홈에서 추천 공고를 바꾸고 가로 목록을 넘기거나 저장한 공고를 다시 연다', async ({ app, page, request }) => {
+  await addProject(request);
+  const ids: string[] = [];
+  for (let i = 0; i < 9; i++) {
+    const job = await request.post('/api/jobs', { data: { company: `예시상점 ${i}`, title, description } });
+    await expect(job).toBeOK();
+    ids.push((await job.json()).id);
+  }
+  for (const id of ids.slice(0, 2)) await expect(await request.patch(`/api/jobs/${id}`, { data: { status: 'saved' } })).toBeOK();
+  await app.open('#/home');
+  const list = page.getByRole('list', { name: '공고 목록' });
+  await expect(list.getByText('50% 일치')).toHaveCount(9);
+  const feature = page.getByRole('region', { name: '추천 공고' });
+  const featuredJob = feature.getByRole('link', { name: /공고 보기/ });
+  await expect(featuredJob).toBeInViewport();
+  const initial = await featuredJob.getAttribute('href');
+  expect(initial).toMatch(/^#\/jobs\/[\w-]+$/);
+  await feature.getByRole('button', { name: '다음 추천 공고' }).click();
+  await expect(featuredJob).not.toHaveAttribute('href', initial!);
+  await feature.getByRole('button', { name: '이전 추천 공고' }).click();
+  await expect(featuredJob).toHaveAttribute('href', initial!);
+  await featuredJob.click();
+  await expect(app.dialog).toBeVisible();
+  expect(new URL(page.url()).hash).toBe(initial);
+  await app.dialog.getByRole('button', { name: '공고 닫기' }).click();
+
+  const cards = list.getByRole('link');
+  await expect(cards).toHaveCount(9);
+  await expect(cards.last()).not.toBeInViewport();
+  await list.hover();
+  await page.getByRole('button', { name: '전체 공고 더 보기' }).click();
+  await expect.poll(() => list.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+  await expect(cards.first()).not.toBeInViewport();
+  const saved = page.getByRole('region', { name: '저장한 공고' });
+  await expect(saved.getByRole('link')).toHaveCount(2);
+  await app.expectAccessible();
+  await saved.getByRole('link', { name: /예시상점 0/ }).click();
+  await expect(app.dialog).toBeVisible();
+  expect(new URL(page.url()).hash).toBe(`#/jobs/${ids[0]}`);
+});
+
+test('과거 AI 분석에 모델명이 없으면 제공자와 기록 상태만 보여 주며 다시 요청하지 않는다', async ({ app, page, request }) => {
+  await addProject(request);
+  await expect(await request.post('/api/jobs', { data: { company: '가상서점', title, description } })).toBeOK();
+  const [insight] = await (await request.get('/api/jobs/insights')).json();
+  const saved = { ...insight, source: 'ai', providerId: 'claude', model: null, analyzedAt: '2025-04-02T01:00:00.000Z' };
+  await page.route('**/api/jobs/insights', (route) => route.fulfill({ json: [saved] }));
+  const requests: string[] = [];
+  page.on('request', (req) => {
+    if (req.method() === 'POST' && req.url().endsWith('/insights')) requests.push(req.url());
+  });
+  await app.open('#/home');
+  const list = page.getByRole('list', { name: '공고 목록' });
+  await expect(list).toContainText(/Claude Code.*기본 모델/);
+  const note = page.locator('#job-comparison-info');
+  await expect(note).toBeHidden();
+  await page.getByRole('button', { name: /저장된 AI 분석.*Claude Code/ }).click();
+  await expect(note).toBeVisible();
+  await expect(note).toContainText('세부 모델명 미기록');
+  await expect(note).toContainText('홈을 열 때 AI를 호출하지 않습니다.');
+  await app.expectAccessible();
+  await page.keyboard.press('Escape');
+  await expect(note).toBeHidden();
+  await expect(list).not.toContainText(/sonnet|haiku|opus/i);
+  await list.getByRole('button', { name: /AI 재분석/ }).click();
+  await expect(app.dialog).toContainText('세부 모델명 미기록');
+  await app.dialog.getByRole('button', { name: '취소', exact: true }).click();
+  expect(requests).toEqual([]);
 });

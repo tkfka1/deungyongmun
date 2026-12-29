@@ -31,6 +31,7 @@ export interface AcpRunOptions {
   timeoutMs: number;
   signal?: AbortSignal;
   onChunk?: (text: string) => void;
+  onSessionModel?: (id: string) => void;
   /** 세션 생성 뒤 모델 선택을 시도한다 (지원하는 에이전트만). */
   model?: string;
 }
@@ -242,6 +243,9 @@ async function executeAcp(opts: AcpRunOptions, modelsOnly = false): Promise<{ te
         prompt: [{ type: 'text', text: opts.prompt }, ...(opts.image ? [{ type: 'image', ...opts.image }] : [])],
       });
       if (res?.stopReason === 'refusal') throw new AcpError('에이전트가 요청을 거절했습니다.');
+      // ACP가 알려 준 세션 기본값은 실제 응답 모델과 구별한다.
+      const current = modelConfig()?.currentValue ?? models.current;
+      if (!opts.model && current) opts.onSessionModel?.(current);
       return { text, models };
     })();
 
