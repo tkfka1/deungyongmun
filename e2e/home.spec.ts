@@ -157,3 +157,37 @@ test('공고를 일치율순으로 정렬하고 기한이 지난 공고는 지�
   await expect(links).toHaveCount(1);
   await expect(links.first()).toContainText('가상마트');
 });
+
+test('사용 한도에 도달하면 일괄 요청을 멈추고 완료한 공고를 제외한 건만 재시도한다', async ({ app, page, request }) => {
+  await addProject(request);
+  for (const company of ['가상점포', '가상상점', '가상가게']) {
+    await expect(await request.post('/api/jobs', { data: { company, title, description } })).toBeOK();
+  }
+  await app.open('#/home');
+  await page.getByRole('button', { name: 'AI 분석 3건' }).click();
+  await app.dialog.getByLabel('분석 모델').selectOption('sonnet');
+  // 한도 초과 응답 이후의 실제 네트워크 호출 수까지 확인한다.
+  await page.evaluate(() => {
+    const send = window.fetch;
+    let n = 0;
+    window.fetch = async (url, options) => {
+      if (options?.method === 'POST' && String(url).endsWith('/insights') && ++n === 2)
+        return Response.json({ error: '선택한 AI의 사용 한도에 도달했습니다.' }, { status: 429 });
+      return send(url, options);
+    };
+  });
+  const paths: string[] = [];
+  page.on('request', (req) => {
+    if (req.method() === 'POST' && req.url().endsWith('/insights')) paths.push(req.url());
+  });
+  await app.dialog.getByRole('button', { name: '3건 분석하기' }).click();
+  await expect(app.dialog.getByRole('alert')).toContainText('사용 한도');
+  await expect(app.dialog.getByRole('alert')).toContainText('남은 공고 2건');
+  expect(paths).toHaveLength(1);
+  await app.dialog.getByRole('button', { name: '2건 분석하기' }).click();
+  await expect(app.dialog).toHaveCount(0);
+  expect(paths).toHaveLength(3);
+  expect(new Set(paths).size).toBe(3);
+  await expect(page.getByText('AI 분석 완료', { exact: true })).toHaveCount(3);
+  await app.expectAccessible();
+});

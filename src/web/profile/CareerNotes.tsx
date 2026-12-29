@@ -140,7 +140,7 @@ export function CareerNotes() {
           id="career-memo"
           className="hk-textarea"
           rows={2}
-          placeholder="회사, 프로젝트, 기술, 학력, 자격증을 순서 없이 적어도 됩니다."
+          placeholder="회사, 프로젝트, 기술을 자유롭게 적어 주세요."
           maxLength={8000}
           value={text}
           disabled={busy !== null}
@@ -156,7 +156,7 @@ export function CareerNotes() {
         <p className="hk-help" id="career-memo-help">
           {text.trim()
             ? '메모와 분류, 일치하는 기록 이름을 기본 AI에 보냅니다. 정리 결과는 확인 후 저장합니다.'
-            : '여러 기록을 한 번에 적으면 AI가 분류하고 연관된 항목을 연결합니다.'}
+            : 'AI가 메모를 분류하고 관련 기록을 연결합니다.'}
         </p>
       </form>
       {draft && (

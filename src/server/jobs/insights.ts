@@ -11,7 +11,7 @@ import { fromGeneral, pendingCredential } from '../preparation/drafts.js';
 import { alternativeGroups, BASE_TERMS, matchingEvidence, matchingTerms, parseHardMinYears, resumeMonths, type Term } from './fit.js';
 import { postingDeadline, postingLines, type PostingLine } from './posting.js';
 import type { JobsRepo } from './repo.js';
-import { classifyPosting } from './requirements.js';
+import { AnalysisLimitError, classifyPosting } from './requirements.js';
 
 type Match = Pick<JobInsight, 'score' | 'level' | 'matched' | 'missing' | 'summary'>;
 type Analysis = Match & Pick<JobInsight, 'source' | 'providerId' | 'model' | 'analyzedAt'>;
@@ -195,7 +195,13 @@ export function registerInsights(app: Hono, ctx: AppContext, repo: JobsRepo, now
     const local = compare(job, lines, p);
     if (local.score === null) return c.json({ error: local.summary }, 422);
     // AI에는 정리한 공고만 전달한다. 모델이 작성한 문장이나 수치를 사용하지 않는다.
-    const result = await classifyPosting(ctx.ai, lines.slice(0, 40), c.req.raw.signal, input.data);
+    let result: Awaited<ReturnType<typeof classifyPosting>>;
+    try {
+      result = await classifyPosting(ctx.ai, lines.slice(0, 40), c.req.raw.signal, input.data);
+    } catch (error) {
+      if (!(error instanceof AnalysisLimitError)) throw error;
+      return c.json({ error: '선택한 AI의 사용 한도에 도달했습니다. 다른 AI를 선택하거나 한도가 초기화된 뒤 다시 시도하세요.' }, 429);
+    }
     if (!result) return c.json({ error: '공고의 업무와 요건을 구분하지 못했습니다. AI 연결과 모델을 확인하고 다시 시도하세요.' }, 502);
     const key = fingerprint(job, p);
     const fresh = repo.get(job.id);

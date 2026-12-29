@@ -1,6 +1,6 @@
 // 공고·지원 현황 화면이 쓰는 API. 401이면 로그인으로 보낸다.
 import type { CareerRecommendation, CareerResumeSelection } from '../../shared/career.js';
-import type { ApplicationStatus, JobPosting, RequirementReview } from '../../shared/job.js';
+import type { ApplicationStatus, JobInsight, JobPosting, RequirementReview } from '../../shared/job.js';
 import type { ResumeSummary } from '../api';
 
 export { APPLICATION_STATUSES, type ApplicationStatus } from '../../shared/job.js';
@@ -132,7 +132,8 @@ export const jobsApi = {
   patch: (id: string, patch: Partial<NewJobInput> & { status?: JobPosting['status'] }) =>
     request<JobPosting>(`/api/jobs/${enc(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   remove: (id: string) => request<void>(`/api/jobs/${enc(id)}`, { method: 'DELETE' }),
-  rescore: () => request<{ rescored: number; resumeId: string | null }>('/api/jobs/rescore', { method: 'POST', body: '{}' }),
+  analyze: (id: string, providerId: string, model: string | undefined, signal: AbortSignal) =>
+    request<JobInsight>(`/api/jobs/${enc(id)}/insights`, { method: 'POST', signal, body: JSON.stringify({ providerId, model }) }),
   applications: () => request<Application[]>('/api/jobs/applications'),
   addApplication: (body: { jobId: string }) => request<Application>('/api/jobs/applications', { method: 'POST', body: JSON.stringify(body) }),
   patchApplication: (id: string, patch: Partial<Pick<Application, 'status' | 'appliedAt' | 'nextStep' | 'note'>>) =>

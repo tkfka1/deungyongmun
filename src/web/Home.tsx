@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { JobInsight } from '../shared/job';
 import { aiApi, type ProviderView } from './aiApi';
 import { request } from './api';
-import { errorMessage, type JobListItem } from './jobs/api';
+import { errorMessage, jobsApi, JobsApiError, type JobListItem } from './jobs/api';
 import { FormDialog } from './ui/FormDialog';
 import { Icon } from './ui/Icon';
 import { ErrorBanner } from './ui/parts';
@@ -112,17 +112,21 @@ function Analysis({ jobs, providers, update, close }: AnalysisProps) {
     for (const [i, job] of remaining.entries()) {
       setProgress(`${i + 1} / ${remaining.length} · ${job.company} 분석 중`);
       try {
-        const row = await request<JobInsight>(`/api/jobs/${encodeURIComponent(job.id)}/insights`, {
-          method: 'POST',
-          signal: runner.signal,
-          body: JSON.stringify({ providerId: id, model: model || undefined }),
-        });
+        const row = await jobsApi.analyze(job.id, id, model || undefined, runner.signal);
         if (runner.signal.aborted) return;
         update(row);
       } catch (e) {
         if (runner.signal.aborted) return;
         failed.push(job);
         reason = errorMessage(e);
+        if (e instanceof JobsApiError && e.status === 429) {
+          ctrl.current = null;
+          setProgress('');
+          const pending = [...failed, ...remaining.slice(i + 1)];
+          setRemaining(pending);
+          setError(`${reason} 남은 공고 ${pending.length}건만 다시 분석합니다.`);
+          return;
+        }
       }
     }
     ctrl.current = null;

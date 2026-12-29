@@ -98,6 +98,8 @@ function compare(line: PostingLine, terms: Term[], evidence: Candidate[], years:
   return { ...line, status, evidence: selected, missing };
 }
 
+export class AnalysisLimitError extends Error {}
+
 // 모델은 공고의 행 번호만 선택한다. 이력서와 경력은 요청에 포함하지 않으며 모델이 지어낸 문장도 표시하지 않는다.
 export async function classifyPosting(ai: AiService, lines: PostingLine[], signal: AbortSignal, selection?: { providerId: string; model?: string }) {
   try {
@@ -130,7 +132,17 @@ export async function classifyPosting(ai: AiService, lines: PostingLine[], signa
       if (!seen.has(index) && line.kind !== 'other') output.push(line);
     }
     return { lines: output, model: result.model, providerId: result.providerId };
-  } catch {
+  } catch (err) {
+    // 제공자 오류 원문에는 로컬 경로나 요청 식별자가 들어갈 수 있다.
+    const message = err instanceof Error ? err.message : '';
+    if (
+      selection &&
+      /(?:usage|rate|spending|monthly|credit|request)[ _-]*limit|insufficient[_ ]quota|quota.{0,30}(?:exceeded|exhausted)|too many requests|(?:status|http)\s*429|사용량?\s*한도/iu.test(
+        message,
+      )
+    ) {
+      throw new AnalysisLimitError();
+    }
     return null;
   }
 }

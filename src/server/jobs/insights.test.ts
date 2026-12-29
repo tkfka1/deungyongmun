@@ -312,3 +312,21 @@ test('연월일이 명시된 마감만 표시하고 접수 시작일이나 개�
   assert.equal(await deadline('마감 2025/02/30'), null);
   assert.equal(await deadline('마감 2025/02/18\n마감 2025/03/20'), null);
 });
+
+test('AI 사용 한도에 도달하면 이전 결과를 유지하고 내부 오류 정보는 응답에 싣지 않는다', async (t) => {
+  const { career, post, list, fake } = setup(t);
+  career();
+  assert.equal((await post()).status, 200);
+  const before = await list();
+  for (const message of ['monthly usage limit', 'rate_limit_exceeded', 'HTTP 429']) {
+    fake.run = () => {
+      throw new Error(`${message} private-id`);
+    };
+    const res = await post();
+    assert.equal(res.status, 429);
+    const body = await res.json();
+    assert.match(body.error, /사용 한도/);
+    assert.doesNotMatch(body.error, /private-id/);
+    assert.deepEqual(await list(), before);
+  }
+});

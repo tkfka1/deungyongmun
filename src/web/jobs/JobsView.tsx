@@ -470,8 +470,13 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
   return (
     <main id="main" className="dym-page dym-jobs">
       <div className="dym-head">
-        <div>
+        <div className="hk-cluster">
           <h1>공고</h1>
+          {jobs && (
+            <span className="hk-text-ui hk-text-muted" role="status">
+              {jobs.length.toLocaleString('ko-KR')}건
+            </span>
+          )}
         </div>
         <div className="hk-cluster">
           <button className="hk-btn hk-btn--primary" type="button" onClick={() => openDialog('add')}>
@@ -514,11 +519,7 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
             일치율순
           </button>
         </div>
-        {jobs && (
-          <span className="hk-text-ui hk-text-muted" role="status">
-            {jobs.length.toLocaleString('ko-KR')}건
-          </span>
-        )}
+
         {jobs && jobs.length > 0 && (
           <button
             className="hk-btn hk-btn--ghost hk-btn--sm dym-jobs-rescore"
