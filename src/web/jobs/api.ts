@@ -13,6 +13,7 @@ export interface Application {
   status: ApplicationStatus;
   /** YYYY-MM-DD */
   appliedAt: string | null;
+  submittedVersion: number | null;
   nextStep: string;
   note: string;
   resumeId: string | null;
@@ -155,6 +156,11 @@ export const jobsApi = {
   application: (id: string) => request<ApplicationDetail>(`/api/jobs/applications/${enc(id)}`),
   saveVersion: (id: string, resumeId: string) =>
     request<ApplicationDetail>(`/api/jobs/applications/${enc(id)}/versions`, { method: 'POST', body: JSON.stringify({ resumeId }) }),
+  setSubmission: (app: Application, version: number | null, appliedAt?: string | null) =>
+    request<ApplicationDetail>(`/api/jobs/applications/${enc(app.id)}/submission`, {
+      method: 'PUT',
+      body: JSON.stringify({ version, previousVersion: app.submittedVersion, expectedUpdatedAt: app.updatedAt, appliedAt }),
+    }),
   addApplication: (body: { jobId: string }) => request<Application>('/api/jobs/applications', { method: 'POST', body: JSON.stringify(body) }),
   patchApplication: (id: string, patch: Partial<Pick<Application, 'status' | 'appliedAt' | 'nextStep' | 'note'>>) =>
     request<Application>(`/api/jobs/applications/${enc(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),

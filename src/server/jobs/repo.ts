@@ -16,6 +16,7 @@ export interface Application {
   status: ApplicationStatus;
   /** YYYY-MM-DD */
   appliedAt: string | null;
+  submittedVersion: number | null;
   nextStep: string;
   note: string;
   resumeId: string | null;
@@ -151,6 +152,8 @@ const toJob = (r: JobRow): JobPosting => ({
   updatedAt: r.updated_at,
 });
 
+const appFields = 'a.*, (SELECT version FROM application_submissions WHERE application_id=a.id) AS submitted_version';
+
 interface AppRow {
   id: string;
   job_id: string | null;
@@ -158,6 +161,7 @@ interface AppRow {
   title: string;
   status: ApplicationStatus;
   applied_at: string | null;
+  submitted_version: number | null;
   next_step: string;
   note: string;
   resume_id: string | null;
@@ -172,6 +176,7 @@ const toApp = (r: AppRow): Application => ({
   title: r.title,
   status: r.status,
   appliedAt: r.applied_at,
+  submittedVersion: r.submitted_version,
   nextStep: r.next_step,
   note: r.note,
   resumeId: r.resume_id,
@@ -439,23 +444,23 @@ export class JobsRepo {
 
   listApplications(): (Application & { versionCount: number })[] {
     const rows = this.db
-      .prepare(`SELECT a.*, (SELECT COUNT(*) FROM application_versions WHERE application_id=a.id) AS version_count
+      .prepare(`SELECT ${appFields}, (SELECT COUNT(*) FROM application_versions WHERE application_id=a.id) AS version_count
       FROM applications a ORDER BY a.updated_at DESC,a.rowid DESC`)
       .all() as unknown as (AppRow & { version_count: number })[];
     return rows.map((row) => ({ ...toApp(row), versionCount: row.version_count }));
   }
 
   getApplication(id: string): Application | null {
-    const row = this.db.prepare('SELECT * FROM applications WHERE id = ?').get(id) as AppRow | undefined;
+    const row = this.db.prepare(`SELECT ${appFields} FROM applications a WHERE a.id = ?`).get(id) as AppRow | undefined;
     return row ? toApp(row) : null;
   }
 
   findApplicationByJob(jobId: string): Application | null {
-    const row = this.db.prepare('SELECT * FROM applications WHERE job_id = ? LIMIT 1').get(jobId) as AppRow | undefined;
+    const row = this.db.prepare(`SELECT ${appFields} FROM applications a WHERE a.job_id = ? LIMIT 1`).get(jobId) as AppRow | undefined;
     return row ? toApp(row) : null;
   }
 
-  createApplication(a: Omit<Application, 'id' | 'createdAt' | 'updatedAt'>): Application {
+  createApplication(a: Omit<Application, 'id' | 'submittedVersion' | 'createdAt' | 'updatedAt'>): Application {
     const id = randomUUID();
     const now = new Date().toISOString();
     this.db
@@ -467,7 +472,7 @@ export class JobsRepo {
     return this.getApplication(id)!;
   }
 
-  updateApplication(id: string, patch: Partial<Omit<Application, 'id' | 'jobId' | 'createdAt' | 'updatedAt'>>): Application | null {
+  updateApplication(id: string, patch: Partial<Omit<Application, 'id' | 'submittedVersion' | 'jobId' | 'createdAt' | 'updatedAt'>>): Application | null {
     const cols: Record<string, string> = {
       company: 'company',
       title: 'title',
@@ -486,7 +491,8 @@ export class JobsRepo {
       args.push(v);
     }
     if (!sets.length) return this.getApplication(id);
-    sets.push('updated_at = ?');
+    // 같은 밀리초에 연달아 저장해도 제출본 기록의 변경 확인 값이 달라져야 한다.
+    sets.push("updated_at = MAX(?, COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', updated_at, '+0.001 seconds'),''))");
     args.push(new Date().toISOString(), id);
     const res = this.db.prepare(`UPDATE applications SET ${sets.join(', ')} WHERE id = ?`).run(...args);
     return res.changes ? this.getApplication(id) : null;

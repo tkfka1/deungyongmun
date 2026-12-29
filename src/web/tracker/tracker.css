@@ -93,6 +93,13 @@
 .dym-app-list__version {
   justify-content: space-between;
 }
+.dym-app-list__submitted {
+  display: grid;
+  gap: var(--hk-space-1);
+}
+.dym-submission {
+  overflow-wrap: anywhere;
+}
 .dym-tracker__detail .hk-cluster {
   margin-top: var(--hk-space-2);
   font: var(--hk-text-ui);

@@ -1,5 +1,6 @@
 // 공고 대시보드 + 지원 현황. /api/jobs 아래에 붙는다.
 import { Hono } from 'hono';
+import { z } from 'zod';
 import type { DatabaseSync } from 'node:sqlite';
 import { jobResume, type JobPosting } from '../../shared/job.js';
 import type { Resume, ResumeRecord } from '../../shared/resume.js';
@@ -58,7 +59,7 @@ function safeUrl(v: string | null | undefined): string | null | Error {
   }
 }
 
-const isDate = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
+const appliedDate = z.iso.date();
 
 /** 인덱스 라우트(`/`, `/applications`)를 끝 슬래시 경로로도 등록한다. */
 function aliasTrailingSlash(app: Hono): void {
@@ -127,8 +128,8 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
       // ---- 지원 현황 (/:id 보다 먼저 붙인다) ----
       const apps = new Hono();
 
-      const readAppFields = (body: Body): Partial<Omit<Application, 'id' | 'jobId' | 'createdAt' | 'updatedAt'>> | Error => {
-        const out: Partial<Omit<Application, 'id' | 'jobId' | 'createdAt' | 'updatedAt'>> = {};
+      const readAppFields = (body: Body): Partial<Omit<Application, 'id' | 'submittedVersion' | 'jobId' | 'createdAt' | 'updatedAt'>> | Error => {
+        const out: Partial<Omit<Application, 'id' | 'submittedVersion' | 'jobId' | 'createdAt' | 'updatedAt'>> = {};
         for (const [key, max] of [
           ['company', LIMITS.company],
           ['title', LIMITS.title],
@@ -149,7 +150,7 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
         const applied = optText(body, 'appliedAt', 10);
         if (applied instanceof Error) return applied;
         if (applied !== undefined) {
-          if (applied && !isDate(applied)) return new Error('appliedAt은 YYYY-MM-DD 형식이어야 합니다.');
+          if (applied && !appliedDate.safeParse(applied).success) return new Error('지원일에 올바른 날짜를 입력해 주세요(YYYY-MM-DD).');
           out.appliedAt = applied || null;
         }
         const resumeId = optText(body, 'resumeId', 100);

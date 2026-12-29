@@ -8,6 +8,8 @@ import { FormDialog } from '../ui/FormDialog';
 import { Icon } from '../ui/Icon';
 import { toast } from '../ui/hk';
 import { href } from '../ui/route';
+import { Comparison } from './Comparison';
+import { SubmissionDialog } from './SubmissionDialog';
 
 interface Props {
   app: ApplicationDetail;
@@ -93,7 +95,18 @@ function AddVersion({ app, onSaved, onClose }: Props & { onClose: () => void }) 
 
 const date = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short' });
 
-function VersionPaper({ app, entry }: { app: ApplicationDetail; entry: ApplicationVersion }) {
+function VersionPaper({
+  app,
+  entry,
+  showPdf,
+  onSubmission,
+}: {
+  app: ApplicationDetail;
+  entry: ApplicationVersion;
+  showPdf: boolean;
+  onSubmission: () => void;
+}) {
+  const submitted = app.submittedVersion === entry.version;
   const path = `/api/jobs/applications/${encodeURIComponent(app.id)}/versions/${entry.version}`;
   const editable = app.linkedResumeIds.includes(entry.resumeId) && app.versions.findLast((v) => v.resumeId === entry.resumeId) === entry;
   return (
@@ -104,7 +117,8 @@ function VersionPaper({ app, entry }: { app: ApplicationDetail; entry: Applicati
             v{entry.version} · {entry.title}
           </h3>
           <p className="hk-text-muted hk-text-ui">
-            {entry.hasSubmissionPdf ? '제출용 PDF' : '편집본'} · <time dateTime={entry.createdAt}>{date.format(new Date(entry.createdAt))}</time>
+            {submitted ? '제출본' : entry.hasSubmissionPdf ? '첨부 PDF' : '편집본'} ·{' '}
+            <time dateTime={entry.createdAt}>{date.format(new Date(entry.createdAt))}</time>
           </p>
         </div>
         <div className="hk-cluster">
@@ -118,20 +132,27 @@ function VersionPaper({ app, entry }: { app: ApplicationDetail; entry: Applicati
             <Icon name="download" small />
             PDF 받기
           </a>
+          <button className="hk-btn hk-btn--sm" type="button" onClick={onSubmission}>
+            {submitted ? '제출본 표시 해제' : '제출본으로 표시'}
+          </button>
         </div>
       </div>
-      <ResumePreview key={path} path={path} pdfPath={entry.hasSubmissionPdf ? `${path}/pdf` : undefined} />
+      <ResumePreview
+        key={showPdf ? `${path}/pdf` : path}
+        path={path}
+        pdfPath={showPdf ? `${path}/pdf` : undefined}
+        fallbackToEditor={showPdf && !submitted && !entry.hasSubmissionPdf}
+      />
     </section>
   );
 }
 
 export function Versions({ app, onSaved }: Props) {
   const [number, setNumber] = useState<number>();
-  const [compare, setCompare] = useState(false);
+  const [submission, setSubmission] = useState<ApplicationVersion | null>(null);
   const [adding, setAdding] = useState(false);
   const { versions } = app;
   const current = versions.find((v) => v.version === number) ?? versions.at(-1);
-  const previous = current && versions[current.version - 2];
   return (
     <section className="dym-versions" aria-label="이력서 버전">
       <div className="dym-head">
@@ -142,7 +163,13 @@ export function Versions({ app, onSaved }: Props) {
       </div>
       {current ? (
         <>
-          <div className="dym-versions__controls">
+          <Comparison
+            key={versions.length}
+            versions={versions}
+            current={current}
+            submittedVersion={app.submittedVersion}
+            renderPaper={(entry, showPdf) => <VersionPaper app={app} entry={entry} showPdf={showPdf} onSubmission={() => setSubmission(entry)} />}
+          >
             <div className="hk-cluster" role="group" aria-label="버전 선택">
               {versions.map((v) => (
                 <button
@@ -150,26 +177,15 @@ export function Versions({ app, onSaved }: Props) {
                   type="button"
                   className="hk-btn hk-btn--sm"
                   aria-pressed={v === current}
+                  aria-description={v.version === app.submittedVersion ? '제출본' : undefined}
                   title={v.title}
-                  onClick={() => {
-                    setNumber(v.version);
-                    if (v.version === 1) setCompare(false);
-                  }}
+                  onClick={() => setNumber(v.version)}
                 >
-                  v{v.version}
+                  {v.version === app.submittedVersion && <Icon name="check" small />}v{v.version}
                 </button>
               ))}
             </div>
-            {previous && (
-              <button type="button" className="hk-btn hk-btn--sm" aria-pressed={compare} onClick={() => setCompare(!compare)}>
-                <Icon name="copy" small /> {compare ? '비교 닫기' : '이전 버전과 비교'}
-              </button>
-            )}
-          </div>
-          <div className="dym-versions__papers" data-compare={compare && !!previous}>
-            {compare && previous && <VersionPaper key={previous.version} app={app} entry={previous} />}
-            <VersionPaper key={current.version} app={app} entry={current} />
-          </div>
+          </Comparison>
           {!!app.linkedResumeIds.length && (
             <p className="hk-text-muted hk-text-ui">공고에 연결된 이력서를 수정해 저장하면 새 버전이 추가됩니다. 이전 버전은 그대로 남습니다.</p>
           )}
@@ -190,13 +206,23 @@ export function Versions({ app, onSaved }: Props) {
           )}
         </div>
       )}
+      {submission && (
+        <SubmissionDialog
+          app={app}
+          entry={submission}
+          onClose={() => setSubmission(null)}
+          onSaved={(next) => {
+            setSubmission(null);
+            onSaved(next);
+          }}
+        />
+      )}
       {adding && (
         <AddVersion
           app={app}
           onClose={() => setAdding(false)}
           onSaved={(next) => {
             setNumber(undefined);
-            setCompare(false);
             setAdding(false);
             onSaved(next);
           }}

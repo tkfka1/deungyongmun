@@ -105,6 +105,7 @@ export function TrackerView({ selectedId }: { selectedId: string | null }) {
                   <div className="hk-cluster">
                     <strong>{current.company}</strong>
                     <StatusBadge status={current.status} />
+                    {current.submittedVersion && <span className="hk-badge">제출본 v{current.submittedVersion}</span>}
                     {current.appliedAt && <span>지원일 {current.appliedAt}</span>}
                   </div>
                 </div>
@@ -207,7 +208,12 @@ export function TrackerView({ selectedId }: { selectedId: string | null }) {
                         <span className="dym-app-list__date">{app.appliedAt || '미입력'}</span>
                         <span className="dym-clamp">{app.nextStep || '—'}</span>
                         <span className="dym-app-list__version">
-                          {app.versionCount ? (
+                          {app.submittedVersion ? (
+                            <span className="dym-app-list__submitted">
+                              <strong>제출본 v{app.submittedVersion}</strong>
+                              {app.versionCount !== app.submittedVersion && <span className="hk-text-muted">최신 v{app.versionCount}</span>}
+                            </span>
+                          ) : app.versionCount ? (
                             <>
                               <Icon name="file" small /> v{app.versionCount}
                             </>

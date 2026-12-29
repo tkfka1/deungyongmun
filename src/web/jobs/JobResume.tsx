@@ -75,7 +75,7 @@ function PdfPage({ pdf, page, reading, onToggle }: { pdf: PDFDocumentProxy; page
   );
 }
 
-export function ResumePreview({ path, pdfPath }: { path: string; pdfPath?: string }) {
+export function ResumePreview({ path, pdfPath, fallbackToEditor }: { path: string; pdfPath?: string; fallbackToEditor?: boolean }) {
   const [data, setData] = useState<Resume>();
   const [pdf, setPdf] = useState<PDFDocumentProxy>();
   const [error, setError] = useState(false);
@@ -110,6 +110,13 @@ export function ResumePreview({ path, pdfPath }: { path: string; pdfPath?: strin
     };
   }, [path, pdfPath, error]);
 
+  if (error && fallbackToEditor)
+    return (
+      <div>
+        <p role="status">PDF를 열 수 없어 편집본을 표시합니다.</p>
+        <ResumePreview path={path} />
+      </div>
+    );
   if (error)
     return (
       <div className="hk-cluster">
