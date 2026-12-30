@@ -81,7 +81,6 @@ export function CareerRecommendations({
           {drafts && (
             <section className="hk-stack" aria-labelledby="career-preview-title">
               <h4 id="career-preview-title">이력서에 들어갈 문장</h4>
-              <p className="hk-text-ui hk-text-muted">확인이 필요한 표현은 고치거나 지우세요. 비워 두면 항목 이름만 들어갑니다.</p>
               {drafts.map((draft) => (
                 <label key={draft.id} className="hk-field">
                   <span className="hk-label">{items.find((item) => item.id === draft.id)?.name}</span>

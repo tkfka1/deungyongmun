@@ -12,7 +12,7 @@ async function addJob(app: App, company = '예시페이', title = '백엔드 개
   await app.dialog.getByRole('button', { name: '공고 저장' }).click();
   // 같은 문구의 이전 토스트가 남아 있을 수 있으니 대화상자가 닫히고 목록에 들어온 것까지 확인한다.
   // 만들면 그 공고의 상세 모달이 열린다.
-  await expect(app.page.locator('dialog.dym-modal[open]').getByRole('heading', { name: company })).toBeVisible();
+  await expect(app.page.locator('dialog.dym-modal[open]').getByRole('heading', { name: company, level: 2 })).toBeVisible();
 }
 
 async function closeModal(app: App) {
@@ -64,8 +64,10 @@ test.describe('공고', () => {
     await addJob(app);
     await expect(app.dialog.getByText('비교 자료 부족')).toBeVisible();
     await closeModal(app);
-    await expect(jobLinks(page)).toContainText('비교 자료 부족');
-    await expect(jobLinks(page)).not.toContainText(/\d+% 일치/);
+    await expect(jobLinks(page)).toContainText('예시페이');
+    await expect(jobLinks(page)).not.toContainText(/비교 자료 부족|\d+% 일치/);
+    await expect(page.getByRole('region', { name: '추천 공고' }).getByRole('button', { name: /% 일치/ })).toHaveCount(0);
+    await expect(page.getByRole('list', { name: '공고 목록' }).getByRole('button', { name: /분석/ })).toHaveCount(0);
   });
 
   test('기본 이력서가 있으면 공고를 직접 추가한 뒤 적합도와 키워드가 나온다', async ({ app, page }) => {
@@ -84,8 +86,15 @@ test.describe('공고', () => {
     await expect(page).toHaveURL(/#\/jobs$/);
     const row = jobLinks(page).filter({ hasText: '예시페이' });
     await expect(row.locator('.dym-match')).toHaveText(score);
-    await expect(row).toContainText('Kotlin');
-    await expect(row).toContainText('Kafka');
+    await expect(row).not.toContainText(/Kotlin|Kafka/);
+    const feature = page.getByRole('region', { name: '추천 공고' });
+    await feature.getByRole('button', { name: /% 일치/ }).click();
+    const facts = feature.locator('#job-comparison-info');
+    await expect(facts).toBeVisible();
+    await expect(facts).toContainText('Kotlin');
+    await expect(facts).toContainText('Kafka');
+    await page.keyboard.press('Escape');
+    await expect(facts).toBeHidden();
   });
 
   test('필수 칸이 비면 대화상자 안에서 알려 준다', async ({ app, page }) => {
@@ -114,6 +123,7 @@ test.describe('공고', () => {
     // 숨긴 공고는 기본 목록과 「저장」에서 빠지고 「숨김」에만 보인다.
     const filters = page.getByRole('group', { name: '상태로 거르기' });
     await expect(page.getByRole('heading', { name: '아직 공고가 없습니다' })).toBeVisible();
+    await page.getByRole('button', { name: '필터', exact: true }).click();
     await filters.getByRole('button', { name: '저장' }).click();
     await expect(page.getByRole('heading', { name: '조건에 맞는 공고가 없습니다' })).toBeVisible();
     await filters.getByRole('button', { name: '숨김' }).click();
@@ -133,7 +143,7 @@ test.describe('공고', () => {
     await closeModal(app);
     await addJob(app, '라마바', '프론트엔드 개발자');
     await closeModal(app);
-    await page.getByLabel('검색').fill('라마');
+    await page.getByRole('searchbox', { name: '검색' }).fill('라마');
     await expect(jobLinks(page)).toHaveCount(1);
     await expect(jobLinks(page)).toContainText('라마바');
   });
@@ -197,7 +207,8 @@ test.describe('공고', () => {
     await expect(documents.getByText('대표 이력서', { exact: true })).toBeVisible();
     await expect(documents.getByRole('link', { name: `${resume.title} 편집본 PDF` })).toHaveAttribute('href', `/api/resumes/${resume.id}/pdf`);
     await closeModal(app);
-    await expect(jobLinks(page)).toContainText('서류 1개');
+    await jobLinks(page).hover();
+    await expect(jobLinks(page).getByText('서류 1개')).toBeVisible();
     await jobLinks(page).click();
     await link.click();
     await expect(page).toHaveURL(new RegExp(`#/resume/${resume.id}\\?job=`));
@@ -209,7 +220,9 @@ test.describe('공고', () => {
     await expect(documents.getByText('아직 연결된 지원 서류가 없습니다.')).toBeVisible();
     expect((await page.request.get(`/api/resumes/${resume.id}`)).status()).toBe(200);
     await closeModal(app);
-    await expect(jobLinks(page)).toContainText('서류 없음');
+    await jobLinks(page).hover();
+    await expect(jobLinks(page).locator('.dym-job-doc-state')).toHaveCount(0);
+    await expect(jobLinks(page)).not.toContainText(/서류 없음|이력서 보기|서류 1개/);
   });
 
   test('공유 문서를 열 때 누른 공고를 편집 화면과 새로고침 후에도 유지한다', async ({ app, page }) => {
@@ -251,7 +264,8 @@ test.describe('공고', () => {
 
   test('원티드 가져오기 대화상자는 검색어를 요구한다', async ({ app, page }) => {
     await app.open('#/jobs');
-    await page.getByRole('button', { name: '원티드에서 가져오기' }).click();
+    await page.getByRole('button', { name: '공고 관리' }).click();
+    await page.getByRole('menuitem', { name: '원티드에서 가져오기' }).click();
     await app.dialog.getByRole('button', { name: '공고 가져오기' }).click();
     await expect(app.dialog.locator('.hk-banner--danger')).toContainText('검색어를 입력해 주세요');
   });

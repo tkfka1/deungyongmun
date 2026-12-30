@@ -2,6 +2,8 @@
 // 추가 아이콘은 같은 24px 격자의 선 아이콘(Lucide 모양)으로 맞춘다.
 
 const SPRITE = `
+<symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M5 4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v17l-7-4.5L5 21Z" fill="currentColor"/></symbol>
+<symbol id="i-filters" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></symbol>
 <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
 <symbol id="i-panel-right" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></symbol>
 <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
@@ -39,6 +41,8 @@ const SPRITE = `
 `;
 
 export type IconName =
+  | 'bookmark'
+  | 'filters'
   | 'menu'
   | 'panel-right'
   | 'x'

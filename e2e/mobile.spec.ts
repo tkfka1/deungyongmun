@@ -88,6 +88,40 @@ test.describe('모바일', () => {
     await app.expectAccessible();
   });
 
+  test('추천 공고를 손으로 넘기고 검색을 닫으면 전체 목록으로 돌아간다', async ({ app, page, request }) => {
+    await page.setViewportSize({ width: 320, height: 760 });
+    for (const company of ['가상서점', '가상문구점']) {
+      await expect(await request.post('/api/jobs', { data: { company, title: '서비스 개발자', description: 'Kotlin 개발 경험' } })).toBeOK();
+    }
+    await app.open('#/jobs');
+    const feature = page.getByRole('region', { name: '추천 공고' });
+    const link = feature.getByRole('link', { name: '공고 보기' });
+    await expect(link).toBeVisible();
+    const first = await link.getAttribute('href');
+    const touch = await page.context().newCDPSession(page);
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 255, y: 160 }] });
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 70, y: 160 }] });
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await touch.detach();
+    await expect(link).not.toHaveAttribute('href', first!);
+    await feature.getByRole('button', { name: '이전 추천 공고' }).click();
+    await expect(link).toHaveAttribute('href', first!);
+
+    const open = page.getByRole('button', { name: '검색 열기' });
+    await open.click();
+    const search = page.getByRole('searchbox', { name: '검색' });
+    await expect(search).toBeFocused();
+    await search.fill('서점');
+    const cards = page.getByRole('list', { name: '공고 목록' }).getByRole('link');
+    await expect(cards).toHaveCount(1);
+    await expect(cards).toContainText('가상서점');
+    await expect(feature).toBeHidden();
+    await page.getByRole('button', { name: '검색 닫기' }).click();
+    await expect(open).toBeFocused();
+    await expect(cards).toHaveCount(2);
+    await expect(feature).toBeVisible();
+  });
+
   test('좁은 화면에서 공고 줄만 가로로 넘기고 화면 밖 카드의 공고를 연다', async ({ app, page, request }) => {
     await page.setViewportSize({ width: 320, height: 760 });
     await app.addGeneralResume();

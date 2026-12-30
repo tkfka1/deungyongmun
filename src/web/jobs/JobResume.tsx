@@ -1,9 +1,11 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { PDFDocumentProxy } from 'unpdf/pdfjs';
 import { jobResume } from '../../shared/job';
 import type { Resume } from '../../shared/resume';
 import { request, type ResumeDetails } from '../api';
 import { Icon } from '../ui/Icon';
+import { AgentRequest } from '../AgentRequest';
+import { agentMode } from '../agentMode';
 import type { JobDetail } from './api';
 import './jobResume.css';
 
@@ -194,55 +196,54 @@ export function ResumePreview({ path, pdfPath, fallbackToEditor }: { path: strin
 }
 
 export function JobResume({ job, busy, resumeId, onCreate, onOpen, onDocuments }: Props) {
-  const heading = useId();
   const resume = jobResume(job.documents, job.tailoredResumeId ?? resumeId ?? null);
   const path = resume && `/api/resumes/${encodeURIComponent(resume.id)}`;
   return (
-    <section className="dym-job-resume dym-job-detail__full" aria-labelledby={heading}>
+    <section className="dym-job-resume dym-job-detail__full" aria-label="맞춤 이력서">
       <div className="dym-job-resume__header">
-        <h3 id={heading}>맞춤 이력서</h3>
+        <h3 title={resume && (resume.hasSubmissionPdf ? '제출용 PDF' : `편집본 · ${new Date(resume.updatedAt).toLocaleDateString('ko-KR')}`)}>
+          {resume?.title || '맞춤 이력서'}
+        </h3>
         {onDocuments && (
           <button type="button" className="hk-btn hk-btn--sm hk-btn--ghost" onClick={onDocuments}>
-            지원 서류 보기
-            {job.documents.length > 0 && <span aria-hidden="true">{job.documents.length}개</span>}
+            지원 서류
+            {job.documents.length > 0 && <span>{job.documents.length}개</span>}
+            <span className="hk-visually-hidden">보기</span>
             <Icon name="chevron-down" small />
           </button>
         )}
       </div>
-      {resume && path ? (
-        <>
-          <div className="dym-job-resume__row">
-            <div>
-              <strong>{resume.title}</strong>
-              <p className="hk-text-ui hk-text-muted">
-                {resume.hasSubmissionPdf ? '제출용 PDF 미리보기' : `편집본 · ${new Date(resume.updatedAt).toLocaleDateString('ko-KR')} 수정`}
-              </p>
-            </div>
-            <div className="hk-cluster">
-              <button type="button" className="hk-btn hk-btn--sm hk-btn--primary" disabled={busy} onClick={() => onOpen(resume.id)}>
-                <Icon name="pencil" small />
-                이력서 다듬기
-              </button>
-              <a className="hk-btn hk-btn--sm" href={`${path}/${resume.hasSubmissionPdf ? 'submission-pdf' : 'pdf'}`} download>
-                <Icon name="download" small />
-                PDF 받기
-              </a>
-            </div>
-          </div>
-          <ResumePreview
-            key={JSON.stringify([resume.id, resume.updatedAt, resume.hasSubmissionPdf])}
-            path={path}
-            pdfPath={resume.hasSubmissionPdf ? `${path}/submission-pdf` : undefined}
-          />
-        </>
-      ) : (
-        <div className="dym-job-resume__row">
-          <p className="hk-text-muted">포트폴리오에서 공고와 관련된 경험을 골라 이력서를 만듭니다.</p>
-          <button type="button" className="hk-btn hk-btn--primary" disabled={busy} onClick={onCreate}>
+      <div className="hk-cluster dym-detail-resume-actions">
+        {resume && path ? (
+          <>
+            <button type="button" className="hk-btn hk-btn--sm hk-btn--primary" aria-label="이력서 다듬기" disabled={busy} onClick={() => onOpen(resume.id)}>
+              <Icon name="pencil" small />
+              다듬기
+            </button>
+            <a className="hk-btn hk-btn--sm" href={`${path}/${resume.hasSubmissionPdf ? 'submission-pdf' : 'pdf'}`} download>
+              <Icon name="download" small />
+              {resume.hasSubmissionPdf ? '제출용 PDF 받기' : 'PDF 받기'}
+            </a>
+          </>
+        ) : (
+          <button type="button" className="hk-btn hk-btn--sm hk-btn--primary" disabled={busy} onClick={onCreate}>
             <Icon name="plus" small />
             맞춤 이력서 만들기
           </button>
-        </div>
+        )}
+        {agentMode && (
+          <AgentRequest
+            label="Muse로 작성"
+            task={`get_job으로 공고 ID ${job.id}를 읽고 get_career로 확인한 경험 중 요건과 관련 있는 내용을 골라 줘. get_resume_format에 맞춰 이력서를 작성하고 빠진 근거는 질문해 줘. 내가 승인하면 save_resume에 jobId ${job.id}를 넣어 새 맞춤 이력서로 저장해 줘. 기존 문서는 유지해 줘.`}
+          />
+        )}
+      </div>
+      {resume && path && (
+        <ResumePreview
+          key={JSON.stringify([resume.id, resume.updatedAt, resume.hasSubmissionPdf])}
+          path={path}
+          pdfPath={resume.hasSubmissionPdf ? `${path}/submission-pdf` : undefined}
+        />
       )}
     </section>
   );

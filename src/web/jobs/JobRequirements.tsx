@@ -68,7 +68,7 @@ export function JobRequirements({ jobId }: { jobId: string }) {
       )}
       {data &&
         (!rows.length ? (
-          <p className="hk-text-ui hk-text-muted">비교할 요건이 없습니다. 공고 본문에 업무나 자격 요건을 추가하세요.</p>
+          <p className="hk-text-ui hk-text-muted">등록된 요건 없음</p>
         ) : (
           <>
             <div className="hk-cluster" role="group" aria-label="근거별 요건 보기">
@@ -85,10 +85,7 @@ export function JobRequirements({ jobId }: { jobId: string }) {
                 </button>
               ))}
             </div>
-            <p className="hk-text-ui hk-text-muted">
-              {data.resumeTitle ? `비교 문서 · ${data.resumeTitle}` : '경력 기록만 비교합니다.'} · 키워드가 일치하는 문장입니다. 실제 요건 충족 여부는 직접
-              확인하세요.
-            </p>
+            {data.resumeTitle && <p className="hk-text-ui hk-text-muted">{data.resumeTitle}</p>}
             {/* biome-ignore lint/a11y/noNoninteractiveTabindex: 높이가 제한된 요건 목록을 키보드로 스크롤할 수 있어야 한다. */}
             <ul className="dym-requirements__list" aria-label="공고 요건 목록" tabIndex={0}>
               {rows
@@ -111,19 +108,22 @@ export function JobRequirements({ jobId }: { jobId: string }) {
                   </li>
                 ))}
             </ul>
-            {data.truncated && <p className="hk-text-ui hk-text-muted">요건이 많아 처음 40개만 비교했습니다.</p>}
+            {data.truncated && <p className="hk-text-ui hk-text-muted">처음 40개만 표시</p>}
             <div className="hk-cluster">
               <a className="hk-btn hk-btn--sm" href={href('profile')}>
                 포트폴리오 보완하기
               </a>
               {agentMode ? (
-                <>
-                  <AgentRequest label="Muse로 요건 분류" task={analysisTask([jobId])} />
-                  <span className="hk-help">{data.source === 'agent' ? '에이전트가 저장한 분류입니다.' : '공고 원문의 구분을 따릅니다.'}</span>
-                </>
+                <AgentRequest label="Muse로 요건 분류" task={analysisTask([jobId])} />
               ) : (
                 <>
-                  <button type="button" className="hk-btn hk-btn--sm" disabled={busy} onClick={() => void load(data.source !== 'ai')}>
+                  <button
+                    type="button"
+                    className="hk-btn hk-btn--sm"
+                    disabled={busy}
+                    title="분류할 공고 문장만 전송합니다."
+                    onClick={() => void load(data.source !== 'ai')}
+                  >
                     {busy ? '분류 중…' : data.source === 'ai' ? '기본 분류로 돌아가기' : 'AI로 요건 분류'}
                   </button>
                   <span role="status" className="hk-text-ui hk-text-muted">
@@ -131,7 +131,7 @@ export function JobRequirements({ jobId }: { jobId: string }) {
                       ? 'AI 결과를 확인할 수 없어 기본 분류를 표시합니다.'
                       : data.source === 'ai'
                         ? '이번 화면에만 AI 분류를 적용했습니다.'
-                        : 'AI 분류 시 공고 문장만 전송합니다.'}
+                        : null}
                   </span>
                 </>
               )}

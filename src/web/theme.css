@@ -1078,12 +1078,28 @@ body {
   --dym-poster-accent: #6defaa;
   --dym-poster-check: #fcd688;
   --dym-poster-button: #171822d9;
-  --dym-poster-fade: linear-gradient(180deg, transparent 13%, #08090c1f 28%, #07080b93 51%, #07080bc7 70%, #08080aed 100%);
-  --dym-poster-shadow: 0 1px 4px #000b;
-  --dym-feature-shade: linear-gradient(90deg, #090809 0%, #090809 35%, #09080ae6 42%, #09080aa6 52%, #09080a12 70%, transparent 88%);
-  --dym-feature-floor: linear-gradient(0deg, #090809 0%, #09080944 18%, transparent 45%);
-  --dym-feature-small: linear-gradient(0deg, #090809 2%, #090809c9 34%, transparent 72%);
+  --dym-hero-control: #ffffff26;
+  --dym-hero-hover: #ffffff42;
+  --dym-hero-ring: #ffffff70;
+  --dym-hero-nav: #09080977;
+  --dym-feature-shade: linear-gradient(90deg, var(--dym-ink-0) 0%, var(--dym-ink-0) 24%, #090809e8 32%, #09080990 52%, transparent 80%);
+  --dym-feature-top: linear-gradient(180deg, #090809df 0%, #090809a1 3.25rem, transparent 8.5rem);
+  --dym-feature-floor: linear-gradient(0deg, var(--dym-ink-0) 0%, #09080988 14%, transparent 46%);
+  --dym-feature-small: linear-gradient(0deg, var(--dym-ink-0) 0%, #090809e8 25%, #090809a6 48%, transparent 77%);
   --dym-detail-shade: linear-gradient(90deg, var(--dym-ink-2) 44%, color-mix(in srgb, var(--dym-ink-2) 82%, transparent) 53%, transparent 78%);
   --dym-detail-floor: linear-gradient(0deg, var(--dym-ink-2) 12%, transparent 64%);
   --dym-detail-small: linear-gradient(0deg, var(--dym-ink-2) 4%, color-mix(in srgb, var(--dym-ink-2) 85%, transparent) 27%, transparent 64%);
+}
+
+body:has(.dym-job-feature) .dym-topbar[data-at-top="true"] {
+  background: none;
+  border-block-end: 0;
+}
+body:has(.dym-job-feature) .dym-topbar[data-at-top="true"] :is(.dym-header-tools a, .dym-topnav a, .hk-btn--icon, .dym-avatar-btn) {
+  color: var(--dym-text);
+}
+@media (max-width: 48rem) {
+  body:has(.dym-jobs) {
+    --dym-topbar-h: 3.5rem;
+  }
 }

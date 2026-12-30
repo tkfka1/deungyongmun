@@ -1,5 +1,5 @@
 // 모바일에서는 주 메뉴를 하단에, 보관함과 지원 공고를 상단에 둔다.
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { initial, type Profile } from './profilesApi';
 import { Icon, type IconName } from './ui/Icon';
 import { withHk } from './ui/hk';
@@ -27,6 +27,13 @@ export function Topbar({
   onManage: () => void;
   onLeave: () => void;
 }) {
+  const [atTop, setAtTop] = useState(() => window.scrollY < 12);
+  useEffect(() => {
+    const scroll = () => setAtTop(window.scrollY < 12);
+    window.addEventListener('scroll', scroll, { passive: true });
+    scroll();
+    return () => window.removeEventListener('scroll', scroll);
+  }, []);
   const section = page === 'home' || page === 'tracker' ? 'jobs' : page;
   const menu = useRef<HTMLDivElement>(null);
 
@@ -43,7 +50,7 @@ export function Topbar({
       <a className="hk-skip-link" href="#main">
         본문으로 건너뛰기
       </a>
-      <header className="dym-topbar" data-solid="">
+      <header className="dym-topbar" data-solid="" data-at-top={atTop}>
         <a className="dym-logo" href={href('home')}>
           <span lang="zh-Hant">登龍門</span>
           <span className="dym-logo__sub">등용문</span>

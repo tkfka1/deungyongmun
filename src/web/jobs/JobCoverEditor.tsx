@@ -62,7 +62,6 @@ function ImagePreview({ src, label }: { src: string; label: string }) {
 export function CoverPicker({ draft, disabled, existing }: { draft: ReturnType<typeof useCoverDraft>; disabled: boolean; existing?: JobCover }) {
   const input = useRef<HTMLInputElement>(null);
   const { select, image, setImage, error, processing, clear } = draft;
-  const hint = useId();
 
   // 파일 선택 버튼 외에도 같은 대화상자 안의 어느 입력칸에서든 캡처를 붙여 넣을 수 있다.
   useEffect(() => {
@@ -81,7 +80,13 @@ export function CoverPicker({ draft, disabled, existing }: { draft: ReturnType<t
   return (
     <div className="dym-cover-picker">
       <div className="hk-cluster">
-        <button type="button" className="hk-btn hk-btn--sm" disabled={disabled || processing} aria-describedby={hint} onClick={() => input.current?.click()}>
+        <button
+          type="button"
+          className="hk-btn hk-btn--sm"
+          disabled={disabled || processing}
+          title="파일 선택 또는 붙여넣기"
+          onClick={() => input.current?.click()}
+        >
           <Icon name="upload" small />
           {existing || image ? '이미지 교체' : '이미지 추가'}
         </button>
@@ -103,9 +108,11 @@ export function CoverPicker({ draft, disabled, existing }: { draft: ReturnType<t
             선택 취소
           </button>
         )}
-        <span id={hint} className="hk-help" role="status">
-          {processing ? '이미지를 준비하고 있습니다.' : '공고 캡처나 회사 사진을 붙여 넣어도 됩니다.'}
-        </span>
+        {processing && (
+          <span className="hk-help" role="status">
+            이미지 처리 중
+          </span>
+        )}
       </div>
       {error && <ErrorBanner message={error} onClose={clear} />}
       {image && (
@@ -268,7 +275,7 @@ export function JobCoverEditor({ profileId, job, disabled, onChange }: Props) {
                         </button>
                       )}
                     </div>
-                    {!cover && <p className="hk-help">같은 회사의 다른 공고에 등록한 사진입니다. 이 공고에 쓸 이미지를 따로 추가할 수 있습니다.</p>}
+                    {!cover && <p className="hk-help">같은 회사의 다른 공고에서 가져온 사진</p>}
                     <ImagePreview
                       src={coverUrl(companyCover?.jobId ?? id, displayed.revision, 'full')}
                       label={`${job.company} ${job.title} ${kinds[displayed.kind]}`}

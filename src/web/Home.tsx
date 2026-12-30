@@ -11,18 +11,18 @@ import { FormDialog } from './ui/FormDialog';
 import { Icon } from './ui/Icon';
 import { ErrorBanner } from './ui/parts';
 import { href } from './ui/route';
-import { toast } from './ui/hk';
+import { toast, withHk } from './ui/hk';
 
 const levels = { strong: '잘 맞음', possible: '지원 가능성 있음', check: '보완 필요', unknown: '판단 보류' };
 export const APPLY_HINT = '‘지원’을 누르면 내 목록에만 추가됩니다. 회사에 서류를 보내지 않습니다.';
 
-export function FitLabel({ info }: { info: JobInsight }) {
+export function FitLabel({ info, compact = false }: { info: JobInsight; compact?: boolean }) {
   const today = todayLocal();
   const expired = info.deadline && info.deadline < today;
   return (
     <span className="dym-fit" data-level={expired ? 'expired' : info.level}>
       <strong className="dym-match">{info.score === null ? '비교 자료 부족' : `${info.score}% 일치`}</strong>
-      {expired ? <span>접수 기한 지남</span> : info.score !== null && <span>{levels[info.level]}</span>}
+      {expired ? <span>접수 기한 지남</span> : info.score !== null && !compact && <span>{levels[info.level]}</span>}
     </span>
   );
 }
@@ -170,8 +170,7 @@ function Analysis({ jobs, providers, update, close, previous }: AnalysisProps) {
             <AnalysisRecord info={previous} providers={providers} />
           </p>
         )}
-        <p>분석하기를 누르면 선택한 AI가 공고의 업무와 필수·우대 요건을 구분합니다.</p>
-        <p className="hk-text-muted hk-text-ui">공고 문장만 AI에 보냅니다. 내 경력과 비교하고 일치율을 계산하는 작업은 이 서버에서 처리합니다.</p>
+        <p className="hk-text-muted hk-text-ui">공고 문장만 AI에 보냅니다.</p>
         {provider ? (
           <div className="dym-two">
             <label className="hk-field">
@@ -246,11 +245,11 @@ function analysisSource(info: JobInsight, providers: ProviderView[]) {
 }
 
 export function AnalysisRecord({ info, providers }: { info: JobInsight; providers: ProviderView[] }) {
-  if (info.source === 'local') return <span>기본 비교 · 서버에서 자동으로 계산했습니다.</span>;
+  if (info.source === 'local') return <span>기본 비교</span>;
   return (
     <span>
       {info.source === 'agent' ? (
-        '에이전트가 분류한 요건으로 계산했습니다.'
+        '에이전트 분류'
       ) : (
         <>
           {agentMode ? '이전 AI 분석' : 'AI 분석'} · {analysisSource(info, providers)}
@@ -276,13 +275,45 @@ function canRecommend(job: JobListItem, data: Insights['data'], today: string) {
   return !job.applicationId && job.status !== 'hidden' && (!deadline || deadline >= today);
 }
 
-export function JobFeature({ jobs, data, providers }: { jobs: JobListItem[]; data: Insights['data']; providers: ProviderView[] }) {
+type ApplyProps = Pick<Props, 'onApply' | 'applyingId'>;
+
+function ApplyAction({ job, applyingId, onApply, featured = false }: ApplyProps & { job: JobListItem; featured?: boolean }) {
+  if (job.applicationId)
+    return (
+      <a className="hk-btn hk-btn--sm dym-board__apply" aria-label={`${job.company} ${job.title} 지원 공고 보기`} href={href('tracker', job.applicationId)}>
+        <Icon name="check" small />
+        지원 공고
+      </a>
+    );
+  return (
+    <button
+      type="button"
+      className="hk-btn hk-btn--sm dym-board__apply"
+      aria-label={featured ? '추천 공고 지원 목록에 추가' : `${job.company} ${job.title} 지원`}
+      aria-describedby="board-apply-hint"
+      title="지원 공고에 추가"
+      aria-busy={applyingId === job.id || undefined}
+      disabled={applyingId !== null}
+      onClick={() => onApply(job.id)}
+    >
+      <Icon name="plus" small />
+      지원
+    </button>
+  );
+}
+
+export function JobFeature({ jobs, data, providers, ...apply }: ApplyProps & { jobs: JobListItem[]; data: Insights['data']; providers: ProviderView[] }) {
   const [active, setActive] = useState<string>();
+  const gesture = useRef<{ x: number; y: number } | null>(null);
   const today = todayLocal();
-  const choices = useMemo(() => {
-    const open = jobs.filter((j) => canRecommend(j, data, today));
-    return ranked(open, data).slice(0, 6);
-  }, [jobs, data, today]);
+  const choices = useMemo(
+    () =>
+      ranked(
+        jobs.filter((j) => canRecommend(j, data, today)),
+        data,
+      ).slice(0, 6),
+    [jobs, data, today],
+  );
   const index = Math.max(
     0,
     choices.findIndex((j) => j.id === active),
@@ -292,99 +323,105 @@ export function JobFeature({ jobs, data, providers }: { jobs: JobListItem[]; dat
   const info = data?.get(job.id);
   const move = (direction: number) => setActive(choices[(index + direction + choices.length) % choices.length].id);
   const meta = [job.location, job.experience].filter(Boolean).join(' · ');
-  const matches = info?.matched
-    .filter((item) => !job.experience?.includes(item))
-    .slice(0, 5)
-    .join(' · ');
   return (
-    <section className="dym-job-feature dym-hero" aria-label="추천 공고">
+    <section
+      className="dym-job-feature dym-hero"
+      aria-label="추천 공고"
+      onTouchStart={(e) => {
+        const t = e.touches[0];
+        gesture.current = e.touches.length === 1 ? { x: t.clientX, y: t.clientY } : null;
+      }}
+      onTouchCancel={() => {
+        gesture.current = null;
+      }}
+      onTouchEnd={(e) => {
+        const start = gesture.current;
+        gesture.current = null;
+        if (!start || !e.changedTouches.length || choices.length < 2) return;
+        const dx = e.changedTouches[0].clientX - start.x;
+        const dy = e.changedTouches[0].clientY - start.y;
+        if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 2) move(dx > 0 ? -1 : 1);
+      }}
+    >
       <JobCoverArt key={job.id} job={job} size="wide" />
       <div className="dym-job-feature__body" aria-live="polite" aria-atomic="true">
-        <p className="dym-job-feature__title">
-          <span>{job.company}</span>
-          {job.title}
-        </p>
+        <h2 className="dym-job-feature__title">{job.title}</h2>
         <div className="dym-job-feature__meta">
-          {info && <FitLabel info={info} />}
-          {meta && <span>{meta}</span>}
-          {info?.deadline && <time dateTime={info.deadline}>{info.deadline.slice(5).replace('-', '.')} 마감</time>}
-        </div>
-        {info && (
-          <p className="dym-job-feature__summary">
-            {matches ? (
-              <>
-                <strong>일치한 요건</strong>
-                {matches}
-              </>
-            ) : (
-              info.summary
-            )}
-            {!!matches && !!info.missing.length && (
-              <span>
-                <strong>확인 필요</strong>
-                {info.missing.slice(0, 3).join(' · ')}
-              </span>
-            )}
-          </p>
-        )}
-        <div className="dym-job-feature__actions">
-          <a className="hk-btn dym-play" href={href('jobs', job.id)}>
-            <Icon name={info?.resumeId ? 'file' : 'briefcase'} />
-            공고 보기
-          </a>
-          {info && (
-            <>
-              <button className="hk-btn hk-btn--ghost hk-btn--sm dym-source-button" type="button" popoverTarget="job-comparison-info">
-                <Icon name="info" small />
-                <span>
-                  {info.source === 'agent'
-                    ? '에이전트 분류 · 서버에서 계산'
-                    : info.source === 'ai'
-                      ? `${agentMode ? '이전' : '저장된'} AI 분석 · ${analysisSource(info, providers)}`
-                      : '기본 비교 · 서버에서 자동 계산'}
-                </span>
-              </button>
-              <div className="dym-comparison-info" id="job-comparison-info" popover="auto">
-                <div className="dym-head">
-                  <strong>일치율 계산 기준</strong>
-                  <button
-                    type="button"
-                    className="hk-btn hk-btn--ghost hk-btn--sm hk-btn--icon"
-                    aria-label="설명 닫기"
-                    popoverTarget="job-comparison-info"
-                    popoverTargetAction="hide"
-                  >
-                    <Icon name="x" small />
-                  </button>
-                </div>
-                <p>
-                  <AnalysisRecord info={info} providers={providers} />
-                </p>
-                {agentMode ? (
-                  <p>등용문은 AI를 직접 호출하지 않습니다. 연결한 에이전트에서 공고 요건을 분류하고 저장하면 일치율에 반영됩니다.</p>
-                ) : (
-                  <>
-                    <p>
-                      {info.source === 'ai' ? '이전에 AI가 분류한 공고 요건을 사용했습니다.' : '공고 문장에서 요건을 찾았습니다.'} 홈을 열 때 AI를 호출하지
-                      않습니다.
-                    </p>
-                    <p>AI 분석을 실행하면 공고 문장만 선택한 AI에 보내 업무와 필수·우대 요건을 구분합니다.</p>
-                  </>
-                )}
-                <p>
-                  서버가 {info.basis === 'resume' ? '일반 이력서' : '포트폴리오'}와 비교해 일치율을 계산합니다. 필수 요건의 비중이 가장 높습니다. 이 수치는 합격
-                  확률을 뜻하지 않습니다.
-                </p>
-              </div>
-            </>
+          <strong>{job.company}</strong>
+          {info && info.score !== null && (
+            <button
+              className="hk-btn hk-btn--ghost hk-btn--sm dym-score"
+              type="button"
+              popoverTarget="job-comparison-info"
+              aria-label={`${info.score}% 일치 · ${info.source === 'ai' ? '저장된 AI 분석 · ' : ''}${analysisSource(info, providers)}`}
+            >
+              <FitLabel info={info} compact />
+              <Icon name="chevron-down" small />
+            </button>
+          )}
+          {(meta || info?.deadline) && (
+            <span className="dym-job-place">
+              {meta}
+              {info?.deadline && (
+                <time dateTime={info.deadline}>
+                  {meta && ' · '}
+                  {info.deadline.slice(5).replace('-', '.')} 마감
+                </time>
+              )}
+            </span>
           )}
         </div>
+        <div className="dym-job-feature__actions">
+          <a className="hk-btn dym-play" href={href('jobs', job.id)}>
+            공고 보기 <Icon name="chevron-right" small />
+          </a>
+          <ApplyAction job={job} featured {...apply} />
+        </div>
       </div>
+      {info && info.score !== null && (
+        <div className="dym-comparison-info" id="job-comparison-info" popover="auto">
+          <div className="dym-head">
+            <FitLabel info={info} />
+            <button
+              type="button"
+              className="hk-btn hk-btn--ghost hk-btn--sm hk-btn--icon"
+              aria-label="비교 닫기"
+              popoverTarget="job-comparison-info"
+              popoverTargetAction="hide"
+            >
+              <Icon name="x" small />
+            </button>
+          </div>
+          <p>
+            <AnalysisRecord info={info} providers={providers} />
+          </p>
+          {!!info.matched.length && (
+            <p>
+              <strong>일치</strong>
+              {info.matched.join(' · ')}
+            </p>
+          )}
+          {!!info.missing.length && (
+            <p>
+              <strong>확인</strong>
+              {info.missing.join(' · ')}
+            </p>
+          )}
+        </div>
+      )}
       {choices.length > 1 && (
         <div className="dym-job-feature__pager">
-          <span aria-hidden="true">
-            {index + 1} / {choices.length}
-          </span>
+          <div className="dym-job-pages">
+            {choices.map((item, i) => (
+              <button
+                key={item.id}
+                type="button"
+                aria-label={`추천 ${i + 1} · ${item.company}`}
+                aria-current={index === i ? 'true' : undefined}
+                onClick={() => setActive(item.id)}
+              />
+            ))}
+          </div>
           <button type="button" className="hk-btn hk-btn--icon" aria-label="이전 추천 공고" onClick={() => move(-1)}>
             <Icon name="chevron-left" />
           </button>
@@ -397,18 +434,54 @@ export function JobFeature({ jobs, data, providers }: { jobs: JobListItem[]; dat
   );
 }
 
-function Poster({ job, showSaved = false }: { job: JobListItem; showSaved?: boolean }) {
+function Poster({
+  job,
+  info,
+  draft,
+  primary = false,
+  showSaved = false,
+  deadline = false,
+}: {
+  job: JobListItem;
+  info?: JobInsight;
+  draft?: boolean;
+  primary?: boolean;
+  showSaved?: boolean;
+  deadline?: boolean;
+}) {
+  const expired = info?.deadline && info.deadline < todayLocal();
   return (
-    <span className="dym-job-poster">
-      <JobCoverArt job={job} size="thumb" />
-      <span className="dym-job-poster__title">
-        <span>
-          {job.company}
-          {showSaved && job.status === 'saved' && <span className="dym-job-poster__saved">저장</span>}
-        </span>
-        <strong>{job.title}</strong>
+    <>
+      <span className="dym-job-poster">
+        <JobCoverArt job={job} size="thumb" />
+        {showSaved && job.status === 'saved' && (
+          <span className="dym-job-bookmark" title="저장">
+            <Icon name="bookmark" small />
+            <span className="hk-visually-hidden">저장</span>
+          </span>
+        )}
+        {primary && (draft || job.documentCount > 0) && (
+          <span className={draft ? 'dym-job-doc-state' : 'dym-job-doc-state dym-on-focus'}>
+            <Icon name="file" small />
+            {draft ? '임시 초안' : info?.resumeId ? '이력서 보기' : '지원 서류'}
+            {job.documentCount > 0 && <span>서류 {job.documentCount}개</span>}
+          </span>
+        )}
       </span>
-    </span>
+      <span className="dym-job-caption">
+        <span className="dym-job-caption__company">
+          <strong>{job.company}</strong>
+          {expired ? (
+            <span>접수 기한 지남</span>
+          ) : deadline && info?.deadline ? (
+            <time dateTime={info.deadline}>{info.deadline.slice(5).replace('-', '.')} 마감</time>
+          ) : info && info.score !== null ? (
+            <FitLabel info={info} compact />
+          ) : null}
+        </span>
+        <span className="dym-job-caption__title">{job.title}</span>
+      </span>
+    </>
   );
 }
 
@@ -420,7 +493,7 @@ function Collections({ jobs, data }: { jobs: JobListItem[]; data: Insights['data
   const collections = [
     {
       id: 'match',
-      title: '경력과 잘 맞는 공고',
+      title: '높은 일치율',
       items: ranked(
         open.filter((j) => data?.get(j.id)?.level === 'strong'),
         data,
@@ -428,7 +501,7 @@ function Collections({ jobs, data }: { jobs: JobListItem[]; data: Insights['data
     },
     { id: 'deadline', title: '마감 임박', items: open.filter((j) => Date.parse(deadline(j)) <= soon).sort((a, b) => deadline(a).localeCompare(deadline(b))) },
     { id: 'saved', title: '저장한 공고', items: jobs.filter((j) => j.status === 'saved') },
-    { id: 'check', title: '확인할 요건이 있는 공고', items: open.filter((j) => data?.get(j.id)?.level === 'check') },
+    { id: 'check', title: '요건 확인', items: open.filter((j) => data?.get(j.id)?.level === 'check') },
   ];
   return collections
     .filter(({ items }) => items.length && items.length < jobs.length)
@@ -439,13 +512,7 @@ function Collections({ jobs, data }: { jobs: JobListItem[]; data: Insights['data
           return (
             <li key={job.id}>
               <a className="dym-card dym-job-short" href={href('jobs', job.id)}>
-                <Poster job={job} />
-                {info && (
-                  <span className="dym-job-short__meta">
-                    <FitLabel info={info} />
-                    {info.deadline && <time dateTime={info.deadline}>{info.deadline.slice(5).replace('-', '.')} 마감</time>}
-                  </span>
-                )}
+                <Poster job={job} info={info} deadline={id === 'deadline'} />
               </a>
             </li>
           );
@@ -454,16 +521,75 @@ function Collections({ jobs, data }: { jobs: JobListItem[]; data: Insights['data
     ));
 }
 
+function AnalysisDialog({ selection, insights, providers, close }: Pick<Props, 'insights' | 'providers'> & { selection: JobListItem[]; close: () => void }) {
+  if (!selection.length) return null;
+  const last = selection.length === 1 ? insights.data?.get(selection[0].id) : undefined;
+  return agentMode ? (
+    <AgentDialog title={`공고 ${selection.length}건 분석 요청`} task={analysisTask(selection.map((row) => row.id))} close={close} />
+  ) : (
+    <Analysis previous={last} jobs={selection} providers={providers} update={insights.update} close={close} />
+  );
+}
+
+export function JobMenu({
+  jobs,
+  insights,
+  providers,
+  collect,
+  refresh,
+}: Pick<Props, 'jobs' | 'insights' | 'providers'> & { collect: () => void; refresh: () => void }) {
+  const [selection, setSelection] = useState<JobListItem[]>([]);
+  const menu = useRef<HTMLDivElement>(null);
+  const comparable = jobs.filter((j) => insights.data?.get(j.id)?.score != null);
+  const fresh = comparable.filter((j) => insights.data?.get(j.id)?.source !== (agentMode ? 'agent' : 'ai'));
+  const batch = fresh.length ? fresh : comparable;
+  useEffect(() => {
+    if (menu.current)
+      withHk((hk) => {
+        if (menu.current) hk.initMenus(menu.current);
+      });
+  }, []);
+  return (
+    <div className="dym-job-menu" ref={menu}>
+      <button
+        type="button"
+        className="hk-btn hk-btn--icon hk-btn--ghost"
+        aria-label="공고 관리"
+        title="공고 관리"
+        aria-haspopup="menu"
+        aria-expanded="false"
+        popoverTarget="job-operations"
+      >
+        <Icon name="more" />
+      </button>
+      <div id="job-operations" popover="auto" role="menu" aria-label="공고 관리" className="hk-menu">
+        <button type="button" role="menuitem" className="hk-menu__item" onClick={collect}>
+          <Icon name="download" small />
+          원티드에서 가져오기
+        </button>
+        {jobs.length > 0 && (
+          <button type="button" role="menuitem" className="hk-menu__item" disabled={insights.loading} onClick={refresh}>
+            <Icon name="refresh" small />
+            다시 비교
+          </button>
+        )}
+        {batch.length > 0 && (
+          <button type="button" role="menuitem" className="hk-menu__item" disabled={insights.loading} onClick={() => setSelection(batch)}>
+            <Icon name="target" small />
+            {agentMode ? 'Muse 분석 요청' : fresh.length ? 'AI 분석' : 'AI 재분석'} {batch.length}건
+          </button>
+        )}
+      </div>
+      <AnalysisDialog selection={selection} insights={insights} providers={providers} close={() => setSelection([])} />
+    </div>
+  );
+}
+
 export function Home({ jobs, insights, providers, inProgress, selectedId, byFit, applyingId, onApply, filtered }: Props) {
   const [selection, setSelection] = useState<JobListItem[]>([]);
   const { data } = insights;
+  const showSaved = jobs.some((job) => job.status !== 'saved');
   const rows = useMemo(() => (byFit ? ranked(jobs, data) : jobs), [jobs, byFit, data]);
-  const showSaved = rows.some((job) => job.status !== 'saved');
-  const comparable = rows.filter((j) => data?.get(j.id)?.score != null);
-  const fresh = comparable.filter((j) => data?.get(j.id)?.source !== (agentMode ? 'agent' : 'ai'));
-  const batch = fresh.length ? fresh : comparable;
-  const basis = data?.values().next().value?.basis === 'resume' ? '일반 이력서' : '포트폴리오';
-  const last = selection.length === 1 ? data?.get(selection[0].id) : undefined;
   return (
     <section className="dym-board" aria-label="공고별 포트폴리오 분석">
       {insights.error && (
@@ -474,130 +600,39 @@ export function Home({ jobs, insights, providers, inProgress, selectedId, byFit,
           </button>
         </div>
       )}
-      <Row
-        key={byFit ? 'fit' : 'recent'}
-        id="jobs-all"
-        title={filtered ? '검색 및 필터 결과' : '전체 공고'}
-        label="공고 목록"
-        more={
-          <>
-            <span role="status">{jobs.length.toLocaleString('ko-KR')}건</span>
-            {batch.length > 0 && (
-              <button className="hk-btn hk-btn--sm hk-btn--ghost dym-batch" type="button" disabled={insights.loading} onClick={() => setSelection(batch)}>
-                <Icon name="target" small />
-                {agentMode ? 'Muse 분석 요청' : fresh.length ? 'AI 분석' : 'AI 재분석'} {batch.length}건
-              </button>
-            )}
-          </>
-        }
-      >
+      <Row key={byFit ? 'fit' : 'recent'} id="jobs-all" externalHeading title={filtered ? '검색 결과' : '전체 공고'} label="공고 목록">
         {rows.map((job) => {
           const info = data?.get(job.id);
-          const matched = info?.matched.slice(0, 3).join(' · ');
-          const missing = info?.missing.slice(0, 3).join(' · ');
           const ai = info?.source === (agentMode ? 'agent' : 'ai');
+          const action = `${agentMode ? 'Muse' : 'AI'} ${ai ? '재분석' : '분석'}`;
           return (
             <li key={job.id} className="dym-board__row dym-card">
               <a href={href('jobs', job.id)} aria-current={selectedId === job.id ? 'true' : undefined} className="dym-board__link">
-                <Poster job={job} showSaved={showSaved} />
-                <span className="dym-board__facts">
-                  {info ? <FitLabel info={info} /> : <span className="dym-fit">{insights.error ? '분석 보류' : '비교 중…'}</span>}
-                  <span className="dym-evidence">
-                    {matched && (
-                      <span>
-                        <b>일치</b>
-                        {matched}
-                      </span>
-                    )}
-                    {missing && (
-                      <span>
-                        <b className="dym-gap">확인</b>
-                        {missing}
-                      </span>
-                    )}
-                    {!matched && !missing && info && <span>{info.summary}</span>}
-                  </span>
-                  <span className="dym-workfiles">
-                    <strong>
-                      <Icon name="file" small />
-                      {info?.resumeId ? '이력서 보기' : inProgress.includes(job.id) ? '임시 초안' : '이력서 준비'}
-                    </strong>
-                    <span>
-                      {job.documentCount ? `서류 ${job.documentCount}개` : '서류 없음'}
-                      {info?.hasSubmissionPdf ? ' · PDF' : ''}
-                    </span>
-                    {info?.resumeId && inProgress.includes(job.id) && <span>임시 초안</span>}
-                  </span>
-                </span>
+                <Poster job={job} info={info} draft={inProgress.includes(job.id)} showSaved={showSaved} primary />
               </a>
-              <div className="dym-job-tools">
-                <div className="dym-job-tools__analysis">
-                  <button
-                    type="button"
-                    className="hk-btn hk-btn--sm hk-btn--ghost dym-assess"
-                    disabled={insights.loading || info?.score === null}
-                    aria-label={`${job.company} ${job.title} ${agentMode ? 'Muse' : 'AI'} ${ai ? '재분석' : '분석'}`}
-                    title={
-                      info?.score === null
-                        ? info.summary
-                        : agentMode
-                          ? 'Muse에 보낼 분석 요청 확인'
-                          : ai
-                            ? `${analysisSource(info, providers)} · AI 재분석`
-                            : 'AI로 공고 분석'
-                    }
-                    onClick={() => setSelection([job])}
-                  >
-                    <span>
-                      <Icon name="target" small />
-                      {agentMode ? 'Muse 분석 요청' : ai ? 'AI 재분석' : 'AI 분석'}
-                    </span>
-                  </button>
-                  {info && <small>{analysisSource(info, providers)}</small>}
-                </div>
-                {job.applicationId ? (
-                  <a
-                    className="hk-btn hk-btn--sm hk-btn--ghost dym-board__apply"
-                    aria-label={`${job.company} ${job.title} 지원 공고 보기`}
-                    href={href('tracker', job.applicationId)}
-                  >
-                    지원 공고 <Icon name="chevron-right" small />
-                  </a>
-                ) : (
-                  <button
-                    className="hk-btn hk-btn--sm dym-board__apply"
-                    type="button"
-                    aria-label={`${job.company} ${job.title} 지원`}
-                    aria-describedby="board-apply-hint"
-                    aria-busy={applyingId === job.id || undefined}
-                    disabled={applyingId !== null}
-                    onClick={() => onApply(job.id)}
-                  >
-                    <Icon name="plus" small />
-                    지원
-                  </button>
-                )}
-              </div>
+              {info?.score != null && (
+                <button
+                  type="button"
+                  className="hk-btn hk-btn--sm dym-assess dym-on-focus"
+                  disabled={insights.loading}
+                  aria-label={`${job.company} ${job.title} ${action}`}
+                  title={`${action} · ${analysisSource(info, providers)}`}
+                  onClick={() => setSelection([job])}
+                >
+                  <Icon name="target" small />
+                  {action}
+                </button>
+              )}
+              <ApplyAction job={job} applyingId={applyingId} onApply={onApply} />
             </li>
           );
         })}
       </Row>
       {!filtered && <Collections jobs={jobs} data={data} />}
-      <footer className="dym-board__info">
-        <p>{basis}와 공고의 일치율은 서버에서 자동으로 계산합니다. 합격 확률과 다릅니다.</p>
-        <p>
-          {agentMode
-            ? 'Muse에서 요건 분류를 저장한 뒤 다시 비교를 누르면 결과가 반영됩니다.'
-            : 'AI 분석은 직접 실행할 때만 공고 문장을 보내고, 다음 방문에는 저장된 결과를 보여 줍니다.'}
-        </p>
-        <p id="board-apply-hint">{APPLY_HINT}</p>
-      </footer>
-      {agentMode && selection.length > 0 && (
-        <AgentDialog title={`공고 ${selection.length}건 분석 요청`} task={analysisTask(selection.map((row) => row.id))} close={() => setSelection([])} />
-      )}
-      {!agentMode && selection.length > 0 && (
-        <Analysis previous={last} jobs={selection} providers={providers} update={insights.update} close={() => setSelection([])} />
-      )}
+      <span id="board-apply-hint" hidden>
+        {APPLY_HINT}
+      </span>
+      <AnalysisDialog selection={selection} insights={insights} providers={providers} close={() => setSelection([])} />
     </section>
   );
 }

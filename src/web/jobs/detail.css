@@ -1,0 +1,116 @@
+.dym-modal.dym-job-detail .dym-modal__hero {
+  padding-block: var(--hk-space-6) var(--hk-space-5);
+  gap: var(--hk-space-3);
+}
+
+.dym-job-detail .dym-modal__hero:has(.dym-job-art) {
+  min-block-size: 15rem;
+}
+
+.dym-modal.dym-job-detail .dym-modal__hero h2 {
+  display: grid;
+  padding-inline-end: 8.75rem;
+  gap: var(--hk-space-2);
+  font-size: 1.05rem;
+  font-weight: var(--hk-font-weight-medium);
+  line-height: 1.35;
+}
+
+.dym-job-detail .dym-modal__hero .dym-job-detail__title {
+  color: var(--dym-text);
+  font-size: clamp(1.5rem, 3.8vw, 2.05rem);
+  font-weight: var(--hk-font-weight-bold);
+  line-height: 1.18;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+/* 사진 관리만 사진 위에 두며 이력서 작업은 문서 바로 위에서 선택한다. */
+.dym-job-detail .dym-modal__hero:has(.dym-job-art) h2 .dym-job-detail__title {
+  max-inline-size: 100%;
+}
+
+.dym-job-detail .dym-modal__hero:has(.dym-job-art) .dym-job-detail__meta {
+  max-inline-size: 60%;
+}
+
+.dym-job-detail .dym-modal__hero:has(.dym-job-art) h2 {
+  padding-inline-end: 0;
+}
+
+.dym-detail-cover {
+  position: absolute;
+  inset-inline-end: 4.25rem;
+  inset-block-start: 1rem;
+  display: flex;
+  align-items: center;
+  block-size: 2.75rem;
+}
+
+.dym-detail-cover > .hk-btn {
+  background: var(--dym-poster-button);
+  color: var(--dym-poster-white);
+  border-color: transparent;
+  min-block-size: 2.75rem;
+}
+
+.dym-job-detail .dym-job-detail__meta {
+  gap: var(--hk-space-1) var(--hk-space-3);
+}
+
+.dym-job-detail .dym-job-detail__actions {
+  gap: var(--hk-space-2);
+}
+
+.dym-job-detail .dym-job-resume {
+  gap: var(--hk-space-2);
+}
+
+.dym-job-resume .dym-job-resume__header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--hk-space-2);
+}
+
+.dym-job-resume .dym-job-resume__header h3 {
+  font-size: 1.05rem;
+  line-height: 1.4;
+}
+
+.dym-detail-resume-actions.hk-cluster {
+  gap: var(--hk-space-2);
+}
+
+@media (max-width: 48rem) {
+  .dym-job-detail .dym-modal__hero:not(:has(.dym-job-art)) {
+    padding-block-start: 4.25rem;
+  }
+  .dym-modal.dym-job-detail .dym-modal__hero h2 {
+    padding-inline-end: 0;
+  }
+  .dym-detail-cover {
+    inset-inline: 1rem auto;
+  }
+  .dym-job-detail .dym-modal__hero:has(.dym-job-art) .dym-job-detail__meta {
+    max-inline-size: 100%;
+  }
+  .dym-job-detail .dym-job-detail__actions {
+    gap: var(--hk-space-1);
+  }
+  .dym-job-resume .hk-btn--sm {
+    min-block-size: 2.75rem;
+  }
+}
+@media (max-width: 31rem) {
+  .dym-detail-resume-actions.hk-cluster {
+    gap: var(--hk-space-1);
+  }
+  .dym-detail-cover .hk-btn--sm,
+  .dym-detail-resume-actions .hk-btn--sm,
+  .dym-job-resume .dym-job-resume__header .hk-btn--sm {
+    padding-inline: var(--hk-space-2);
+  }
+  .dym-job-detail .dym-detail-resume-actions .hk-icon {
+    display: none;
+  }
+}

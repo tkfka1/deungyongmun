@@ -5,7 +5,21 @@ import type { Resume, TemplateId } from '../../shared/resume.js';
 import { Icon } from './Icon';
 
 /** 제목이 있는 가로 줄. 카드는 <li>로 넘긴다. 마우스가 있으면 좌우 화살표로 한 화면씩 넘긴다. */
-export function Row({ id, title, label, more, children }: { label?: string; id: string; title: string; more?: ReactNode; children: ReactNode }) {
+export function Row({
+  id,
+  title,
+  label,
+  more,
+  children,
+  externalHeading,
+}: {
+  externalHeading?: boolean;
+  label?: string;
+  id: string;
+  title: string;
+  more?: ReactNode;
+  children: ReactNode;
+}) {
   const track = useRef<HTMLUListElement>(null);
   const [edge, setEdge] = useState({ start: true, end: false });
 
@@ -40,10 +54,12 @@ export function Row({ id, title, label, more, children }: { label?: string; id: 
 
   return (
     <section className="dym-row" aria-labelledby={`${id}-title`}>
-      <div className="dym-row__head">
-        <h2 id={`${id}-title`}>{title}</h2>
-        {more}
-      </div>
+      {!externalHeading && (
+        <div className="dym-row__head">
+          <h2 id={`${id}-title`}>{title}</h2>
+          {more}
+        </div>
+      )}
       <div className="dym-row__wrap">
         {!edge.start && (
           <button className="dym-row__arrow dym-row__arrow--prev" type="button" aria-label={`${title} 앞으로`} onClick={() => page(-1)}>
