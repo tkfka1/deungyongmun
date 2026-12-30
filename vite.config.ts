@@ -11,6 +11,6 @@ export default defineConfig({
   server: {
     host: '127.0.0.1',
     port: 4747,
-    proxy: { '/api': target, '/fonts': target, '/login': target },
+    proxy: { '^/api/': { target, changeOrigin: false }, '^/fonts/': target, '/login': { target, changeOrigin: false } },
   },
 });

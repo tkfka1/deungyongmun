@@ -5,7 +5,7 @@ import type { JobInsight } from '../shared/job';
 import { aiApi, type ProviderView } from './aiApi';
 import { request } from './api';
 import { errorMessage, jobsApi, JobsApiError, type JobListItem } from './jobs/api';
-import { JobLandscape } from './jobs/JobLandscape';
+import { JobCoverArt } from './jobs/JobCoverArt';
 import { Row } from './ui/browse';
 import { FormDialog } from './ui/FormDialog';
 import { Icon } from './ui/Icon';
@@ -298,7 +298,7 @@ export function JobFeature({ jobs, data, providers }: { jobs: JobListItem[]; dat
     .join(' · ');
   return (
     <section className="dym-job-feature dym-hero" aria-label="추천 공고">
-      <JobLandscape key={job.id} identity={job.id} wide variant={index} />
+      <JobCoverArt key={job.id} job={job} size="wide" />
       <div className="dym-job-feature__body" aria-live="polite" aria-atomic="true">
         <p className="dym-job-feature__title">
           <span>{job.company}</span>
@@ -397,10 +397,10 @@ export function JobFeature({ jobs, data, providers }: { jobs: JobListItem[]; dat
   );
 }
 
-function Poster({ job, variant, showSaved = false }: { job: JobListItem; variant?: number; showSaved?: boolean }) {
+function Poster({ job, showSaved = false }: { job: JobListItem; showSaved?: boolean }) {
   return (
     <span className="dym-job-poster">
-      <JobLandscape identity={job.id} variant={variant} />
+      <JobCoverArt job={job} size="thumb" />
       <span className="dym-job-poster__title">
         <span>
           {job.company}
@@ -412,7 +412,7 @@ function Poster({ job, variant, showSaved = false }: { job: JobListItem; variant
   );
 }
 
-function Collections({ jobs, data, variants }: { jobs: JobListItem[]; data: Insights['data']; variants: Map<string, number> }) {
+function Collections({ jobs, data }: { jobs: JobListItem[]; data: Insights['data'] }) {
   const today = todayLocal();
   const open = jobs.filter((j) => canRecommend(j, data, today));
   const soon = Date.parse(today) + 7 * 86400000;
@@ -439,7 +439,7 @@ function Collections({ jobs, data, variants }: { jobs: JobListItem[]; data: Insi
           return (
             <li key={job.id}>
               <a className="dym-card dym-job-short" href={href('jobs', job.id)}>
-                <Poster job={job} variant={variants.get(job.id)} />
+                <Poster job={job} />
                 {info && (
                   <span className="dym-job-short__meta">
                     <FitLabel info={info} />
@@ -458,7 +458,6 @@ export function Home({ jobs, insights, providers, inProgress, selectedId, byFit,
   const [selection, setSelection] = useState<JobListItem[]>([]);
   const { data } = insights;
   const rows = useMemo(() => (byFit ? ranked(jobs, data) : jobs), [jobs, byFit, data]);
-  const variants = useMemo(() => new Map((data ? Array.from(data.keys()) : jobs.map((j) => j.id)).map((id, i) => [id, i % 6])), [data, jobs]);
   const showSaved = rows.some((job) => job.status !== 'saved');
   const comparable = rows.filter((j) => data?.get(j.id)?.score != null);
   const fresh = comparable.filter((j) => data?.get(j.id)?.source !== (agentMode ? 'agent' : 'ai'));
@@ -500,7 +499,7 @@ export function Home({ jobs, insights, providers, inProgress, selectedId, byFit,
           return (
             <li key={job.id} className="dym-board__row dym-card">
               <a href={href('jobs', job.id)} aria-current={selectedId === job.id ? 'true' : undefined} className="dym-board__link">
-                <Poster job={job} showSaved={showSaved} variant={variants.get(job.id)} />
+                <Poster job={job} showSaved={showSaved} />
                 <span className="dym-board__facts">
                   {info ? <FitLabel info={info} /> : <span className="dym-fit">{insights.error ? '분석 보류' : '비교 중…'}</span>}
                   <span className="dym-evidence">
@@ -583,7 +582,7 @@ export function Home({ jobs, insights, providers, inProgress, selectedId, byFit,
           );
         })}
       </Row>
-      {!filtered && <Collections jobs={jobs} data={data} variants={variants} />}
+      {!filtered && <Collections jobs={jobs} data={data} />}
       <footer className="dym-board__info">
         <p>{basis}와 공고의 일치율은 서버에서 자동으로 계산합니다. 합격 확률과 다릅니다.</p>
         <p>

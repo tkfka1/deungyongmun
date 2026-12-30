@@ -6,6 +6,7 @@ import { test, type TestContext } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import sharp from 'sharp';
 import { collectItems, validateResume } from '../shared/resume.js';
 import { portfolioRevision, registerAgentTools } from './agentTools.js';
 import { profileGraph } from './career/graph.js';
@@ -70,14 +71,14 @@ test('읽기 연결과 편집 연결의 도구 목록, 권한 힌트와 입력 �
   await reader.call('register_job', posting, true);
   assert.equal(reader.jobs.all().length, 0);
   const available = (await editor.client.listTools()).tools;
-  assert.equal(available.length, 9);
+  assert.equal(available.length, 10);
   assert.ok(available.every((tool) => tool.inputSchema.additionalProperties === false));
   assert.deepEqual(
     available
       .filter((tool) => !tool.annotations?.readOnlyHint)
       .map(({ name }) => name)
       .sort(),
-    ['add_career_memo', 'register_job', 'save_portfolio_item', 'save_resume', 'save_resume_note'],
+    ['add_career_memo', 'register_job', 'save_job_cover', 'save_portfolio_item', 'save_resume', 'save_resume_note'],
   );
   await editor.call('register_job', { ...posting, profileId: 'other' }, true);
   await editor.call('get_resume_format', { profileId: 'other' }, true);
@@ -119,6 +120,55 @@ test('외부 검색은 원티드 고정 주소만 사용하고 URL을 등록할 
   await call('search_wanted_jobs', { keyword: '웹', url: 'https://example.org' }, true);
   assert.match(await call('search_wanted_jobs', { keyword: '웹' }, true), /403/);
   assert.equal(urls.length, 2);
+});
+
+const samplePhoto = () =>
+  sharp({ create: { width: 40, height: 32, channels: 3, background: 'green' } })
+    .png()
+    .toBuffer();
+
+test('편집 연결은 해당 프로필 공고의 실제 이미지만 저장하고 교체 전에 버전을 확인한다', async (t) => {
+  const { jobs, call, events } = await setup(t);
+  const reader = await setup(t, false);
+  const other = await setup(t);
+  const { id: jobId, hasCover } = await call('register_job', posting);
+  assert.equal(hasCover, false);
+  const photo = { jobId, kind: 'posting', sourceUrl: posting.url, mimeType: 'image/png', data: (await samplePhoto()).toString('base64') };
+  await reader.call('save_job_cover', photo, true);
+  await other.call('save_job_cover', photo, true);
+  await call('save_job_cover', { ...photo, data: posting.url }, true);
+  const { cover } = await call('save_job_cover', photo);
+  assert.deepEqual(cover, jobs.get(jobId)?.cover);
+  assert.ok(cover);
+  assert.equal(cover.sourceUrl, posting.url);
+  assert.ok(!('data' in cover));
+  await call('save_job_cover', photo, true);
+  const change = { ...photo, kind: 'company', expectedRevision: cover.revision };
+  const next = await call('save_job_cover', change);
+  assert.notEqual(next.cover.revision, cover.revision);
+  await call('save_job_cover', change, true);
+  assert.equal(jobs.get(jobId)?.cover?.kind, 'company');
+  assert.deepEqual(events, ['job.created', 'job.updated', 'job.updated']);
+});
+
+test('원티드 검색 결과를 등록할 때 서버가 확인한 회사 이미지만 한 번 저장한다', async (t) => {
+  const urls: string[] = [];
+  const origin = 'https://static.wanted.co.kr/images/company/50/sample_photo.png';
+  const { jobs, call } = await setup(t, true, async (url) => {
+    urls.push(url);
+    if (url === origin) return new Response(new Uint8Array(await samplePhoto()), { headers: { 'Content-Type': 'image/png' } });
+    return Response.json({ data: [{ id: 12, position: '개발', company: { name: '예시', id: 50 }, title_img: { origin } }] });
+  });
+  const { listings } = await call('search_wanted_jobs', { keyword: '개발' });
+  assert.ok(!('titlePhoto' in listings[0]));
+  await call('register_job', { ...listings[0], titlePhoto: origin }, true);
+  const job = await call('register_job', listings[0]);
+  assert.equal(job.hasCover, true);
+  const saved = jobs.get(job.id)?.cover;
+  assert.equal(saved?.kind, 'company');
+  assert.equal(saved?.sourceUrl, listings[0].url);
+  await call('register_job', listings[0]);
+  assert.deepEqual(urls.slice(1), [origin]);
 });
 
 test('저장 공고를 프로필 안에서만 검색하고 중복 등록은 기존 내용을 보존한다', async (t) => {

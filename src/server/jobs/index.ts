@@ -10,14 +10,16 @@ import type { AppContext, FeatureModule } from '../context.js';
 import { cleanCareerGraph } from '../preparation/clean.js';
 import { savedProfile, starterResume } from '../onboarding/index.js';
 import { emptyResume } from '../profile/importer.js';
+import { CoverError, insertWithCover, registerCovers } from './covers.js';
 import { registerApplicationVersions } from './applicationVersions.js';
 import { agentComparison, registerInsights } from './insights.js';
 import { reviewRequirements } from './requirements.js';
 import { recommendCareer } from './career.js';
 import { importJob, JobImportError } from './import.js';
 import { scoreFit, type FitResult } from './fit.js';
-import { APPLICATION_STATUSES, JobsRepo, migrateJobs, type Application, type ApplicationStatus, type JobPatch } from './repo.js';
+import { APPLICATION_STATUSES, JobsRepo, migrateJobs, type Application, type ApplicationStatus, type JobPatch, type InsertOutcome } from './repo.js';
 import { fetchWantedListings, WantedBlockedError, type FetchLike } from './wanted.js';
+import { attachCollectedPhotos, rememberWantedPhotos } from './wantedCovers.js';
 
 export interface JobsModuleOptions {
   /** 원티드 요청에 쓸 fetch. 테스트에서 가짜로 바꾼다. */
@@ -223,6 +225,7 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
 
       // ---- 공고 ----
       registerInsights(app, ctx, repo, now);
+      registerCovers(app, ctx);
 
       app.get('/', (c) => {
         const status = c.req.query('status') || null;
@@ -256,14 +259,18 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
         const resume = generalResume();
         let added = 0;
         let skipped = 0;
+        rememberWantedPhotos(ctx.store, result.listings);
+        const photos = new Map<string, string>();
         for (const item of result.listings) {
           const draft = { ...item, source: 'wanted', description: '' };
           const outcome = repo.insert({ ...draft, fitScore: fitOf(draft, resume)?.score ?? null });
           if (outcome.kind === 'added') {
             added++;
+            if (item.titlePhoto) photos.set(item.company, outcome.job.id);
             ctx.publish?.('job.created', { id: outcome.job.id });
           } else skipped++;
         }
+        await attachCollectedPhotos(ctx.store, repo, [...photos.values()], fetchFn, c.req.raw.signal);
         return c.json({ added, skipped, errors: result.errors });
       });
 
@@ -307,7 +314,13 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
           experience: f.experience || null,
           description: f.description,
         };
-        const outcome = repo.insert({ ...draft, fitScore: fitOf(draft, generalResume())?.score ?? null });
+        let outcome: InsertOutcome;
+        try {
+          outcome = await insertWithCover(ctx.db, repo, { ...draft, fitScore: fitOf(draft, generalResume())?.score ?? null }, body.cover);
+        } catch (error) {
+          if (error instanceof CoverError) return c.json({ error: error.message }, error.status);
+          throw error;
+        }
         if (outcome.kind === 'duplicate') return c.json({ error: DUPLICATE_JOB, job: outcome.existing }, 409);
         ctx.publish?.('job.created', { id: outcome.job.id });
         return c.json(outcome.job, 201);

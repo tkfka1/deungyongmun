@@ -1,7 +1,7 @@
 // jobs, applications 테이블 접근.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
-import type { ApplicationStatus, JobPosting } from '../../shared/job.js';
+import type { ApplicationStatus, JobCover, JobPosting } from '../../shared/job.js';
 import type { ResumeRecord } from '../../shared/resume.js';
 import { migrateApplicationVersions } from './applicationVersions.js';
 import { sampleResume } from '../../shared/sample.js';
@@ -45,6 +45,17 @@ export function migrateJobs(db: DatabaseSync): void {
       UNIQUE (source, source_id)
     );
     CREATE INDEX IF NOT EXISTS jobs_dedupe_key ON jobs (dedupe_key);
+    CREATE TABLE IF NOT EXISTS job_covers (
+      job_id TEXT PRIMARY KEY NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+      revision TEXT NOT NULL,
+      sequence INTEGER NOT NULL UNIQUE,
+      kind TEXT NOT NULL CHECK (kind IN ('posting', 'company')),
+      source_url TEXT,
+      thumb BLOB NOT NULL,
+      wide BLOB NOT NULL,
+      full_image BLOB NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS job_company_name ON jobs(TRIM(company)) WHERE status <> 'hidden';
     CREATE TABLE IF NOT EXISTS job_resumes (
       job_id TEXT PRIMARY KEY NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
       resume_id TEXT UNIQUE NOT NULL REFERENCES resumes(id) ON DELETE CASCADE
@@ -120,7 +131,23 @@ function postingUrlKey(url: string | null): string | null {
   }
 }
 
+// 공고 목록과 상세 응답에는 이미지 식별 정보만 담는다.
+const coverFields = 'cover.job_id AS cover_job_id, cover.revision AS cover_revision, cover.kind AS cover_kind, cover.source_url AS cover_source_url';
+// 직접 올린 이미지를 우선하고, 같은 프로필에서 회사 이름이 완전히 일치하면 최근 회사 사진만 빌린다.
+const jobsWithCovers = `jobs LEFT JOIN job_covers cover ON cover.job_id=COALESCE(
+  (SELECT job_id FROM job_covers WHERE job_id=jobs.id),
+  CASE WHEN jobs.status <> 'hidden' AND TRIM(jobs.company) NOT IN ('', '회사 미상') THEN (
+    SELECT photo.job_id FROM jobs sibling JOIN job_covers photo ON photo.job_id=sibling.id
+    WHERE TRIM(sibling.company)=TRIM(jobs.company) AND sibling.status <> 'hidden' AND photo.kind='company'
+    ORDER BY photo.sequence DESC LIMIT 1
+  ) END
+)`;
+
 interface JobRow {
+  cover_job_id?: string | null;
+  cover_revision?: string | null;
+  cover_kind?: JobCover['kind'] | null;
+  cover_source_url?: string | null;
   id: string;
   source: string;
   source_id: string | null;
@@ -136,7 +163,14 @@ interface JobRow {
   updated_at: string;
 }
 
+function jobImage(r: JobRow): Pick<JobPosting, 'cover' | 'companyCover'> {
+  if (!r.cover_job_id || !r.cover_revision || !r.cover_kind) return {};
+  const cover: JobCover = { revision: r.cover_revision, kind: r.cover_kind, ...(r.cover_source_url ? { sourceUrl: r.cover_source_url } : {}) };
+  return r.cover_job_id === r.id ? { cover } : { companyCover: { ...cover, jobId: r.cover_job_id } };
+}
+
 const toJob = (r: JobRow): JobPosting => ({
+  ...jobImage(r),
   id: r.id,
   source: r.source,
   sourceId: r.source_id,
@@ -198,7 +232,7 @@ export class JobsRepo {
   // ---- jobs ----
 
   get(id: string): JobPosting | null {
-    const row = this.db.prepare('SELECT * FROM jobs WHERE id = ?').get(id) as JobRow | undefined;
+    const row = this.db.prepare(`SELECT jobs.*, ${coverFields} FROM ${jobsWithCovers} WHERE jobs.id = ?`).get(id) as JobRow | undefined;
     return row ? toJob(row) : null;
   }
 
@@ -319,12 +353,12 @@ export class JobsRepo {
       where.push("(company LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\' OR IFNULL(location, '') LIKE ? ESCAPE '\\')");
       args.push(like, like, like, like);
     }
-    const order = filter.sort === 'fit' ? 'fit_score IS NULL, fit_score DESC, created_at DESC, rowid DESC' : 'created_at DESC, rowid DESC';
-    const sql = `SELECT jobs.*, (SELECT id FROM applications WHERE job_id=jobs.id LIMIT 1) AS application_id, (SELECT COUNT(*) FROM (
+    const order = filter.sort === 'fit' ? 'fit_score IS NULL, fit_score DESC, created_at DESC, jobs.rowid DESC' : 'created_at DESC, jobs.rowid DESC';
+    const sql = `SELECT jobs.*, ${coverFields}, (SELECT id FROM applications WHERE job_id=jobs.id LIMIT 1) AS application_id, (SELECT COUNT(*) FROM (
       SELECT resume_id FROM job_resumes WHERE job_id = jobs.id
       UNION
       SELECT resume_id FROM job_documents WHERE job_id = jobs.id
-    )) AS document_count FROM jobs ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY ${order} LIMIT 1000`;
+    )) AS document_count FROM ${jobsWithCovers} ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY ${order} LIMIT 1000`;
     return (this.db.prepare(sql).all(...args) as unknown as (JobRow & { document_count: number; application_id: string | null })[]).map((row) => ({
       ...toJob(row),
       documentCount: row.document_count,
@@ -359,12 +393,12 @@ export class JobsRepo {
     if (existing) return { kind: 'duplicate', existing };
     const id = randomUUID();
     const now = new Date().toISOString();
-    this.db
+    const row = this.db
       .prepare(
         `INSERT INTO jobs (id, source, source_id, url, url_key, company, title, location, experience, description, fit_score, status, dedupe_key, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?) RETURNING *`,
       )
-      .run(
+      .get(
         id,
         job.source,
         job.sourceId,
@@ -379,8 +413,8 @@ export class JobsRepo {
         dedupeKey(job.company, job.title),
         now,
         now,
-      );
-    return { kind: 'added', job: this.get(id)! };
+      ) as unknown as JobRow;
+    return { kind: 'added', job: toJob(row) };
   }
 
   /** 목록으로 등록한 원티드 공고의 본문만 보충한다. 이미 입력된 본문은 보존한다. */

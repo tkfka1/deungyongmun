@@ -214,6 +214,7 @@ describe('MCP connections and notifications', () => {
     for (const read of ['get_workspace', 'get_resume_format', 'search_jobs', 'search_wanted_jobs', 'analyze_job']) assert.ok(allowed.includes(read), read);
     for (const change of [
       'register_job',
+      'save_job_cover',
       'save_job_analysis',
       'save_resume',
       'save_portfolio_item',
@@ -233,6 +234,9 @@ describe('MCP connections and notifications', () => {
     const stale = { 'X-Dym-Profile': 'default' };
     assert.equal((await app.call('POST', '/api/mcp/keys', { name: '다른 탭', write: true }, stale)).status, 409);
     assert.equal((await app.call('GET', '/api/mcp/oauth', undefined, stale)).status, 409);
+    assert.equal((await app.call('POST', '/api/jobs', posting, stale)).status, 409);
+    assert.equal((await app.call('PUT', '/api/jobs/example/cover', {}, stale)).status, 409);
+    assert.equal((await app.call('DELETE', '/api/jobs/example/cover', undefined, stale)).status, 409);
     assert.deepEqual(await (await app.call('GET', '/api/mcp/keys')).json(), []);
     const second = await keyClient(app, 'Muse 편집', true);
     assert.deepEqual(json(await second.client.callTool({ name: 'get_workspace' })), { profile: '다른 프로필', write: true });

@@ -3,7 +3,17 @@
 export const APPLICATION_STATUSES = ['지원 예정', '서류 제출', '과제', '1차 면접', '2차 면접', '최종 합격', '불합격', '보류', '보관'] as const;
 export type ApplicationStatus = (typeof APPLICATION_STATUSES)[number];
 
+export interface JobCover {
+  revision: string;
+  kind: 'posting' | 'company';
+  sourceUrl?: string;
+}
+
 export interface JobPosting {
+  /** 이미지 본문은 프로필별 공고 이미지 API에서만 불러온다. */
+  cover?: JobCover;
+  /** 이 공고에 직접 올린 이미지가 없을 때만 다른 공고의 회사 사진을 참조한다. */
+  companyCover?: JobCover & { jobId: string };
   id: string;
   /** 'wanted' | 'manual' 등 수집처 */
   source: string;

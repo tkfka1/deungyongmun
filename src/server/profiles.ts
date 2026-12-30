@@ -418,8 +418,8 @@ export class ProfileHub {
     if (oauth) app.route('/', oauth.consentRoutes);
     app.route('/api/profiles', api);
 
-    // 다른 탭에서 프로필을 바꾼 뒤 예전 화면으로 연결을 발급하거나 끊지 않도록 한다.
-    app.use('/api/mcp/*', async (c, next) => {
+    // 다른 탭에서 프로필을 바꾼 뒤 예전 화면에서 연결이나 공고 이미지를 변경하지 않도록 한다.
+    app.use('/api/*', async (c, next) => {
       const expected = c.req.header('X-Dym-Profile');
       if (expected !== undefined && expected !== this.verify(getCookie(c, PROFILE_COOKIE))) {
         return c.json({ error: '선택한 프로필이 바뀌었습니다. 프로필을 다시 골라 주세요.', code: 'profile_required' }, 409);

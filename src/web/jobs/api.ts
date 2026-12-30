@@ -1,6 +1,6 @@
 // 공고·지원 공고 화면이 쓰는 API. 401이면 로그인으로 보낸다.
 import type { CareerRecommendation, CareerResumeSelection } from '../../shared/career.js';
-import type { ApplicationStatus, JobInsight, JobPosting, RequirementReview } from '../../shared/job.js';
+import type { ApplicationStatus, JobCover, JobInsight, JobPosting, RequirementReview } from '../../shared/job.js';
 import type { ResumeSummary } from '../api';
 
 export { APPLICATION_STATUSES, type ApplicationStatus } from '../../shared/job.js';
@@ -79,6 +79,11 @@ export interface NewJobInput {
   url?: string;
 }
 
+export type JobCoverInput = Omit<JobCover, 'revision'> & {
+  mimeType: 'image/jpeg';
+  data: string;
+};
+
 export class JobsApiError extends Error {
   constructor(
     message: string,
@@ -104,7 +109,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new JobsApiError('로그인이 필요합니다.', 401);
   }
   if (!res.ok) {
-    const body = (await res.json().catch(() => null)) as { error?: string; job?: { id?: unknown } } | null;
+    const body = (await res.json().catch(() => null)) as { error?: string; code?: string; job?: { id?: unknown } } | null;
+    if (body?.code === 'profile_required') {
+      window.dispatchEvent(new Event('dym:profile-required'));
+      throw new Error(body.error);
+    }
     const existingJobId = res.status === 409 && typeof body?.job?.id === 'string' ? body.job.id : undefined;
     throw new JobsApiError(body?.error ?? `요청 실패 (${res.status})`, res.status, existingJobId);
   }
@@ -112,8 +121,21 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 const enc = encodeURIComponent;
+const profileHeaders = (id: string) => ({ 'X-Dym-Profile': id });
+
+export function coverUrl(id: string, revision: string, size: 'thumb' | 'wide' | 'full') {
+  return `/api/jobs/${enc(id)}/cover?revision=${enc(revision)}&size=${size}`;
+}
 
 export const jobsApi = {
+  saveCover: (profileId: string, id: string, image: JobCoverInput, expectedRevision?: string) =>
+    request<JobCover>(`/api/jobs/${enc(id)}/cover`, {
+      method: 'PUT',
+      headers: profileHeaders(profileId),
+      body: JSON.stringify({ ...image, expectedRevision }),
+    }),
+  removeCover: (profileId: string, id: string, revision: string) =>
+    request<void>(`/api/jobs/${enc(id)}/cover?revision=${enc(revision)}`, { method: 'DELETE', headers: profileHeaders(profileId) }),
   importJob: (body: { text?: string; url?: string; image?: { mimeType: string; data: string } }, signal: AbortSignal) =>
     request<Required<NewJobInput> & { warning: string }>('/api/jobs/import', { method: 'POST', body: JSON.stringify(body), signal }),
   openResume: (id: string, careerIds?: string[], careerDrafts?: CareerResumeSelection[]) =>
@@ -141,12 +163,13 @@ export const jobsApi = {
     }),
   unlinkDocument: (jobId: string, documentId: string) =>
     request<JobDocumentsState>(`/api/jobs/${enc(jobId)}/documents/${enc(documentId)}`, { method: 'DELETE' }),
-  collect(keyword: string, maxPages: number, years?: number) {
+  collect(profileId: string, keyword: string, maxPages: number, years?: number) {
     const body: { keyword: string; maxPages: number; years?: number } = { keyword, maxPages };
     if (years !== undefined) body.years = years;
-    return request<CollectResult>('/api/jobs/collect', { method: 'POST', body: JSON.stringify(body) });
+    return request<CollectResult>('/api/jobs/collect', { method: 'POST', headers: profileHeaders(profileId), body: JSON.stringify(body) });
   },
-  create: (input: NewJobInput) => request<JobPosting>('/api/jobs', { method: 'POST', body: JSON.stringify(input) }),
+  create: (profileId: string, input: NewJobInput & { cover?: JobCoverInput }) =>
+    request<JobPosting>('/api/jobs', { method: 'POST', headers: profileHeaders(profileId), body: JSON.stringify(input) }),
   patch: (id: string, patch: Partial<NewJobInput> & { status?: JobPosting['status'] }) =>
     request<JobPosting>(`/api/jobs/${enc(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   remove: (id: string) => request<void>(`/api/jobs/${enc(id)}`, { method: 'DELETE' }),

@@ -38,11 +38,19 @@
 
 작성과 검토 기준을 설계할 때 [writing-career-resume](https://github.com/yscho03/writing-career-resume-skill), [Resume Tailor](https://github.com/vignzpie/resume-agent-skills/blob/main/resume-tailor/SKILL.md), [Resume Copilot](https://github.com/cullysu/resume-copilot-skill/blob/main/skills/resume-copilot/SKILL.md), [Humanizer KR](https://github.com/monologg/humanizer-kr)를 참고했습니다. 별도 스킬을 설치할 필요는 없습니다.
 
+## 공고 이미지
+
+공고를 추가할 때 캡처나 회사 사진을 붙여 넣거나 파일을 선택하세요. 이미 등록한 공고는 상세 화면의 **이미지 추가** 또는 **이미지 보기**에서 사진과 출처를 관리할 수 있습니다. **공고 캡처**는 해당 공고에만 표시합니다. **회사 이미지**는 같은 프로필에서 회사명이 일치하고 이미지가 없는 다른 공고에도 표시합니다. 숨긴 공고의 사진은 공유하지 않습니다.
+
+원티드에서 새 공고를 가져오면 공개 목록에 포함된 회사 사진을 원티드 이미지 서버에서 받아 저장합니다. 사진을 가져올 수 없으면 공고만 저장합니다. 직접 입력한 주소는 출처 표시용이며 등용문이 해당 페이지를 열거나 캡처하지 않습니다. 이미지의 개인정보를 확인한 뒤 저장하세요. 서버는 메타데이터를 제거하고 사진을 WebP로 변환해 프로필별로 보관합니다. 화면을 열 때는 등용문 서버에서만 사진을 불러옵니다.
+
 ## 외부 에이전트 연결
 
 설정 → MCP 연결에서 Meta Muse용 OAuth 주소를 확인하고 연결합니다. Muse에서 등용문 주소를 등록하면 등용문 승인 화면이 열립니다. 프로필을 고른 뒤 읽기 전용 또는 수정 권한을 승인하세요. OAuth 주소가 비어 있으면 운영자가 `DYM_MCP_ORIGIN`을 설정해야 합니다. 내부망 전용 설치에서는 Muse가 해당 내부 HTTPS 주소에 접근할 수 있어야 합니다.
 
-등용문은 MCP 서버로 다음 도구를 제공합니다. `search_jobs`, `search_wanted_jobs`, `register_job`, `analyze_job`, `save_job_analysis`, `get_resume_format`, `save_resume`, `save_portfolio_item`, `add_career_memo`, `list_resume_notes`, `save_resume_note`가 프로필별 권한에 따라 동작합니다. 수정 도구는 사용자가 승인한 연결에서만 등록됩니다.
+등용문은 MCP 서버로 다음 도구를 제공합니다. `search_jobs`, `search_wanted_jobs`, `register_job`, `save_job_cover`, `analyze_job`, `save_job_analysis`, `get_resume_format`, `save_resume`, `save_portfolio_item`, `add_career_memo`, `list_resume_notes`, `save_resume_note`가 프로필별 권한에 따라 동작합니다. 수정 도구는 사용자가 승인한 연결에서만 등록됩니다.
+
+에이전트가 이미지 파일을 전송할 수 있다면 공고 등록 후 `save_job_cover`로 캡처나 회사 사진을 추가할 수 있습니다. `jobId`, `kind`(`posting` 또는 `company`), `mimeType`(JPEG, PNG, WebP), `data`(접두어 없는 base64, 최대 90만 자)와 선택 사항인 `sourceUrl`을 보냅니다. 직접 등록한 이미지를 교체할 때만 `get_job`의 `cover.revision`을 `expectedRevision`으로 보냅니다.
 
 ## 설치와 실행
 

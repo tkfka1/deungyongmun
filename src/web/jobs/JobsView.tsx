@@ -9,6 +9,7 @@ import { Icon } from '../ui/Icon';
 import { toast, withHk } from '../ui/hk';
 import { Home, JobFeature, FitLabel, useInsights, APPLY_HINT, AnalysisRecord } from '../Home';
 import type { ProviderView } from '../aiApi';
+import { JobCoverArt } from './JobCoverArt';
 import { JobResume } from './JobResume';
 import type { DraftPreview } from '../../shared/preparation';
 import { ErrorBanner } from '../ui/parts';
@@ -16,12 +17,14 @@ import { go, href, type LeaveGuard } from '../ui/route';
 import { errorMessage, JobsApiError, jobsApi, type JobDetail, type JobListFilter, type JobListItem } from './api';
 import { CareerRecommendations } from './CareerRecommendations';
 import { encodeJobCapture } from './jobCapture';
+import { CoverPicker, JobCoverEditor, useCoverDraft } from './JobCoverEditor';
 import { JobRequirements } from './JobRequirements';
 import { request } from '../api';
 import { JobDocuments } from './JobDocuments';
 import { jobDraft, JobFields, type JobDraft } from './JobFields';
 
 export interface JobsViewProps {
+  profileId: string;
   beforeLeave: LeaveGuard;
   providers: ProviderView[];
   /** 주소(#/jobs/<id>)로 고른 공고 */
@@ -63,7 +66,7 @@ function parseYears(raw: string): number | undefined {
   return n;
 }
 
-export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsViewProps) {
+export function JobsView({ profileId, selectedId, onResume, beforeLeave, providers }: JobsViewProps) {
   const dialogs = useDialogs();
   const [draftDirty, setDraftDirty] = useState(false);
   useEffect(() => {
@@ -109,6 +112,7 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [existingJobId, setExistingJobId] = useState<string>();
   const [draft, setDraft] = useState(jobDraft);
+  const draftCover = useCoverDraft();
   const [importMode, setImportMode] = useState<'source' | 'review'>(agentMode ? 'review' : 'source');
   const [importText, setImportText] = useState('');
   const [capture, setCapture] = useState<File | null>(null);
@@ -234,6 +238,7 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
   }
 
   function resetImport() {
+    draftCover.clear();
     setImportMode(agentMode ? 'review' : 'source');
     setImportText('');
     setCapture(null);
@@ -242,6 +247,7 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
   }
 
   function closeImport() {
+    draftCover.clear();
     const running = importRequest.current;
     importRequest.current = null;
     if (running) {
@@ -268,6 +274,7 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
       const { warning, ...draft } = await jobsApi.importJob({ url: url || undefined, text: text || undefined, image }, controller.signal);
       if (!controller.signal.aborted) {
         setDraft(draft);
+        if (capture) void draftCover.select(capture);
         setImportWarning(warning);
         setImportMode('review');
       }
@@ -292,7 +299,7 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
       'collect',
       async () => {
         const y = parseYears(years);
-        const result = await jobsApi.collect(kw, maxPages, y);
+        const result = await jobsApi.collect(profileId, kw, maxPages, y);
         setDialog(null);
         const extra = result.errors.length ? ` ${result.errors.join(' ')}` : '';
         toast(`${result.added}건을 추가하고 ${result.skipped}건은 건너뛰었습니다.${extra}`);
@@ -326,6 +333,7 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
 
   function onCreate(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (busy || draftCover.processing || draftCover.error) return;
     setExistingJobId(undefined);
     const addNext = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'secondary';
     const company = draft.company.trim();
@@ -343,13 +351,14 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
     void run(
       'add',
       async () => {
-        const job = await jobsApi.create({
+        const job = await jobsApi.create(profileId, {
           company,
           title,
           description,
           location: draft.location.trim() || undefined,
           experience: draft.experience.trim() || undefined,
           url: url || undefined,
+          cover: draftCover.image,
         });
         let notice = '공고를 추가했습니다.';
         if (autoResume) {
@@ -363,6 +372,7 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
         if (addNext) {
           resetImport();
         } else {
+          draftCover.clear();
           setDialog(null);
           go('jobs', job.id);
         }
@@ -382,7 +392,7 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
       'status',
       async () => {
         const updated = await jobsApi.patch(showing.id, { status });
-        setDetail((current) => (current?.id === showing.id ? { ...current, ...updated } : current));
+        setDetail((current) => (current?.id === showing.id ? { ...current, ...updated, cover: updated.cover, companyCover: updated.companyCover } : current));
         setListTick((n) => n + 1);
       },
       setDetailError,
@@ -620,6 +630,7 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
         {showing && (
           <div ref={detailRef}>
             <div className="dym-modal__hero">
+              {(showing.cover || showing.companyCover) && <JobCoverArt key={showing.id} job={showing} size="wide" />}
               <button className="hk-btn hk-btn--icon dym-modal__close" type="button" aria-label="공고 닫기" onClick={() => void requestClose()}>
                 <Icon name="x" />
               </button>
@@ -637,6 +648,16 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
                 <ErrorBanner message={resumeError.message} onClose={() => setResumeError(null)} />
               )}
               <div className="hk-cluster dym-job-detail__actions">
+                <JobCoverEditor
+                  profileId={profileId}
+                  key={showing.id}
+                  job={showing}
+                  disabled={busy !== null}
+                  onChange={(cover, companyCover) => {
+                    setDetail((current) => (current?.id === showing.id ? { ...current, cover, companyCover } : current));
+                    setListTick((n) => n + 1);
+                  }}
+                />
                 {agentMode && (
                   <AgentRequest
                     label="Muse로 맞춤 이력서 작성"
@@ -934,7 +955,7 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
         title={agentMode || importMode === 'source' ? '공고 추가' : '공고 내용 확인'}
         submitLabel={importMode === 'source' ? (busy === 'import' ? '정리 중…' : 'Kiro로 정리') : '공고 저장'}
         secondarySubmitLabel={importMode === 'review' ? '저장하고 계속 추가' : undefined}
-        busy={busy === 'add' || busy === 'import'}
+        busy={busy === 'add' || busy === 'import' || draftCover.processing || !!draftCover.error}
         error={dialogError}
         onClose={closeImport}
         onSubmit={importMode === 'source' ? (e) => void onImport(e) : onCreate}
@@ -1003,6 +1024,7 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
                   setDialogError(null);
                   const { url, text } = splitJobInput(importText);
                   setDraft({ ...jobDraft(), description: text, url });
+                  if (capture) void draftCover.select(capture);
                   setImportMode('review');
                 }}
               >
@@ -1022,7 +1044,7 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
               {agentMode ? (
                 <AgentRequest
                   label="Muse로 공고 찾기·등록"
-                  task="내가 제공하는 채용 링크, 캡처나 공고 본문을 정리해 줘. 검색 요청이면 search_wanted_jobs로 찾아 줘. search_jobs로 중복을 확인하고 회사, 직무, 업무, 지원 요건과 출처를 보여 줘. 내가 승인한 것만 register_job으로 본문과 함께 등록해 줘."
+                  task="내가 제공하는 채용 링크, 캡처나 공고 본문을 정리해 줘. 검색 요청이면 search_wanted_jobs로 찾아 줘. search_jobs로 중복을 확인하고 회사, 직무, 업무, 지원 요건과 출처를 보여 줘. 내가 승인한 것만 register_job으로 본문과 함께 등록해 줘. 내가 제공한 공고 캡처를 전송할 수 있으면 저장 전에 확인하고 save_job_cover로 첨부해 줘."
                 />
               ) : (
                 <button
@@ -1033,6 +1055,7 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
                     setDialogError(null);
                     setExistingJobId(undefined);
                     setImportWarning('');
+                    draftCover.clear();
                     setImportMode(agentMode ? 'review' : 'source');
                   }}
                 >
@@ -1044,6 +1067,7 @@ export function JobsView({ selectedId, onResume, beforeLeave, providers }: JobsV
               <input type="checkbox" checked={autoResume} onChange={(e) => setAutoResume(e.target.checked)} />
               저장할 때 포트폴리오로 맞춤 이력서 만들기
             </label>
+            <CoverPicker draft={draftCover} disabled={busy === 'add'} />
             <JobFields mode="add" value={draft} onChange={(key, value) => setDraft((prev) => ({ ...prev, [key]: value }))} />
           </>
         )}

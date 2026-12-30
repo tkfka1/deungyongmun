@@ -8,8 +8,10 @@ import { careerGraph, readCategories, readGraph, saveItem, saveMemo } from './ca
 import { checkItem, itemInput, normalize } from './career/input.js';
 import type { PublishEvent } from './context.js';
 import type { Store } from './db.js';
+import { CoverError, coverInput, saveJobCover } from './jobs/covers.js';
 import type { JobsRepo } from './jobs/repo.js';
 import { fetchWantedListings, WANTED_MAX_PAGES, type FetchLike } from './jobs/wanted.js';
+import { attachWantedPhoto, rememberWantedPhotos } from './jobs/wantedCovers.js';
 
 interface Context {
   store: Store;
@@ -58,7 +60,10 @@ const postingInput = z.strictObject({
   experience: text(200).nullish(),
 });
 
-function registerJob({ jobs, publish }: Context, { company, title, url, description, location, experience }: z.infer<typeof postingInput>) {
+async function registerJob(
+  { store, jobs, publish, fetch: fetchFn }: Context,
+  { company, title, url, description, location, experience }: z.infer<typeof postingInput>,
+) {
   const wantedId = url?.match(/^https:\/\/www\.wanted\.co\.kr\/wd\/(\d+)$/)?.[1];
   if (!description && !wantedId) return failure('공고 본문을 description에 넣어 주세요. URL은 저장만 합니다.');
   const result = jobs.insert({
@@ -75,9 +80,19 @@ function registerJob({ jobs, publish }: Context, { company, title, url, descript
   const job = result.kind === 'added' ? result.job : result.existing;
   const created = result.kind === 'added';
   const filledDescription = !!(!created && wantedId && description && jobs.fillWantedDescription(wantedId, company, title, description));
+  if (created && wantedId) await attachWantedPhoto(store, jobs, job.id, fetchFn);
   if (created) publish('job.created', { id: job.id });
   if (filledDescription) publish('job.updated', { id: job.id });
-  return output({ id: job.id, created, title: job.title, company: job.company, hasDescription: !!job.description || filledDescription, filledDescription });
+  const current = jobs.get(job.id);
+  return output({
+    id: job.id,
+    created,
+    hasCover: !!(current?.cover || current?.companyCover),
+    title: job.title,
+    company: job.company,
+    hasDescription: !!job.description || filledDescription,
+    filledDescription,
+  });
 }
 
 const portfolioInput = z.strictObject({
@@ -218,7 +233,8 @@ export function registerAgentTools(server: McpServer, context: Context) {
     async (input) => {
       try {
         const { listings, errors } = await fetchWantedListings({ ...input, fetch: context.fetch ?? fetch });
-        return output({ listings: listings.map(({ sourceId: _, ...posting }) => posting), errors });
+        rememberWantedPhotos(store, listings);
+        return output({ listings: listings.map(({ sourceId: _, titlePhoto: _photo, ...posting }) => posting), errors });
       } catch (error) {
         return failure(error instanceof Error ? error.message : '원티드에 연결하지 못했습니다.');
       }
@@ -238,11 +254,35 @@ export function registerAgentTools(server: McpServer, context: Context) {
     'register_job',
     {
       description:
-        '사용자가 선택한 공고를 현재 프로필에 등록합니다. URL은 열지 않습니다. 원티드 목록 공고는 본문을 생략할 수 있습니다. 같은 URL, 회사와 제목으로 재등록하면 빈 본문만 채웁니다. 중복 공고의 기존 내용과 id를 유지합니다.',
+        '사용자가 선택한 공고를 현재 프로필에 등록합니다. 입력한 URL은 열지 않습니다. 원티드 검색 결과는 본문을 생략할 수 있으며 최근 검색에서 확인한 원티드 회사 사진도 가져옵니다. 같은 URL, 회사와 제목으로 재등록하면 빈 본문만 채웁니다. 중복 공고의 기존 내용과 id를 유지합니다.',
       inputSchema: postingInput,
-      annotations: { ...add, idempotentHint: true },
+      annotations: { ...add, idempotentHint: true, openWorldHint: true },
     },
-    (input) => guarded(() => registerJob(context, input)),
+    async (input) => {
+      try {
+        return await registerJob(context, input);
+      } catch {
+        return failure('공고를 등록하지 못했습니다. search_jobs로 등록 여부를 확인해 주세요.');
+      }
+    },
+  );
+  server.registerTool(
+    'save_job_cover',
+    {
+      description:
+        '승인받은 공고 캡처(posting) 또는 실제 회사 이미지(company)를 저장합니다. 회사 이미지는 같은 회사의 다른 공고에도 표시됩니다. data에는 실제 JPEG, PNG, WebP 파일을 접두어 없이 base64로 넣습니다(최대 90만 자). sourceUrl은 출처 표시용 HTTPS 주소입니다. 교체할 때만 get_job의 cover.revision을 expectedRevision에 보냅니다. companyCover는 건너뜁니다.',
+      inputSchema: coverInput.extend({ jobId: id }),
+      annotations: edit,
+    },
+    async ({ jobId, ...cover }) => {
+      try {
+        const meta = await saveJobCover(store.db, jobId, cover);
+        publish('job.updated', { id: jobId });
+        return output({ jobId, cover: meta });
+      } catch (error) {
+        return failure(error instanceof CoverError ? error.message : '공고 이미지를 저장하지 못했습니다.');
+      }
+    },
   );
   server.registerTool(
     'save_resume',

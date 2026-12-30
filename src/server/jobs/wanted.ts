@@ -23,6 +23,8 @@ export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
 export interface WantedListing {
   sourceId: string;
+  /** 공개 목록에서 확인한 회사 이미지의 상대 경로. 내부 캐시에서만 사용한다. */
+  titlePhoto?: string;
   url: string;
   company: string;
   title: string;
@@ -77,6 +79,22 @@ function experienceText(job: Record<string, unknown>): string | null {
   return from === to ? `경력 ${from}년` : `경력 ${from}~${to}년`;
 }
 
+// 원티드가 반환한 경로에서도 숫자 회사 번호와 파일 이름만 남긴다. 외부 주소, 쿼리, 경로 이동은 허용하지 않는다.
+export const WANTED_IMAGE_ROOT = 'https://static.wanted.co.kr/images/company/';
+export function wantedPhotoPath(path: string): boolean {
+  return /^\d{1,16}\/[a-zA-Z0-9_-]{1,180}\.(?:jpe?g|png|webp)$/i.test(path);
+}
+
+function titlePhoto(job: Record<string, unknown>) {
+  const image = job.title_img as Record<string, unknown> | undefined;
+  const companyId = (job.company as Record<string, unknown> | undefined)?.id;
+  for (const raw of [image?.origin, image?.thumb]) {
+    if (typeof raw !== 'string' || !raw.startsWith(WANTED_IMAGE_ROOT)) continue;
+    const path = raw.slice(WANTED_IMAGE_ROOT.length);
+    if (wantedPhotoPath(path) && (companyId == null || path.split('/')[0] === String(companyId))) return path;
+  }
+}
+
 export function normalizeWantedJob(raw: unknown): WantedListing | null {
   if (!raw || typeof raw !== 'object') return null;
   const job = raw as Record<string, unknown>;
@@ -87,10 +105,12 @@ export function normalizeWantedJob(raw: unknown): WantedListing | null {
   const title = str(job.position);
   if (!title) return null;
   const company = str((job.company as Record<string, unknown> | undefined)?.name) || '회사 미상';
+  const photo = titlePhoto(job);
   const addr = job.address as Record<string, unknown> | undefined;
   const location = addr ? [str(addr.location), str(addr.district)].filter(Boolean).join(' ') : '';
   return {
     sourceId,
+    ...(photo ? { titlePhoto: photo } : {}),
     url: `${WANTED_ORIGIN}/wd/${sourceId}`,
     company,
     title,

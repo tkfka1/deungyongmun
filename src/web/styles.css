@@ -768,7 +768,7 @@
   display: flex;
   align-items: center;
   padding: clamp(1.8rem, 2.75vw, 4rem) var(--dym-page-x);
-  background: var(--dym-scene-night);
+  background: var(--dym-cover-base);
   color: var(--dym-poster-white);
 }
 .dym-job-art,
@@ -783,7 +783,56 @@
 }
 .dym-job-art {
   object-fit: cover;
-  object-position: 70% 50%;
+  object-position: center;
+}
+.dym-job-art[data-kind="posting"] {
+  object-position: center top;
+}
+.dym-job-initial {
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-start;
+  text-align: end;
+  overflow: hidden;
+  padding-inline-end: 0.15em;
+  font-size: 6rem;
+  letter-spacing: -0.04em;
+  font-weight: var(--hk-font-weight-bold);
+  line-height: 1.07;
+  background: var(--dym-cover-plain);
+  color: var(--dym-cover-initial);
+}
+.dym-job-feature .dym-job-initial {
+  align-items: center;
+  justify-content: center;
+  font-size: clamp(6rem, 17vw, 23rem);
+}
+.dym-job-feature .dym-job-art {
+  inset-inline-start: auto;
+  inline-size: 65%;
+}
+.dym-job-detail .dym-modal__hero:has(.dym-job-art) {
+  isolation: isolate;
+}
+.dym-job-detail .dym-modal__hero .dym-job-art {
+  z-index: -2;
+  inset-inline-start: auto;
+  inline-size: 56%;
+}
+.dym-job-detail .dym-modal__hero:has(.dym-job-art)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--dym-detail-floor), var(--dym-detail-shade);
+}
+.dym-job-detail .dym-modal__hero:has(.dym-job-art) :is(h2, .dym-job-detail__title) {
+  max-inline-size: 58%;
+}
+.dym-job-detail .dym-modal__hero:has(.dym-job-art) .dym-modal__close {
+  background: var(--dym-poster-button);
+  color: var(--dym-poster-white);
 }
 .dym-job-feature::after,
 .dym-job-poster::after {
@@ -1039,8 +1088,8 @@
   display: flex;
   align-items: flex-end;
   padding: var(--hk-space-4);
-  aspect-ratio: 2.06;
-  background: var(--dym-scene-night);
+  aspect-ratio: 1.78;
+  background: var(--dym-cover-base);
   color: var(--dym-poster-white);
 }
 .dym-job-poster::after {
@@ -1048,6 +1097,7 @@
 }
 .dym-job-poster__title {
   min-inline-size: 0;
+  text-shadow: var(--dym-poster-shadow);
 }
 .dym-job-poster__title > span,
 .dym-job-poster__title strong,
@@ -1198,14 +1248,29 @@
   .dym-job-feature {
     min-block-size: 21rem;
     align-items: flex-end;
-    padding-block: 6.25rem var(--hk-space-5);
+    padding-block: 9.25rem var(--hk-space-5);
   }
   .dym-job-feature::after {
+    block-size: 15rem;
     background: var(--dym-feature-small);
   }
   .dym-job-feature .dym-job-art {
-    object-position: 80% 50%;
-    block-size: 73%;
+    inline-size: 100%;
+    block-size: 15rem;
+  }
+  .dym-job-detail .dym-modal__hero:has(.dym-job-art) :is(h2, .dym-job-detail__title) {
+    max-inline-size: 100%;
+  }
+  .dym-job-detail .dym-modal__hero:has(.dym-job-art) {
+    padding-block-start: 7rem;
+  }
+  .dym-job-detail .dym-modal__hero:has(.dym-job-art)::before {
+    background: var(--dym-detail-small);
+    block-size: 10rem;
+  }
+  .dym-job-detail .dym-modal__hero .dym-job-art {
+    inline-size: 100%;
+    block-size: 10rem;
   }
   .dym-job-feature__body {
     inline-size: 100%;

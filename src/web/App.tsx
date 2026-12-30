@@ -201,6 +201,7 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
 
       {(route.page === 'jobs' || route.page === 'home') && (
         <JobsView
+          profileId={me.id}
           beforeLeave={beforeLeave}
           selectedId={route.page === 'jobs' ? route.sub : null}
           providers={ws.providers}
