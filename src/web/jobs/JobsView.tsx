@@ -10,6 +10,8 @@ import { toast, withHk } from '../ui/hk';
 import { Home, JobMenu, JobFeature, FitLabel, useInsights, APPLY_HINT, AnalysisRecord } from '../Home';
 import type { ProviderView } from '../aiApi';
 import { JobCoverArt } from './JobCoverArt';
+import { JobReviewPanel } from './JobReviewPanel';
+import { findJobsTask } from './muse';
 import { JobResume } from './JobResume';
 import type { DraftPreview } from '../../shared/preparation';
 import { ErrorBanner } from '../ui/parts';
@@ -69,6 +71,7 @@ function parseYears(raw: string): number | undefined {
 
 export function JobsView({ profileId, selectedId, onResume, beforeLeave, providers }: JobsViewProps) {
   const dialogs = useDialogs();
+  const [asking, setAsking] = useState(false);
   const [draftDirty, setDraftDirty] = useState(false);
   useEffect(() => {
     if (!draftDirty) return;
@@ -168,6 +171,7 @@ export function JobsView({ profileId, selectedId, onResume, beforeLeave, provide
   }, [filter, q, sort, listTick]);
 
   useEffect(() => {
+    setAsking(false);
     setEditDraft(null);
     setDetailError(null);
     if (!selectedId) {
@@ -716,15 +720,21 @@ export function JobsView({ profileId, selectedId, onResume, beforeLeave, provide
                     <Icon name="plus" small /> 지원
                   </button>
                 )}
+                {agentMode && (
+                  <button type="button" className="hk-btn dym-ask-muse" aria-expanded={asking} aria-controls="job-review" onClick={() => setAsking(!asking)}>
+                    <Icon name="message" small /> Muse에 묻기
+                  </button>
+                )}
                 <button
                   type="button"
-                  className="hk-btn"
+                  className="hk-btn dym-save-job"
                   aria-pressed={showing.status === 'saved'}
                   aria-label={showing.status === 'saved' ? '저장 해제' : '저장'}
                   disabled={busy !== null}
                   onClick={() => setStatus(showing.status === 'saved' ? 'new' : 'saved')}
                 >
-                  {showing.status === 'saved' && <Icon name="check" small />} {showing.status === 'saved' ? '저장 해제' : '저장'}
+                  <Icon name={showing.status === 'saved' ? 'check' : 'bookmark'} small />
+                  <span>{showing.status === 'saved' ? '저장 해제' : '저장'}</span>
                 </button>
                 <button
                   className="hk-btn hk-btn--icon hk-btn--ghost"
@@ -759,6 +769,7 @@ export function JobsView({ profileId, selectedId, onResume, beforeLeave, provide
                   <ErrorBanner message={detailError} onClose={() => setDetailError(null)} />
                 </div>
               )}
+              {agentMode && <JobReviewPanel key={`review:${showing.id}`} job={showing} profileId={profileId} info={insight} open={asking} />}
               <JobResume
                 key={showing.id}
                 job={showing}
@@ -1062,10 +1073,7 @@ export function JobsView({ profileId, selectedId, onResume, beforeLeave, provide
                 </a>
               )}
               {agentMode ? (
-                <AgentRequest
-                  label="Muse로 공고 찾기·등록"
-                  task="내가 제공하는 채용 링크, 캡처나 공고 본문을 정리해 줘. 검색 요청이면 search_wanted_jobs로 찾아 줘. search_jobs로 중복을 확인하고 회사, 직무, 업무, 지원 요건과 출처를 보여 줘. 내가 승인한 것만 register_job으로 본문과 함께 등록해 줘. 내가 제공한 공고 캡처를 전송할 수 있으면 저장 전에 확인하고 save_job_cover로 첨부해 줘."
-                />
+                <AgentRequest label="Muse로 공고 찾기·등록" task={findJobsTask} />
               ) : (
                 <button
                   className="hk-btn hk-btn--ghost"

@@ -70,6 +70,14 @@ export function migrateJobs(db: DatabaseSync): void {
       job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
       fingerprint TEXT NOT NULL, analysis TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS job_reviews (
+      job_id TEXT PRIMARY KEY NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+      revision TEXT NOT NULL,
+      question TEXT,
+      requested_at TEXT,
+      answer TEXT,
+      basis TEXT
+    );
     CREATE TABLE IF NOT EXISTS applications (
       id TEXT PRIMARY KEY,
       job_id TEXT REFERENCES jobs(id) ON DELETE SET NULL,

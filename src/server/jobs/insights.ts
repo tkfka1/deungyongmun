@@ -100,7 +100,16 @@ function portfolio(ctx: Pick<AppContext, 'store'>, repo: JobsRepo, now: Date) {
     }
   }
   const basis: JobInsight['basis'] = general ? 'resume' : 'portfolio';
-  return { basis, vocabulary, work, certs, months, empty: entries.length === 0, fingerprint: digest([months, entries]) };
+  return {
+    basis,
+    vocabulary,
+    work,
+    certs,
+    months,
+    empty: entries.length === 0,
+    fingerprint: digest([months, entries]),
+    reviewFacts: () => digest([graph.items.map(({ id, categoryId, name, detail, period }) => [id, categoryId, name, detail, period]), graph.links]),
+  };
 }
 
 type Portfolio = ReturnType<typeof portfolio>;
@@ -174,6 +183,7 @@ export function agentComparison(store: AppContext['store'], repo: JobsRepo, job:
   const revision = digest([job.id, key, row?.analysis]);
   return {
     revision,
+    reviewBasis: () => digest([job.id, key, job.url, job.location, p.reviewFacts()]),
     lines,
     saved: !!saved,
     match: () => compare(job, lines, p),

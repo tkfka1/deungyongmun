@@ -8,6 +8,9 @@ import { careerGraph, readCategories, readGraph, saveItem, saveMemo } from './ca
 import { checkItem, itemInput, normalize } from './career/input.js';
 import type { PublishEvent } from './context.js';
 import type { Store } from './db.js';
+import { registerCompanyTools } from './companyTools.js';
+import { registerSaraminTool } from './jobs/saramin.js';
+import { postingInput, registerScreenTool } from './jobs/screen.js';
 import { CoverError, coverInput, saveJobCover } from './jobs/covers.js';
 import type { JobsRepo } from './jobs/repo.js';
 import { fetchWantedListings, WANTED_MAX_PAGES, type FetchLike } from './jobs/wanted.js';
@@ -44,21 +47,6 @@ function guarded(work: () => ReturnType<typeof output>) {
     return failure('프로필 데이터를 처리하지 못했습니다. 변경 여부를 확인한 뒤 다시 시도해 주세요.');
   }
 }
-
-const postingInput = z.strictObject({
-  company: text(200),
-  title: text(300),
-  description: text(50000).optional(),
-  url: text(2000)
-    .refine((raw) => {
-      if (!URL.canParse(raw)) return false;
-      const url = new URL(raw);
-      return (url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password;
-    }, '로그인 정보가 없는 HTTP 또는 HTTPS 주소를 입력해 주세요.')
-    .optional(),
-  location: text(200).nullish(),
-  experience: text(200).nullish(),
-});
 
 async function registerJob(
   { store, jobs, publish, fetch: fetchFn }: Context,
@@ -240,6 +228,9 @@ export function registerAgentTools(server: McpServer, context: Context) {
       }
     },
   );
+  registerCompanyTools(server, context);
+  registerSaraminTool(server, context);
+  registerScreenTool(server, context);
   server.registerTool(
     'get_resume_format',
     {

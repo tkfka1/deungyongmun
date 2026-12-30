@@ -5,6 +5,7 @@ import type { JobInsight } from '../shared/job';
 import { aiApi, type ProviderView } from './aiApi';
 import { request } from './api';
 import { errorMessage, jobsApi, JobsApiError, type JobListItem } from './jobs/api';
+import { findJobsTask } from './jobs/muse';
 import { JobCoverArt } from './jobs/JobCoverArt';
 import { Row } from './ui/browse';
 import { FormDialog } from './ui/FormDialog';
@@ -540,6 +541,7 @@ export function JobMenu({
 }: Pick<Props, 'jobs' | 'insights' | 'providers'> & { collect: () => void; refresh: () => void }) {
   const [selection, setSelection] = useState<JobListItem[]>([]);
   const menu = useRef<HTMLDivElement>(null);
+  const [finding, setFinding] = useState(false);
   const comparable = jobs.filter((j) => insights.data?.get(j.id)?.score != null);
   const fresh = comparable.filter((j) => insights.data?.get(j.id)?.source !== (agentMode ? 'agent' : 'ai'));
   const batch = fresh.length ? fresh : comparable;
@@ -563,6 +565,11 @@ export function JobMenu({
         <Icon name="more" />
       </button>
       <div id="job-operations" popover="auto" role="menu" aria-label="공고 관리" className="hk-menu">
+        {agentMode && (
+          <button type="button" role="menuitem" className="hk-menu__item" onClick={() => setFinding(true)}>
+            <Icon name="search" small /> Muse로 공고 찾기
+          </button>
+        )}
         <button type="button" role="menuitem" className="hk-menu__item" onClick={collect}>
           <Icon name="download" small />
           원티드에서 가져오기
@@ -580,6 +587,7 @@ export function JobMenu({
           </button>
         )}
       </div>
+      {finding && <AgentDialog title="Muse로 공고 찾기" task={findJobsTask} close={() => setFinding(false)} />}
       <AnalysisDialog selection={selection} insights={insights} providers={providers} close={() => setSelection([])} />
     </div>
   );

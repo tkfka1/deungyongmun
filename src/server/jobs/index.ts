@@ -11,6 +11,7 @@ import { cleanCareerGraph } from '../preparation/clean.js';
 import { savedProfile, starterResume } from '../onboarding/index.js';
 import { emptyResume } from '../profile/importer.js';
 import { CoverError, insertWithCover, registerCovers } from './covers.js';
+import { registerReviewRoutes } from './reviews.js';
 import { registerApplicationVersions } from './applicationVersions.js';
 import { agentComparison, registerInsights } from './insights.js';
 import { reviewRequirements } from './requirements.js';
@@ -226,6 +227,7 @@ export function createJobsModule(opts: JobsModuleOptions = {}): FeatureModule {
       // ---- 공고 ----
       registerInsights(app, ctx, repo, now);
       registerCovers(app, ctx);
+      registerReviewRoutes(app, ctx.store, repo, now);
 
       app.get('/', (c) => {
         const status = c.req.query('status') || null;

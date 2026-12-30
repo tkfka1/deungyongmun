@@ -1,6 +1,6 @@
 // 공고·지원 공고 화면이 쓰는 API. 401이면 로그인으로 보낸다.
 import type { CareerRecommendation, CareerResumeSelection } from '../../shared/career.js';
-import type { ApplicationStatus, JobCover, JobInsight, JobPosting, RequirementReview } from '../../shared/job.js';
+import type { ApplicationStatus, JobCover, JobInsight, JobPosting, JobReview, RequirementReview } from '../../shared/job.js';
 import type { ResumeSummary } from '../api';
 
 export { APPLICATION_STATUSES, type ApplicationStatus } from '../../shared/job.js';
@@ -128,6 +128,10 @@ export function coverUrl(id: string, revision: string, size: 'thumb' | 'wide' | 
 }
 
 export const jobsApi = {
+  review: (profileId: string, id: string, signal: AbortSignal) =>
+    request<JobReview>(`/api/jobs/${enc(id)}/review`, { headers: profileHeaders(profileId), signal }),
+  requestReview: (profileId: string, id: string, revision: string | null, question: string | null) =>
+    request<JobReview>(`/api/jobs/${enc(id)}/review`, { method: 'PUT', headers: profileHeaders(profileId), body: JSON.stringify({ revision, question }) }),
   saveCover: (profileId: string, id: string, image: JobCoverInput, expectedRevision?: string) =>
     request<JobCover>(`/api/jobs/${enc(id)}/cover`, {
       method: 'PUT',

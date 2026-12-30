@@ -16,7 +16,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { McpError } from '@modelcontextprotocol/sdk/types.js';
 import { generateWebhookSecret, nodeTransport, pollRequest, verifyGrokWebhook, verifyStandardWebhook } from 'hkaimcp';
 import type { CareerGraph } from '../shared/career.js';
-import type { JobInsight, RequirementReview } from '../shared/job.js';
+import type { JobInsight, JobReview, RequirementReview } from '../shared/job.js';
 import { MUSE_REQUEST } from '../shared/integrations.js';
 import { z } from 'zod';
 import { portfolioRevision } from './agentTools.js';
@@ -211,11 +211,22 @@ describe('MCP connections and notifications', () => {
     assert.equal((await app.call('POST', '/api/mcp/keys', { name: '잘못된 권한', write: 'true' })).status, 400);
     const allowed = (await reader.client.listTools()).tools.map(({ name }) => name);
     const editable = (await writer.client.listTools()).tools.map(({ name }) => name);
-    for (const read of ['get_workspace', 'get_resume_format', 'search_jobs', 'search_wanted_jobs', 'analyze_job']) assert.ok(allowed.includes(read), read);
+    for (const read of [
+      'get_workspace',
+      'get_resume_format',
+      'search_jobs',
+      'search_wanted_jobs',
+      'search_company_jobs',
+      'screen_job',
+      'list_job_review_requests',
+      'analyze_job',
+    ])
+      assert.ok(allowed.includes(read), read);
     for (const change of [
       'register_job',
       'save_job_cover',
       'save_job_analysis',
+      'save_job_review',
       'save_resume',
       'save_portfolio_item',
       'add_career_memo',
@@ -256,6 +267,89 @@ describe('MCP connections and notifications', () => {
     await second.client.close();
     assert.equal((await app.call('DELETE', `/api/profiles/${other.id}`, {})).status, 204);
     assert.equal((await app.call('POST', '/mcp', {}, { Authorization: `Bearer ${second.key}` })).status, 401);
+  });
+
+  test('검토 대기는 프로필에만 남고 권한과 현재 공고에 맞는 의견만 저장한다', async (t) => {
+    const hooks = await receiver();
+    const app = await start(hooks);
+    const { client } = await keyClient(app, '검토 편집', true);
+    const { client: reader } = await keyClient(app, '검토 조회');
+    t.after(async () => {
+      await reader.close();
+      await client.close();
+      await app.close();
+      await hooks.close();
+    });
+    const run = async (name: string, args: Record<string, unknown> = {}, write = false) => {
+      const reply = await (write ? client : reader).callTool({ name, arguments: args });
+      assert.ok(!reply.isError, text(reply).slice(0, 180));
+      return json(reply);
+    };
+    const { id: jobId } = await run('register_job', { company: '예시', title: '테스트 엔지니어', description: '필수 요건\nKubernetes 배포 경험' }, true);
+    const path = `/api/jobs/${jobId}/review`;
+    const view = async () => (await (await app.call('GET', path)).json()) as JobReview;
+    assert.deepEqual(await view(), { pending: null, answer: null, revision: null });
+    const ask = { question: '필수 경력이 부족하지 않을까?', revision: null };
+    assert.equal((await app.call('PUT', path, { ...ask, question: ' ' })).status, 400);
+    assert.equal((await app.call('PUT', path, ask, { 'X-Dym-Profile': 'wrong' })).status, 409);
+    assert.equal((await app.call('PUT', path, ask)).status, 200);
+    const initial = await view();
+    assert.equal(initial.pending?.question, ask.question);
+    assert.equal((await app.call('PUT', path, ask)).status, 409);
+    const queue = await run('list_job_review_requests');
+    assert.deepEqual(
+      queue.map((r: { jobId: string }) => r.jobId),
+      [jobId],
+    );
+    assert.deepEqual(await run('list_job_review_requests'), queue);
+    const data = await run('analyze_job', { jobId });
+    assert.equal(data.reviewRequest.question, ask.question);
+    const answer = {
+      jobId,
+      reviewRevision: data.reviewRevision,
+      decision: 'check',
+      reason: '배포 경험이 있습니다.',
+      concern: '근무 기간을 확인해야 합니다.',
+      nextStep: '담당한 서비스 범위를 적으세요.',
+    };
+    const save = (args = answer, connection = client) => connection.callTool({ name: 'save_job_review', arguments: args });
+    assert.equal((await save(answer, reader)).isError, true);
+    assert.equal((await save({ ...answer, reason: '' })).isError, true);
+    assert.equal((await app.call('PUT', path, { question: null, revision: initial.revision })).status, 200);
+    assert.equal((await save()).isError, true);
+    const canceled = await view();
+    assert.equal(canceled.pending, null);
+    await app.call('PUT', path, { ...ask, revision: canceled.revision });
+    const update = await run('analyze_job', { jobId });
+    const accepted = { ...answer, reviewRevision: update.reviewRevision };
+    assert.ok(!(await save(accepted)).isError);
+    assert.equal((await save(accepted)).isError, true);
+    const done = await view();
+    assert.equal(done.pending, null);
+    assert.equal(done.answer?.outdated, false);
+    assert.equal(done.answer?.concern, answer.concern);
+    assert.deepEqual(await run('list_job_review_requests'), []);
+    assert.deepEqual(await run('list_applications'), []);
+    assert.equal((await run('analyze_job', { jobId })).source, 'local');
+    const prior = await run('analyze_job', { jobId });
+    await run('save_portfolio_item', { categoryId: 'projects', name: '배포 작업 개선', detail: 'Kubernetes 배포 경험' }, true);
+    assert.equal((await view()).answer?.outdated, true);
+    assert.equal((await save({ ...answer, reviewRevision: prior.reviewRevision })).isError, true);
+    await app.call('PUT', path, { ...ask, revision: done.revision });
+    const other = (await (await app.call('POST', '/api/profiles/default/copy', { name: '복사본' })).json()) as { id: string };
+    await app.call('POST', `/api/profiles/${other.id}/select`, {});
+    assert.equal((await view()).pending, null);
+    assert.equal((await view()).answer?.reason, answer.reason);
+    assert.equal((await run('list_job_review_requests')).length, 1);
+    await app.call('POST', '/api/profiles/default/select', {});
+    await app.call('DELETE', `/api/jobs/${jobId}`);
+    for (const extra of [{ description: '배포 자동화 경험\n마감일 2020-01-01' }, { url: 'https://www.wanted.co.kr/wd/123' }]) {
+      const otherJob = await run('register_job', { company: '테스트', title: '엔지니어', ...extra }, true);
+      const fresh = await run('analyze_job', { jobId: otherJob.id });
+      assert.equal((await save({ ...answer, jobId: otherJob.id, reviewRevision: fresh.reviewRevision, decision: 'recommend' })).isError, true);
+    }
+    assert.equal((await app.call('GET', path)).status, 404);
+    assert.deepEqual(await run('list_job_review_requests'), []);
   });
 
   test('an agent can classify a posting and attach a long formatted resume through MCP without a model provider', async (t) => {

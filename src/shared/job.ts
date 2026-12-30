@@ -80,3 +80,17 @@ export function jobResume<T extends { id: string; documentType: string }>(docume
     documents.find(({ documentType }) => documentType === defaultType || /(?:이력서|\br[eé]sum[eé]|\bCV)$/iu.test(documentType.trim()))
   );
 }
+
+/** 공고 검토는 일치율 계산과 분리한다. 새 질문을 취소해도 이전 답변은 남는다. */
+export interface JobReview {
+  revision: string | null;
+  pending: { question: string; requestedAt: string } | null;
+  answer: {
+    decision: 'recommend' | 'check' | 'pass';
+    reason: string;
+    concern: string;
+    nextStep: string;
+    reviewedAt: string;
+    outdated: boolean;
+  } | null;
+}

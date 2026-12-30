@@ -114,3 +114,88 @@
     display: none;
   }
 }
+
+.dym-job-detail .dym-ask-muse[aria-expanded="true"] {
+  color: var(--dym-gold);
+  background: var(--dym-ink-3);
+}
+.dym-review-panel:not([hidden]) {
+  display: grid;
+  gap: var(--hk-space-3);
+  padding-block-end: var(--hk-space-4);
+  border-block-end: 1px solid var(--dym-ink-3);
+  overflow-wrap: anywhere;
+}
+.dym-review-panel summary {
+  cursor: pointer;
+  font: var(--hk-text-ui);
+  color: var(--dym-text-muted);
+}
+.dym-review-panel .dym-review-answer summary {
+  color: var(--dym-gold);
+  font-weight: var(--hk-font-weight-bold);
+}
+.dym-review-answer time {
+  color: var(--dym-text-muted);
+  font-weight: var(--hk-font-weight-medium);
+  margin-inline-start: var(--hk-space-3);
+}
+.dym-review-panel .hk-textarea {
+  inline-size: 100%;
+  resize: vertical;
+  min-block-size: 4.5rem;
+}
+.dym-review-panel details .hk-textarea,
+.dym-review-panel p {
+  margin-block: var(--hk-space-2) 0;
+}
+.dym-review-answer p {
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+.dym-review-answer strong {
+  margin-inline-end: var(--hk-space-2);
+}
+.dym-review-panel .hk-cluster {
+  gap: var(--hk-space-2);
+}
+.dym-review-pending span {
+  flex: 1;
+  min-inline-size: 8rem;
+}
+.dym-review-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-block-end: calc(-1 * var(--hk-space-2));
+}
+.dym-review-heading .hk-label {
+  color: var(--dym-text);
+}
+.dym-review-schedule {
+  margin-block-start: var(--hk-space-3);
+}
+.dym-review-panel summary {
+  inline-size: fit-content;
+  padding-block: var(--hk-space-1);
+}
+.dym-review-panel summary:hover {
+  color: var(--dym-text);
+}
+@media (max-width: 31rem) {
+  .dym-job-detail .dym-job-detail__actions .hk-btn {
+    min-block-size: 2.75rem;
+    padding-inline: var(--hk-space-2);
+  }
+  .dym-job-detail .dym-save-job {
+    inline-size: 2.75rem;
+  }
+  .dym-job-detail .dym-save-job span,
+  .dym-job-detail .dym-ask-muse .hk-icon {
+    display: none;
+  }
+  .dym-review-panel .hk-btn {
+    min-block-size: 2.75rem;
+    padding-inline: var(--hk-space-2);
+  }
+}

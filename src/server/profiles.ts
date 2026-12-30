@@ -301,6 +301,10 @@ export class ProfileHub {
         sourceStore.db.prepare('VACUUM INTO ?').run(targetPath);
         const snapshot = new DatabaseSync(targetPath);
         try {
+          // 검토 이력은 복사하되 대기 중인 요청까지 새 프로필에서 다시 처리하지 않는다.
+          if (snapshot.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='job_reviews'").get()) {
+            snapshot.exec('UPDATE job_reviews SET question=NULL, requested_at=NULL, revision=lower(hex(randomblob(16)))');
+          }
           // 기본 DB에는 모든 프로필의 연결 정보가 있다. hkaimcp 표와 이전 버전의 표를 모두 제외한다.
           snapshot.exec(`
             PRAGMA secure_delete = ON;

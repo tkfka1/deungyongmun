@@ -62,16 +62,20 @@ test('읽기 연결과 편집 연결의 도구 목록, 권한 힌트와 입력 �
   const reader = await setup(t, false);
   const editor = await setup(t);
   const tools = (await reader.client.listTools()).tools;
-  assert.deepEqual(tools.map(({ name }) => name).sort(), ['get_resume_format', 'search_jobs', 'search_wanted_jobs']);
+  const external = ['search_company_jobs', 'search_wanted_jobs', ...(process.env.DYM_SARAMIN_ACCESS_KEY?.trim() ? ['search_saramin_jobs'] : [])].sort();
+  assert.deepEqual(tools.map(({ name }) => name).sort(), ['get_resume_format', 'screen_job', 'search_jobs', ...external].sort());
   assert.ok(tools.every((tool) => tool.annotations?.readOnlyHint && !tool.annotations.destructiveHint));
   assert.deepEqual(
-    tools.filter((tool) => tool.annotations?.openWorldHint).map(({ name }) => name),
-    ['search_wanted_jobs'],
+    tools
+      .filter((tool) => tool.annotations?.openWorldHint)
+      .map(({ name }) => name)
+      .sort(),
+    external,
   );
   await reader.call('register_job', posting, true);
   assert.equal(reader.jobs.all().length, 0);
   const available = (await editor.client.listTools()).tools;
-  assert.equal(available.length, 10);
+  assert.equal(available.length, tools.length + 7);
   assert.ok(available.every((tool) => tool.inputSchema.additionalProperties === false));
   assert.deepEqual(
     available
@@ -85,7 +89,7 @@ test('읽기 연결과 편집 연결의 도구 목록, 권한 힌트와 입력 �
   assert.equal(editor.jobs.all().length, 0);
 });
 
-test('외부 검색은 원티드 고정 주소만 사용하고 URL을 등록할 때는 요청을 보내지 않는다', async (t) => {
+test('원티드 검색은 고정 주소만 사용하고 URL을 등록할 때는 요청을 보내지 않는다', async (t) => {
   const urls: string[] = [];
   const { call, jobs, events } = await setup(t, true, async (url, init) => {
     urls.push(url);
