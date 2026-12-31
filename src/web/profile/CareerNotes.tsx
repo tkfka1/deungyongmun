@@ -1,3 +1,4 @@
+import { request } from '../api';
 import { agentMode } from '../agentMode';
 import { AgentRequest } from '../AgentRequest';
 import { useEffect, useState } from 'react';
@@ -12,26 +13,16 @@ import { go, href } from '../ui/route';
 import { CareerProfile } from './CareerProfile';
 import './portfolio.css';
 
-async function request<T>(path = '', body?: unknown): Promise<T> {
-  const response = await fetch(
-    `/api/career${path}`,
-    body === undefined
-      ? undefined
-      : {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        },
-  );
-  if (response.status === 401) window.location.href = '/login';
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error ?? '요청을 처리하지 못했습니다.');
-  return data as T;
+function career<T>(profileId: string, path = '', body?: unknown) {
+  return request<T>(`/api/career${path}`, {
+    headers: { 'X-Dym-Profile': profileId },
+    ...(body !== undefined && { method: 'POST', body: JSON.stringify(body) }),
+  });
 }
 
 type Edit = { type: 'category'; id: string; name: string } | { type: 'item'; id?: string; categoryId?: string };
 
-export function CareerNotes() {
+export function CareerNotes({ profileId, museStart }: { profileId: string; museStart: boolean }) {
   const [text, setText] = useState('');
   const [draft, setDraft] = useState<CareerDraft | null>(null);
   const [graph, setGraph] = useState<CareerGraph | null>(null);
@@ -50,7 +41,7 @@ export function CareerNotes() {
   async function saveItem(payload: CareerItemPayload) {
     if (edit?.type !== 'item') return;
     const path = edit.id ? `/items/${encodeURIComponent(edit.id)}` : '/items';
-    const updated = await request<CareerGraph>(path, payload);
+    const updated = await career<CareerGraph>(profileId, path, payload);
     setGraph(updated);
     setEdit(null);
     setNotice(edit.id ? '경력 기록을 수정했습니다.' : '경력 기록을 추가했습니다.');
@@ -66,7 +57,7 @@ export function CareerNotes() {
     setEditing(true);
     setEditError(null);
     try {
-      const updated = await request<CareerGraph>('/categories', { id: edit.id || undefined, name: edit.name });
+      const updated = await career<CareerGraph>(profileId, '/categories', { id: edit.id || undefined, name: edit.name });
       setGraph(updated);
       setEdit(null);
       setNotice('분류를 저장했습니다.');
@@ -78,10 +69,31 @@ export function CareerNotes() {
   }
 
   useEffect(() => {
-    void request<CareerGraph>()
+    void career<CareerGraph>(profileId)
       .then(setGraph)
       .catch((err: Error) => setError(err.message));
-  }, []);
+  }, [profileId]);
+
+  const awaitingFirstRecord = museStart && graph?.items.length === 0;
+  useEffect(() => {
+    if (!awaitingFirstRecord || edit || busy) return;
+    let active = true;
+    const refresh = () => {
+      void career<CareerGraph>(profileId).then(
+        (latest) => {
+          if (active) setGraph(latest);
+        },
+        (err: Error) => {
+          if (active) setError(err.message);
+        },
+      );
+    };
+    window.addEventListener('focus', refresh);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', refresh);
+    };
+  }, [awaitingFirstRecord, profileId, edit, busy]);
 
   async function run(action: NonNullable<typeof busy>, work: () => Promise<void>) {
     setBusy(action);
@@ -101,7 +113,7 @@ export function CareerNotes() {
       <header className="dym-portfolio-head">
         <div>
           <h1>포트폴리오</h1>
-          <CareerProfile duration={duration} />
+          <CareerProfile profileId={profileId} duration={duration} />
         </div>
         <div className="hk-cluster">
           <a className="hk-btn hk-btn--ghost hk-btn--sm" href={href('resume', 'list')}>
@@ -114,7 +126,7 @@ export function CareerNotes() {
               disabled={busy !== null}
               onClick={() =>
                 void run('resume', async () => {
-                  const resume = await request<{ id: string }>('/resume', {});
+                  const resume = await career<{ id: string }>(profileId, '/resume', {});
                   go('resume', `edit/${resume.id}`);
                 })
               }
@@ -140,7 +152,7 @@ export function CareerNotes() {
             disabled={busy !== null}
             onClick={() =>
               void run('save', async () => {
-                setGraph(await request<CareerGraph>());
+                setGraph(await career<CareerGraph>(profileId));
                 setNotice('최신 기록을 불러왔습니다.');
               })
             }
@@ -153,7 +165,7 @@ export function CareerNotes() {
           className="hk-panel dym-career-panel dym-career-capture"
           onSubmit={(e) => {
             e.preventDefault();
-            void run('organize', async () => setDraft(await request<CareerDraft>('/organize', { text })));
+            void run('organize', async () => setDraft(await career<CareerDraft>(profileId, '/organize', { text })));
           }}
         >
           <label className="hk-label" htmlFor="career-memo">
@@ -281,7 +293,7 @@ export function CareerNotes() {
             disabled={busy !== null || draft.items.some((i) => !i.name.trim())}
             onClick={() =>
               void run('save', async () => {
-                setGraph(await request<CareerGraph>('/memos', { text, draft }));
+                setGraph(await career<CareerGraph>(profileId, '/memos', { text, draft }));
                 setDraft(null);
                 setText('');
                 setNotice('경력 기록에 저장했습니다.');
@@ -293,15 +305,44 @@ export function CareerNotes() {
         </section>
       )}
       {!graph && !error && <p className="hk-text-muted">기록을 불러오고 있습니다.</p>}
-      {graph && (
-        <CareerRecords
-          graph={graph}
-          today={today}
-          busy={busy !== null}
-          onAdd={(categoryId) => openEdit({ type: 'item', categoryId })}
-          onManage={() => openEdit({ type: 'category', id: '', name: '' })}
-          onEdit={(item) => openEdit({ type: 'item', id: item.id })}
-        />
+      {awaitingFirstRecord ? (
+        <section className="dym-first-record" aria-label="저장한 기록">
+          <div className="dym-portfolio-group">
+            <h2>첫 기록 추가</h2>
+            <button
+              className="hk-btn hk-btn--sm hk-btn--ghost"
+              type="button"
+              disabled={busy !== null}
+              onClick={() => openEdit({ type: 'category', id: '', name: '' })}
+            >
+              <Icon name="settings" small /> 분류 관리
+            </button>
+          </div>
+          <div className="hk-cluster">
+            {categories.map((category) => (
+              <button
+                type="button"
+                key={category.id}
+                className="hk-btn"
+                disabled={busy !== null}
+                onClick={() => openEdit({ type: 'item', categoryId: category.id })}
+              >
+                <Icon name="plus" small /> {category.name}
+              </button>
+            ))}
+          </div>
+        </section>
+      ) : (
+        graph && (
+          <CareerRecords
+            graph={graph}
+            today={today}
+            busy={busy !== null}
+            onAdd={(categoryId) => openEdit({ type: 'item', categoryId })}
+            onManage={() => openEdit({ type: 'category', id: '', name: '' })}
+            onEdit={(item) => openEdit({ type: 'item', id: item.id })}
+          />
+        )
       )}
       {edit?.type === 'item' && graph && (
         <CareerItemDialog

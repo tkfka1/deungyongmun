@@ -28,7 +28,7 @@ export function FitLabel({ info, compact = false }: { info: JobInsight; compact?
   );
 }
 
-export function useInsights(tick: number) {
+export function useInsights(profileId: string, tick: number) {
   const [data, setData] = useState<Map<string, JobInsight>>();
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
@@ -41,7 +41,7 @@ export function useInsights(tick: number) {
     completed.current.clear();
     setError('');
     setLoading(true);
-    request<JobInsight[]>('/api/jobs/insights', { signal: ctrl.signal })
+    request<JobInsight[]>('/api/jobs/insights', { headers: { 'X-Dym-Profile': profileId }, signal: ctrl.signal })
       .then((rows) => {
         if (!ctrl.signal.aborted) {
           const next = new Map(rows.map((item) => [item.jobId, item]));
@@ -59,7 +59,7 @@ export function useInsights(tick: number) {
         if (!ctrl.signal.aborted) setLoading(false);
       });
     return () => ctrl.abort();
-  }, [tick, retry]);
+  }, [profileId, tick, retry]);
   return {
     data,
     error,

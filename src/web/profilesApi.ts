@@ -11,6 +11,7 @@ export interface Profile {
 }
 
 export interface ProfilesState {
+  museSetup?: 'pending' | 'seen';
   profiles: Profile[];
   current: string | null;
   colors: ProfileColor[];

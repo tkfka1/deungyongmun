@@ -1488,3 +1488,105 @@
     grid-row: 1;
   }
 }
+
+/* 프로필을 새로 만든 직후의 Muse 연결 */
+.dym-muse-setup {
+  min-block-size: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--dym-hero-glow), var(--dym-ink-0);
+  padding-inline: var(--dym-page-x);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.dym-muse-setup__bar,
+.dym-muse-setup__identity,
+.dym-muse-setup__actions,
+.dym-muse-setup__scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--hk-space-3);
+}
+.dym-muse-setup__bar {
+  min-block-size: var(--dym-topbar-h);
+  justify-content: space-between;
+}
+.dym-muse-setup__body {
+  inline-size: min(100%, 34rem);
+  margin: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--hk-space-4);
+  padding-block: var(--hk-space-6) calc(var(--dym-topbar-h) + var(--hk-space-6));
+  line-height: 1.6;
+}
+.dym-muse-setup :is(h1, p) {
+  margin: 0;
+}
+.dym-muse-setup h1 {
+  font-size: clamp(2rem, 5vw, 2.75rem);
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+}
+.dym-muse-setup__identity {
+  margin-block-end: var(--hk-space-2);
+  padding-block-end: var(--hk-space-5);
+  border-block-end: 1px solid var(--hk-color-border-default);
+  font: var(--hk-text-ui);
+  color: var(--dym-text-muted);
+}
+.dym-muse-setup__identity strong {
+  color: var(--dym-text);
+  font-size: 1rem;
+}
+.dym-muse-setup__identity .dym-face-sm {
+  font-size: 1.25rem;
+}
+.dym-muse-setup__identity .dym-face--gold {
+  color: var(--dym-ink-0);
+}
+.dym-muse-setup__scope {
+  gap: var(--hk-space-1);
+  color: var(--hk-color-success-fg);
+  margin-inline-start: auto;
+}
+.dym-muse-setup .hk-textarea {
+  min-block-size: 10rem;
+  line-height: 1.6;
+}
+.dym-muse-setup .hk-btn {
+  min-block-size: 2.75rem;
+}
+.dym-muse-setup__actions {
+  margin-block-start: var(--hk-space-3);
+}
+.dym-muse-setup__actions .hk-btn--ghost {
+  margin-inline-start: auto;
+  color: var(--dym-text-muted);
+}
+@media (max-width: 30rem) {
+  .dym-muse-setup__body {
+    padding-block-end: var(--hk-space-6);
+  }
+  .dym-muse-setup__actions {
+    gap: var(--hk-space-2);
+  }
+  .dym-muse-setup__actions .hk-btn {
+    flex: auto;
+  }
+  .dym-muse-setup__actions .hk-btn--ghost {
+    flex-basis: 100%;
+  }
+}
+.dym-muse-setup .dym-connection-copy > input {
+  min-block-size: 2.75rem;
+  block-size: 2.75rem;
+  font: var(--hk-text-ui);
+}
+@media (max-width: 23rem) {
+  .dym-muse-setup .dym-connection-copy:not(.dym-connection-copy--multiline) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

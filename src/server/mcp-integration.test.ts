@@ -164,6 +164,13 @@ async function keyClient(app: Awaited<ReturnType<typeof start>>, name = 'agent',
   return { client: await connect(app, name, result.key), ...result };
 }
 
+async function oauthGrants(app: Awaited<ReturnType<typeof start>>) {
+  const response = await app.call('GET', '/api/mcp/oauth');
+  assert.equal(response.status, 200);
+  const { grants } = (await response.json()) as { grants: { id: string; name: string; write: boolean; muse?: true; lastPoll: string | null }[] };
+  return grants;
+}
+
 const text = (result: unknown) => (result as { content: { text: string }[] }).content[0]?.text ?? '';
 const json = (result: unknown) => JSON.parse(text(result));
 
@@ -186,7 +193,7 @@ describe('MCP connections and notifications', () => {
     const legacy = (await (await app.call('POST', '/api/mcp/key', {})).json()) as { key: string };
     for (const token of [key, legacy.key]) {
       const client = await connect(app, 'old', token);
-      assert.deepEqual(json(await client.callTool({ name: 'get_workspace' })), { profile: '나', write: false });
+      assert.deepEqual(json(await client.callTool({ name: 'get_workspace' })), { profileId: 'default', profile: '나', write: false });
       assert.ok(!(await client.listTools()).tools.some((tool) => tool.name === 'save_resume'));
       await client.close();
     }
@@ -250,8 +257,8 @@ describe('MCP connections and notifications', () => {
     assert.equal((await app.call('DELETE', '/api/jobs/example/cover', undefined, stale)).status, 409);
     assert.deepEqual(await (await app.call('GET', '/api/mcp/keys')).json(), []);
     const second = await keyClient(app, 'Muse 편집', true);
-    assert.deepEqual(json(await second.client.callTool({ name: 'get_workspace' })), { profile: '다른 프로필', write: true });
-    assert.deepEqual(json(await writer.client.callTool({ name: 'get_workspace' })), { profile: '나', write: true });
+    assert.deepEqual(json(await second.client.callTool({ name: 'get_workspace' })), { profileId: other.id, profile: '다른 프로필', write: true });
+    assert.deepEqual(json(await writer.client.callTool({ name: 'get_workspace' })), { profileId: 'default', profile: '나', write: true });
     const inserted = await writer.client.callTool({ name: 'register_job', arguments: posting });
     assert.ok(!inserted.isError, text(inserted));
     await app.deliver();
@@ -666,7 +673,7 @@ describe('MCP connections and notifications', () => {
     }
   });
 
-  test('OAuth: the SDK client discovers, registers, and the owner approves a profile on the consent page', async () => {
+  test('OAuth: a registered SDK client named Muse can obtain owner approval but has no Muse marker', async () => {
     const hooks = await receiver();
     const app = await start(hooks, { withOAuth: true });
     try {
@@ -675,7 +682,7 @@ describe('MCP connections and notifications', () => {
       const provider: OAuthClientProvider = {
         redirectUrl: callback,
         clientMetadata: {
-          client_name: '테스트 연결',
+          client_name: 'Muse',
           redirect_uris: [callback],
           grant_types: ['authorization_code', 'refresh_token'],
           response_types: ['code'],
@@ -703,7 +710,8 @@ describe('MCP connections and notifications', () => {
         assert.doesNotMatch(await (await fetch(`${app.base}/login?${new URLSearchParams({ next })}`)).text(), /name="next"/, next);
       const page = await app.call('GET', consentPath);
       const html = await page.text();
-      assert.match(html, /테스트 연결/);
+      assert.match(html, /<dd>Muse<\/dd>/);
+      assert.ok(!html.includes(MUSE_REQUEST));
       assert.doesNotMatch(html, /name="write"/);
       assert.doesNotMatch(page.headers.get('content-security-policy') ?? '', /form-action/);
       const nonce = /name="nonce" value="([^"]+)"/.exec(html)?.[1] ?? '';
@@ -721,7 +729,7 @@ describe('MCP connections and notifications', () => {
         'content-type': 'application/x-www-form-urlencoded',
       });
       assert.equal(escalated.status, 400, 'legacy read-only requests cannot approve a write scope');
-      const approved = await app.call('POST', '/oauth/consent', new URLSearchParams({ request, nonce, decision: 'allow' }).toString(), {
+      const approved = await app.call('POST', '/oauth/consent', new URLSearchParams({ request, nonce, decision: 'allow', platform: 'muse' }).toString(), {
         'content-type': 'application/x-www-form-urlencoded',
       });
       assert.equal(approved.status, 303);
@@ -732,14 +740,16 @@ describe('MCP connections and notifications', () => {
       const client = new Client({ name: 'oauth', version: '1' });
       await client.connect(new StreamableHTTPClientTransport(new URL(`${app.base}/mcp`), { authProvider: provider }));
       assert.ok((await client.listTools()).tools.some((t) => t.name === 'list_resumes'));
-      assert.deepEqual(json(await client.callTool({ name: 'get_workspace' })), { profile: '나', write: false });
+      assert.deepEqual(json(await client.callTool({ name: 'get_workspace' })), { profileId: 'default', profile: '나', write: false });
       assert.ok(!(await client.listTools()).tools.some((t) => t.name === 'register_job'));
       await client.close();
 
-      const grants = (await (await app.call('GET', '/api/mcp/oauth')).json()) as { grants: { id: string; name: string; write: boolean }[] };
-      assert.equal(grants.grants[0]?.name, '테스트 연결');
-      assert.equal(grants.grants[0]?.write, false);
-      assert.equal((await app.call('DELETE', `/api/mcp/oauth/${grants.grants[0]?.id}`)).status, 204);
+      const [grant] = await oauthGrants(app);
+      assert.equal(grant.name, 'Muse');
+      assert.equal(grant.write, false);
+      assert.ok(!Object.hasOwn(grant, 'muse'), 'a client name or consent form field cannot identify the platform');
+      assert.equal((await app.call('DELETE', `/api/mcp/oauth/${grant.id}`)).status, 204);
+      assert.deepEqual(await oauthGrants(app), []);
       const denied = await fetch(`${app.base}/mcp`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${(state.tokens as { access_token: string }).access_token}`, 'content-type': 'application/json' },
@@ -811,19 +821,22 @@ describe('Meta Muse', () => {
         'content-type': 'application/x-www-form-urlencoded',
       });
       assert.equal(approved.status, 303);
+      assert.deepEqual(await oauthGrants(app), [], 'approval alone does not complete the connection');
       const code = new URL(approved.headers.get('location') ?? '').searchParams.get('code') ?? '';
       assert.equal(await auth(provider, { serverUrl: `${app.base}/mcp`, authorizationCode: code }), 'AUTHORIZED');
 
-      const grants = async () => ((await (await app.call('GET', '/api/mcp/oauth')).json()) as { grants: { lastPoll: string | null; write: boolean }[] }).grants;
-      assert.equal((await grants())[0]?.lastPoll, null);
-      assert.equal((await grants())[0]?.write, true);
+      const [original] = await oauthGrants(app);
+      assert.equal(original.lastPoll, null);
+      assert.equal(original.write, true);
+      assert.equal(original.muse, true);
+      const originalHeaders = { Authorization: `Bearer ${(state.tokens as { access_token: string }).access_token}` };
       const client = new Client({ name: 'muse', version: '1' });
       await client.connect(new StreamableHTTPClientTransport(new URL(`${app.base}/mcp`), { authProvider: provider }));
-      assert.deepEqual(json(await client.callTool({ name: 'get_workspace' })), { profile: '나', write: true });
+      assert.deepEqual(json(await client.callTool({ name: 'get_workspace' })), { profileId: 'default', profile: '나', write: true });
       assert.ok((await client.listTools()).tools.some((t) => t.name === 'save_resume'));
       await client.callTool({ name: 'list_unread_activity', arguments: {} });
       await client.close();
-      assert.match((await grants())[0]?.lastPoll ?? '', /^\d{4}-\d\d-\d\dT/, 'shown as 정기 확인');
+      assert.match((await oauthGrants(app))[0]?.lastPoll ?? '', /^\d{4}-\d\d-\d\dT/, 'shown as 정기 확인');
 
       // A connection key that polls shows its last check too.
       const { client: polling, id } = await keyClient(app, 'muse-key');
@@ -834,12 +847,14 @@ describe('Meta Muse', () => {
 
       // The same client can obtain an independent read-only grant on another profile.
       await app.call('POST', `/api/profiles/${other.id}/select`, {});
-      assert.deepEqual(await grants(), []);
+      assert.deepEqual(await oauthGrants(app), []);
+      assert.equal((await app.call('DELETE', `/api/mcp/oauth/${original.id}`)).status, 404);
       delete state.tokens;
       assert.equal(await auth(provider, { serverUrl: `${app.base}/mcp` }), 'REDIRECT');
       const again = await fetch(state.authUrl as URL, { redirect: 'manual' });
       const next = new URL(again.headers.get('location') ?? '');
       const consent = await (await app.call('GET', next.pathname + next.search)).text();
+      assert.ok(consent.includes(`<dd>다른 탭에서 선택<small class="profile-id">프로필 ID ${other.id}</small></dd>`));
       const unchecked = new URLSearchParams({
         request: /name="request" value="([^"]+)"/.exec(consent)?.[1] ?? '',
         nonce: /name="nonce" value="([^"]+)"/.exec(consent)?.[1] ?? '',
@@ -848,13 +863,26 @@ describe('Meta Muse', () => {
       const read = await app.call('POST', '/oauth/consent', unchecked.toString(), { 'content-type': 'application/x-www-form-urlencoded' });
       const authorizationCode = new URL(read.headers.get('location') ?? '').searchParams.get('code') ?? '';
       assert.equal(await auth(provider, { serverUrl: `${app.base}/mcp`, authorizationCode }), 'AUTHORIZED');
-      assert.equal((await grants())[0]?.write, false);
+      const [otherGrant] = await oauthGrants(app);
+      assert.notEqual(otherGrant.id, original.id);
+      assert.equal(otherGrant.write, false);
+      assert.equal(otherGrant.muse, true);
+      const reader = new Client({ name: 'muse', version: '1' });
+      await reader.connect(new StreamableHTTPClientTransport(new URL(`${app.base}/mcp`), { authProvider: provider }));
+      assert.deepEqual(json(await reader.callTool({ name: 'get_workspace' })), { profileId: other.id, profile: '다른 탭에서 선택', write: false });
+      await reader.close();
       const headers = { Authorization: `Bearer ${(state.tokens as { access_token: string }).access_token}` };
       assert.equal((await app.call('GET', '/mcp', undefined, headers)).status, 405, 'valid token, POST required');
       assert.equal((await app.call('DELETE', `/api/profiles/${other.id}`, {})).status, 204);
       assert.equal((await app.call('POST', '/mcp', {}, headers)).status, 401);
       await app.call('POST', '/api/profiles/default/select', {});
-      assert.equal((await grants())[0]?.write, true, 'the original grant is unaffected');
+      const [remaining] = await oauthGrants(app);
+      assert.equal(remaining.id, original.id);
+      assert.equal(remaining.write, true, 'the original grant is unaffected');
+      assert.equal(remaining.muse, true);
+      assert.equal((await app.call('DELETE', `/api/mcp/oauth/${original.id}`)).status, 204);
+      assert.deepEqual(await oauthGrants(app), []);
+      assert.equal((await app.call('POST', '/mcp', {}, originalHeaders)).status, 401);
     } finally {
       await app.close();
       await hooks.close();

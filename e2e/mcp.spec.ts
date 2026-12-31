@@ -159,7 +159,8 @@ test('수정은 명시적으로 허용한 MCP 키에서만 가능하고 이전 �
   const blocked = page.waitForResponse((response) => response.url().endsWith('/api/mcp/keys') && response.request().method() === 'POST');
   await submit.click();
   expect((await blocked).status()).toBe(409);
-  await expect(panel).toContainText('「새 프로필」 프로필');
+  await expect(page.getByRole('heading', { level: 1, name: 'Muse 연결' })).toBeVisible();
+  await expect(page.getByText('새 프로필', { exact: true })).toBeVisible();
   expect(await (await page.request.get('/api/mcp/keys')).json()).toEqual([]);
 });
 

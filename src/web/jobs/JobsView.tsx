@@ -28,6 +28,7 @@ import './detail.css';
 
 export interface JobsViewProps {
   profileId: string;
+  museStart: boolean;
   beforeLeave: LeaveGuard;
   providers: ProviderView[];
   /** 주소(#/jobs/<id>)로 고른 공고 */
@@ -69,7 +70,7 @@ function parseYears(raw: string): number | undefined {
   return n;
 }
 
-export function JobsView({ profileId, selectedId, onResume, beforeLeave, providers }: JobsViewProps) {
+export function JobsView({ profileId, museStart, selectedId, onResume, beforeLeave, providers }: JobsViewProps) {
   const dialogs = useDialogs();
   const [asking, setAsking] = useState(false);
   const [draftDirty, setDraftDirty] = useState(false);
@@ -138,8 +139,17 @@ export function JobsView({ profileId, selectedId, onResume, beforeLeave, provide
   const [resumeError, setResumeError] = useState<{ jobId: string; message: string; fromCareer: boolean } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [listTick, setListTick] = useState(0);
-  const insights = useInsights(listTick);
+  const insights = useInsights(profileId, listTick);
   const [autoResume, setAutoResume] = useState(true);
+  const emptyStart = museStart && jobs?.length === 0 && !q && filter === 'all';
+
+  // Muse에서 첫 공고를 등록한 다음 탭으로 돌아오면 목록과 비교 결과를 함께 읽는다.
+  useEffect(() => {
+    if (!emptyStart) return;
+    const refresh = () => setListTick((tick) => tick + 1);
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [emptyStart]);
   const filesRef = useRef<HTMLDivElement>(null);
   const detailRef = useRef<HTMLDivElement>(null);
   const modalRef = useRef<HTMLDialogElement>(null);
@@ -162,13 +172,13 @@ export function JobsView({ profileId, selectedId, onResume, beforeLeave, provide
   useEffect(() => {
     let cancel = false;
     jobsApi
-      .list(filter, q, sort)
+      .list(profileId, filter, q, sort)
       .then((rows) => !cancel && setJobs(rows))
       .catch((err) => !cancel && setError(errorMessage(err)));
     return () => {
       cancel = true;
     };
-  }, [filter, q, sort, listTick]);
+  }, [profileId, filter, q, sort, listTick]);
 
   useEffect(() => {
     setAsking(false);
@@ -605,6 +615,14 @@ export function JobsView({ profileId, selectedId, onResume, beforeLeave, provide
         <div className="hk-empty hk-panel">
           <Icon name="briefcase" />
           <h2 className="hk-empty__title">{q || filter !== 'all' ? '조건에 맞는 공고가 없습니다' : '아직 공고가 없습니다'}</h2>
+          {emptyStart && (
+            <div className="hk-empty__actions">
+              <AgentRequest label="Muse로 공고 찾기" task={findJobsTask} />
+              <a className="hk-btn hk-btn--sm hk-btn--ghost" href={href('profile')}>
+                포트폴리오 열기
+              </a>
+            </div>
+          )}
           {(q || filter !== 'all') && (
             <div className="hk-empty__actions">
               <button

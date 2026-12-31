@@ -6,6 +6,7 @@ import { after, describe, test } from 'node:test';
 import { validateResume } from '../../shared/resume.js';
 import { createApp } from '../app.js';
 import { Store } from '../db.js';
+import { museSetupState, startMuseSetup } from './index.js';
 
 const dirs: string[] = [];
 // Windows는 열려 있는 SQLite 파일을 지우지 못한다. 임시 폴더라 남아도 괜찮으니 거기서만 넘어간다.
@@ -40,6 +41,28 @@ function setup() {
 }
 
 describe('onboarding', () => {
+  test('Muse setup accepts only an empty object and finishing twice preserves basics, onboarding status and documents', async (t) => {
+    const { store, call } = setup();
+    t.after(() => store.close());
+    startMuseSetup(store.db);
+    await call('PUT', '/api/onboarding/profile', { name: '기본 정보' });
+    await call('POST', '/api/onboarding', { start: 'explore' });
+    const before = await (await call('GET', '/api/onboarding')).json();
+    const resumes = store.listResumes();
+    const finish = (body: unknown) => call('POST', '/api/onboarding/muse/finish', body);
+    for (const body of [undefined, null, true, '', [], { write: true }]) {
+      assert.equal((await finish(body)).status, 400);
+      assert.equal(museSetupState(store.db), 'pending');
+    }
+    assert.equal((await finish({})).status, 204);
+    assert.equal(museSetupState(store.db), 'seen');
+    assert.equal((await finish({})).status, 204);
+    assert.deepEqual(await (await call('GET', '/api/onboarding')).json(), before);
+    assert.deepEqual(store.listResumes(), resumes);
+    await call('DELETE', '/api/onboarding');
+    assert.equal(museSetupState(store.db), 'seen');
+  });
+
   test('starts not done, with only the sample resume', async () => {
     const { call } = setup();
     const s = await (await call('GET', '/api/onboarding')).json();

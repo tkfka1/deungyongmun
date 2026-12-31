@@ -13,6 +13,7 @@ export type ResumeSummary = Omit<ResumeRecord, 'data'>;
 export type ResumeDetails = ResumeRecord & { hasSubmissionPdf: boolean };
 
 export interface McpOAuthGrant {
+  muse?: true;
   id: string;
   host: string;
   write: boolean;
@@ -56,7 +57,8 @@ export const api = {
     request<McpKeySummary & { key: string }>('/api/mcp/keys', { method: 'POST', headers: mcpHeaders(profileId), body: JSON.stringify({ name, write }) }),
   revokeMcpKey: (profileId: string, id: string) =>
     request<void>(`/api/mcp/keys/${encodeURIComponent(id)}`, { method: 'DELETE', headers: mcpHeaders(profileId) }),
-  mcpOAuth: (profileId: string) => request<McpOAuthStatus>('/api/mcp/oauth', { headers: mcpHeaders(profileId) }),
+  finishMuseSetup: (profileId: string) => request<void>('/api/onboarding/muse/finish', { method: 'POST', headers: mcpHeaders(profileId), body: '{}' }),
+  mcpOAuth: (profileId: string, signal?: AbortSignal) => request<McpOAuthStatus>('/api/mcp/oauth', { headers: mcpHeaders(profileId), signal }),
   revokeMcpOAuth: (profileId: string, id: string) =>
     request<void>(`/api/mcp/oauth/${encodeURIComponent(id)}`, { method: 'DELETE', headers: mcpHeaders(profileId) }),
   webhooks: () => request<WebhookSummary[]>(webhooks),

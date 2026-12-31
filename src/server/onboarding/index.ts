@@ -8,6 +8,7 @@ import { sampleResume } from '../../shared/sample.js';
 import type { FeatureModule } from '../context.js';
 
 const DONE_KEY = 'onboarding.done';
+const MUSE_SETUP_KEY = 'onboarding.muse';
 const PROFILE_KEY = 'profile.basics';
 export const SAMPLE_TITLE = '예시 이력서 (가상 인물)';
 
@@ -25,6 +26,20 @@ function getSetting(db: DatabaseSync, key: string): string | null {
 function setSetting(db: DatabaseSync, key: string, value: string | null) {
   if (value === null) db.prepare('DELETE FROM app_settings WHERE key = ?').run(key);
   else db.prepare('INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').run(key, value);
+}
+
+/** 에이전트 모드에서 새 프로필을 만들 때만 기록한다. 기존 프로필과 복사본에는 기본값을 넣지 않는다. */
+export function startMuseSetup(db: DatabaseSync) {
+  ensureTable(db);
+  setSetting(db, MUSE_SETUP_KEY, 'pending');
+}
+
+// seen은 안내를 닫은 상태다. 연결 여부는 항상 해당 프로필의 OAuth 승인 내역에서 확인한다.
+export function museSetupState(db: DatabaseSync) {
+  // 이전 버전에서 만들고 한 번도 열지 않은 프로필은 설정 표가 없을 수 있다.
+  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'app_settings'").get()) return null;
+  const stage = getSetting(db, MUSE_SETUP_KEY);
+  return stage === 'pending' || stage === 'seen' ? stage : null;
 }
 
 /** 저장된 내 기본 정보. 없으면 null. */
@@ -117,6 +132,16 @@ export const onboardingModule: FeatureModule = {
       if (!basics) return c.json({ error: '이름을 입력해 주세요.' }, 400);
       setSetting(db, PROFILE_KEY, JSON.stringify(basics));
       return c.json(basics);
+    });
+
+    // 완료와 나중에 모두 안내만 닫는다. 연결 및 권한 부여는 별도 절차로 처리한다.
+    app.post('/muse/finish', async (c) => {
+      const body = await c.req.json().catch(() => null);
+      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length !== 0) {
+        return c.json({ error: '빈 JSON 객체를 보내 주세요.' }, 400);
+      }
+      if (getSetting(db, MUSE_SETUP_KEY) === 'pending') setSetting(db, MUSE_SETUP_KEY, 'seen');
+      return c.body(null, 204);
     });
 
     app.post('/', async (c) => {

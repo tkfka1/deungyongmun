@@ -137,8 +137,6 @@ export function ProfileGate({ state, onEntered, onChanged }: { state: ProfilesSt
     try {
       if (editing.mode === 'add') {
         const p = await profilesApi.create({ name: name.trim(), color, ...(pinOn ? { pin } : {}) });
-        setEditing(null);
-        await onChanged();
         onEntered(p.id);
       } else if (editing.mode === 'copy') {
         await profilesApi.copy(editing.profile.id, { name: name.trim(), ...(editing.profile.locked && { pin: currentPin }) });

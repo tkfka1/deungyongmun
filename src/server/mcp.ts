@@ -135,8 +135,8 @@ export function mcpRoutes(
     const page = { offset: z.number().int().min(0).default(0), limit: z.number().int().min(1).max(50).default(20) };
     server.registerTool(
       'get_workspace',
-      { description: '작업 전에 이 연결의 프로필 이름과 수정 권한을 확인합니다. 연결된 프로필에서만 작업할 수 있습니다.', annotations },
-      () => output({ profile: owner.name, write }),
+      { description: '작업 전에 이 연결의 프로필 ID, 이름과 수정 권한을 확인합니다. 연결된 프로필에서만 작업할 수 있습니다.', annotations },
+      () => output({ profileId: profile.profile_id, profile: owner.name, write }),
     );
     registerAgentTools(server, { store, jobs, write, publish });
     registerAgentAnalysis(server, { store, jobs, write });

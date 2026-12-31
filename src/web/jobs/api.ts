@@ -149,7 +149,7 @@ export const jobsApi = {
   careerRecommendations: (id: string) => request<CareerRecommendation[]>(`/api/jobs/${enc(id)}/career-recommendations`),
   resumeTarget: (resumeId: string, jobId: string | null) =>
     request<JobPosting | null>(`/api/jobs/resume-target/${enc(resumeId)}${jobId ? `?jobId=${enc(jobId)}` : ''}`),
-  list(filter: JobListFilter, q: string, sort: 'recent' | 'fit') {
+  list(profileId: string, filter: JobListFilter, q: string, sort: 'recent' | 'fit') {
     const params = new URLSearchParams();
     // 전체는 숨김을 빼는 기본 목록. 숨김만 보려면 status=hidden.
     if (filter !== 'all') params.set('status', filter);
@@ -157,7 +157,7 @@ export const jobsApi = {
     if (query) params.set('q', query);
     if (sort === 'fit') params.set('sort', 'fit');
     const qs = params.toString();
-    return request<JobListItem[]>(qs ? `/api/jobs?${qs}` : '/api/jobs');
+    return request<JobListItem[]>(qs ? `/api/jobs?${qs}` : '/api/jobs', { headers: profileHeaders(profileId) });
   },
   get: (id: string) => request<JobDetail>(`/api/jobs/${enc(id)}`),
   linkDocument: (jobId: string, documentId: string, primary: boolean) =>

@@ -1,6 +1,7 @@
 // 처음 설정에서 시작 방법과 내 기본 정보(프로필)를 고른다.
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { Basics } from '../shared/resume.js';
+import { request } from './api';
 import { agentMode } from './agentMode';
 import { aiApi, type ProviderView } from './aiApi';
 import { toast } from './ui/hk';
@@ -16,38 +17,32 @@ export interface OnboardingState {
   hasOwnResume: boolean;
 }
 
-async function call<T>(method: string, body?: unknown, path = ''): Promise<T> {
-  const res = await fetch(`/api/onboarding${path}`, {
-    method,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  if (res.status === 401) {
-    window.location.href = '/login';
-    throw new Error('로그인이 필요합니다.');
-  }
-  const data = res.status === 204 ? undefined : await res.json().catch(() => undefined);
-  if (!res.ok) throw new Error((data as { error?: string } | undefined)?.error ?? `요청 실패 (${res.status})`);
-  return data as T;
-}
+const headers = (id: string) => ({ 'X-Dym-Profile': id });
 
 export const onboardingApi = {
-  get: () => call<OnboardingState>('GET'),
-  saveProfile: (basics: Basics) => call<Basics>('PUT', basics, '/profile'),
-  finish: (body: { start: Start; removeSample: boolean; basics?: Basics }) =>
-    call<{ resume: { id: string; title: string } | null; removedSample: boolean }>('POST', body),
-  reset: () => call<void>('DELETE'),
+  get: (id: string) => request<OnboardingState>('/api/onboarding', { headers: headers(id) }),
+  saveProfile: (id: string, basics: Basics) =>
+    request<Basics>('/api/onboarding/profile', { method: 'PUT', headers: headers(id), body: JSON.stringify(basics) }),
+  finish: (id: string, body: { start: Start; removeSample: boolean; basics?: Basics }) =>
+    request<{ resume: { id: string; title: string } | null; removedSample: boolean }>('/api/onboarding', {
+      method: 'POST',
+      headers: headers(id),
+      body: JSON.stringify(body),
+    }),
+  reset: (id: string) => request<void>('/api/onboarding', { method: 'DELETE', headers: headers(id) }),
 };
 
 type StartChoice = Start | 'connect';
 export function Onboarding({
   initial,
+  profileId,
   profileName,
   providers,
   onProvidersChange,
   onDone,
 }: {
   initial: OnboardingState;
+  profileId: string;
   /** 고른 프로필 이름. 기본 정보의 이름 칸을 미리 채운다. */
   profileName: string;
   providers: ProviderView[];
@@ -132,7 +127,7 @@ export function Onboarding({
             }
           : undefined;
       const method = start === 'connect' ? 'explore' : start;
-      const r = await onboardingApi.finish({ start: method, removeSample: method !== 'explore' && removeSample, basics });
+      const r = await onboardingApi.finish(profileId, { start: method, removeSample: method !== 'explore' && removeSample, basics });
       onDone();
       if (start === 'connect') {
         go('settings', null, { replace: true });
@@ -154,7 +149,7 @@ export function Onboarding({
   const skip = async () => {
     setBusy(true);
     try {
-      await onboardingApi.finish({ start: 'explore', removeSample: false });
+      await onboardingApi.finish(profileId, { start: 'explore', removeSample: false });
       onDone();
       go('resume', null, { replace: true });
     } catch (err) {

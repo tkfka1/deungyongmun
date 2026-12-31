@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { JobInsight, JobPosting, JobReview } from '../../shared/job.js';
 import { AgentProfile } from '../AgentRequest';
+import { museUrl, workspaceCheck } from '../muse';
 import { CopyField } from '../ui/CopyField';
 import { Icon } from '../ui/Icon';
 import { toast } from '../ui/hk';
@@ -26,7 +27,7 @@ export function JobReviewPanel({ profileId, job, info, open }: { profileId: stri
   const answer = review?.answer;
   const question = draft ?? pending?.question ?? defaultQuestion;
   const prompt = standalone ? summaryTask(job, info, question) : reviewTask(profile, job.id, question);
-  const schedule = `등용문 get_workspace로 프로필이 ${JSON.stringify(profile)}인지 확인하고 다르면 중단해 줘. ${scheduledReviewTask}`;
+  const schedule = `${workspaceCheck(profile)} ${scheduledReviewTask}`;
 
   const refresh = useCallback(async () => {
     controller.current?.abort();
@@ -187,7 +188,7 @@ export function JobReviewPanel({ profileId, job, info, open }: { profileId: stri
               <Icon name={copied === prompt ? 'check' : 'copy'} small />
               {copied === prompt ? '복사됨' : '질문 복사'}
             </button>
-            <a href="https://muse.ai/" target="_blank" rel="noopener noreferrer" className="hk-btn hk-btn--sm">
+            <a href={museUrl} target="_blank" rel="noopener noreferrer" className="hk-btn hk-btn--sm">
               Muse 열기 <Icon name="external" small />
             </a>
           </div>

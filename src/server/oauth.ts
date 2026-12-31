@@ -25,6 +25,7 @@ function page(content: string): string {
 *{box-sizing:border-box}body{font-family:system-ui,sans-serif;margin:0;background:#13100f;color:#faf6f2;min-height:100vh;display:grid;place-items:center;padding:20px}
 main{width:min(100%,440px);background:#201b19;border:1px solid #51453f;border-radius:14px;padding:28px;overflow-wrap:anywhere}h1{margin:0 0 20px;font-size:25px}
 p,dt,dd{line-height:1.6}dt{color:#d4b9af}dd{margin:0 0 8px}form{display:flex;flex-wrap:wrap;gap:10px;margin-top:20px}
+.profile-id{display:block;color:#d4b9af}
 button,a{font:inherit}a{color:#ffbbac}button{color:#fff;background:#a82d23;border:0;border-radius:7px;min-height:44px;padding:8px 14px;cursor:pointer}
 label{display:flex;align-items:flex-start;gap:10px;line-height:1.6;cursor:pointer;margin-bottom:10px}input[type=checkbox]{width:20px;height:20px;flex:none;margin:2px 0;accent-color:#a82d23}
 button[name=decision][value=deny]{background:#39302d}:focus-visible{outline:2px solid #ffab92;outline-offset:3px}
@@ -115,12 +116,13 @@ export function createMcpOAuth(
     setCookie(c, nonceCookie, bindConsent(c, nonce, request.id, profile.id), { ...cookieOptions, maxAge: 600 });
     // form-action은 걸지 않는다: 브라우저가 승인 뒤 클라이언트로 가는 리디렉트에도 적용해 막는다.
     c.header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'");
-    const who = request.platform === 'grok' ? 'Grok Bot' : request.platform === 'muse' ? 'Meta Muse' : (request.clientName ?? request.redirectLabel);
-    // Muse는 웹훅을 받지 못하고 MCP instructions도 읽지 않는다. 이름만 Muse인 앱에도 안내는 보이되, 제목에는 쓰지 않는다.
-    const muse = request.platform === 'muse' || /\bmuse\b/i.test(request.clientName ?? '');
+    const muse = request.platform === 'muse';
+    const who = request.platform === 'grok' ? 'Grok Bot' : muse ? 'Meta Muse' : (request.clientName ?? request.redirectLabel);
     return c.html(
       page(`
-<dl><dt>클라이언트</dt><dd>${escapeHtml(who)}</dd>${request.clientIdHost ? `<dt>앱 정보를 올린 곳</dt><dd>${escapeHtml(request.clientIdHost)}</dd>` : ''}<dt>연결할 프로필</dt><dd>${escapeHtml(profile.name)}</dd><dt>응답을 받을 곳</dt><dd>${escapeHtml(request.redirectLabel)}</dd></dl>
+<dl><dt>클라이언트</dt><dd>${escapeHtml(who)}</dd>${request.clientIdHost ? `<dt>앱 정보를 올린 곳</dt><dd>${escapeHtml(request.clientIdHost)}</dd>` : ''}
+<dt>연결할 프로필</dt><dd>${escapeHtml(profile.name)}<small class="profile-id">프로필 ID ${escapeHtml(profile.id)}</small></dd>
+<dt>응답을 받을 곳</dt><dd>${escapeHtml(request.redirectLabel)}</dd></dl>
 ${muse ? `<p>Meta Muse는 알림을 받지 못하고 정해 둔 때마다 확인합니다. 승인한 뒤 Muse에게 이렇게 말하세요: 「${escapeHtml(MUSE_REQUEST)}」</p>` : ''}
 ${request.redirectKind === 'loopback' ? '<p>이 컴퓨터에서 연결을 시작한 앱인지 확인하세요.</p>' : ''}
 <p>이 앱이 선택한 프로필의 이력서, 경력, 공고, 지원 기록, 알림을 읽을 수 있습니다. 설정에서 언제든 연결을 해제할 수 있습니다.</p>
@@ -164,7 +166,9 @@ ${request.scopes.some(({ name }) => name === 'write') ? '<label><input type="che
     if (decision === 'allow' && (await oauth.grants(profile.id)).length >= GRANTS_PER_PROFILE) {
       return c.html(page('<p>연결을 추가하려면 설정에서 기존 OAuth 연결을 해제하세요.</p>'), 409);
     }
-    const destination = decision === 'allow' ? await oauth.approve(requestId, { subject: profile.id, scopes }) : await oauth.deny(requestId);
+    // 연결 표시에는 OAuth 서버가 판별한 플랫폼만 쓴다. 읽기·쓰기 권한은 승인한 범위로만 정한다.
+    const extra = request.platform === 'muse' ? { platform: request.platform } : undefined;
+    const destination = decision === 'allow' ? await oauth.approve(requestId, { subject: profile.id, scopes, extra }) : await oauth.deny(requestId);
     return destination ? c.redirect(destination, 303) : expired();
   });
 
@@ -183,6 +187,7 @@ ${request.scopes.some(({ name }) => name === 'write') ? '<label><input type="che
         id: grant.id,
         name: grant.clientName ?? grant.redirectLabel,
         host: grant.redirectLabel,
+        ...(grant.extra?.platform === 'muse' && { muse: true as const }),
         write: grant.scopes.includes('write'),
         createdAt: new Date(grant.createdAt * 1000).toISOString(),
       }));

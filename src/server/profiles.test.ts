@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
@@ -21,31 +21,124 @@ after(() =>
   }),
 );
 
-function setup() {
-  const dataDir = mkdtempSync(join(tmpdir(), 'dym-prof-'));
-  dirs.push(dataDir);
+function setup(options: { agentMode?: boolean; dataDir?: string } = {}) {
+  const dataDir = options.dataDir ?? mkdtempSync(join(tmpdir(), 'dym-prof-'));
+  if (!options.dataDir) dirs.push(dataDir);
   const store = Store.open(dataDir);
   store.seedIfEmpty();
   const config = { host: '127.0.0.1', account: null, dataDir };
   const pdf = { render: async () => Buffer.from('') };
-  const ai = new AiManager(store.db, () => null);
+  const ai = options.agentMode ? undefined : new AiManager(store.db, () => null);
   const hub = new ProfileHub({ config, store, pdf, ai, createApp: (s, publish) => createApp({ config, store: s, pdf, ai, publish }) });
   const app = hub.root();
   let cookie = '';
-  const call = async (method: string, path: string, body?: unknown) => {
+  const call = async (method: string, path: string, body?: unknown, profileId?: string) => {
     const res = await app.request(`http://127.0.0.1:4747${path}`, {
       method,
-      headers: { host: '127.0.0.1:4747', 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
+      headers: {
+        host: '127.0.0.1:4747',
+        'content-type': 'application/json',
+        ...(cookie ? { cookie } : {}),
+        ...(profileId ? { 'X-Dym-Profile': profileId } : {}),
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const set = res.headers.get('set-cookie');
     if (set?.startsWith('dym_profile=')) cookie = set.split(';')[0]!.endsWith('=') ? '' : set.split(';')[0]!;
     return res;
   };
-  return { hub, call, dataDir, setCookie: (v: string) => (cookie = v) };
+  const close = () => {
+    hub.close();
+    store.close();
+  };
+  return { hub, call, dataDir, close, setCookie: (v: string) => (cookie = v) };
 }
 
 describe('profiles', () => {
+  test('only new agent profiles see Muse setup, even after restart and when copying an unfinished profile', async (t) => {
+    const old = setup();
+    const existing = await (await old.call('POST', '/api/profiles', { name: '기존' })).json();
+    assert.equal('museSetup' in (await (await old.call('GET', '/api/profiles')).json()), false);
+    old.close();
+
+    const agent = setup({ agentMode: true, dataDir: old.dataDir });
+    const fresh = await (await agent.call('POST', '/api/profiles', { name: '신규', pin: '1234' })).json();
+    assert.equal('museSetup' in fresh, false);
+    const selected = await (await agent.call('GET', '/api/profiles')).json();
+    assert.equal(selected.current, fresh.id);
+    assert.equal(selected.museSetup, 'pending');
+    assert.deepEqual(await (await agent.call('GET', '/api/resumes')).json(), []);
+    assert.deepEqual(await (await agent.call('GET', '/api/onboarding')).json(), { done: false, profile: null, hasOwnResume: false });
+    const copy = await (await agent.call('POST', `/api/profiles/${fresh.id}/copy`, { name: '복사', pin: '1234' })).json();
+    agent.close();
+
+    const { call, close } = setup({ agentMode: true, dataDir: old.dataDir });
+    t.after(close);
+    const state = async () => (await call('GET', '/api/profiles')).json();
+    const gate = await state();
+    assert.equal(gate.current, null);
+    assert.equal('museSetup' in gate, false);
+    assert.equal(
+      gate.profiles.some((p: object) => 'museSetup' in p),
+      false,
+    );
+    for (const id of [DEFAULT_PROFILE, existing.id, copy.id, fresh.id]) {
+      assert.equal((await call('POST', `/api/profiles/${id}/select`, { pin: '1234' })).status, 200);
+      const current = await state();
+      assert.equal(current.current, id);
+      if (id === fresh.id) assert.equal(current.museSetup, 'pending');
+      else assert.equal('museSetup' in current, false);
+    }
+  });
+
+  test('finishing Muse setup is scoped to the selected profile and cannot grant or remove an MCP connection', async (t) => {
+    const { call, close } = setup({ agentMode: true });
+    t.after(close);
+    const finish = '/api/onboarding/muse/finish';
+    const state = async () => (await call('GET', '/api/profiles')).json();
+    assert.equal((await call('POST', finish, {})).status, 409);
+    const first = await (await call('POST', '/api/profiles', { name: '첫째' })).json();
+    const second = await (await call('POST', '/api/profiles', { name: '둘째' })).json();
+    assert.equal((await call('POST', finish, {}, first.id)).status, 409);
+    assert.equal((await state()).museSetup, 'pending');
+    assert.equal((await call('POST', finish, {}, second.id)).status, 204);
+    assert.equal((await state()).museSetup, 'seen');
+    assert.deepEqual(await (await call('GET', '/api/mcp/keys')).json(), []);
+
+    await call('POST', `/api/profiles/${first.id}/select`, {});
+    assert.equal((await state()).museSetup, 'pending');
+    assert.equal((await call('POST', '/api/mcp/keys', { name: '연결', write: false })).status, 201);
+    const keys = await (await call('GET', '/api/mcp/keys')).json();
+    assert.equal((await call('POST', finish, {}, first.id)).status, 204);
+    assert.deepEqual(await (await call('GET', '/api/mcp/keys')).json(), keys);
+    assert.equal((await state()).museSetup, 'seen');
+  });
+
+  test('a failed profile initialization leaves no profile, directory or cookie behind', async (t) => {
+    const { hub, call, close, dataDir } = setup({ agentMode: true });
+    t.after(close);
+    await call('POST', '/api/profiles', { name: '기존' });
+    const before = await (await call('GET', '/api/profiles')).json();
+    const create = () => call('POST', '/api/profiles', { name: '신규' });
+    const checkFailed = async () => {
+      const result = await create();
+      assert.equal(result.status, 500);
+      assert.equal(result.headers.get('set-cookie'), null);
+      assert.deepEqual(await (await call('GET', '/api/profiles')).json(), before);
+      assert.deepEqual(readdirSync(join(dataDir, 'profiles')), [before.current]);
+    };
+    const open = t.mock.method(Store, 'open', () => {
+      throw new Error('synthetic failure');
+    });
+    await checkFailed();
+    open.mock.restore();
+    const db = hub.storeFor(DEFAULT_PROFILE).db;
+    db.exec("CREATE TRIGGER reject_profile BEFORE INSERT ON profiles BEGIN SELECT RAISE(ABORT,'synthetic failure'); END");
+    await checkFailed();
+    db.exec('DROP TRIGGER reject_profile');
+    assert.equal((await create()).status, 201);
+  });
+
   test('profile copies exclude shared notification, OAuth, MCP and provider data', async (t) => {
     const { hub, call } = setup();
     const source = hub.storeFor(DEFAULT_PROFILE);

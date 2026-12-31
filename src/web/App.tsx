@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { agentMode, serverInfo } from './agentMode';
 import type { ServerInfo } from './api';
 import { ChatPanel } from './ChatPanel';
+import { MuseSetup } from './MuseSetup';
 import { JobsView } from './jobs/JobsView';
 import { Onboarding, onboardingApi, type OnboardingState } from './Onboarding';
 import { CareerNotes } from './profile/CareerNotes';
@@ -69,16 +70,26 @@ export function App() {
             window.location.reload();
           }}
         />
+      ) : agentMode && state.museSetup === 'pending' ? (
+        <MuseSetup
+          key={me.id}
+          profile={me}
+          onExit={async (destination) => {
+            go(destination, null, { replace: true });
+            await reload();
+          }}
+        />
       ) : (
-        <AgentProfile.Provider value={me.name}>
-          <Shell key={me.id} me={me} state={state} reload={reload} />
+        <AgentProfile.Provider value={me}>
+          <Shell key={me.id} me={me} state={state} reload={reload} onMuseSetup={() => setState({ ...state, museSetup: 'pending' })} />
         </AgentProfile.Provider>
       )}
     </DialogProvider>
   );
 }
 
-function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reload: () => Promise<void> }) {
+function Shell({ me, state, reload, onMuseSetup }: { me: Profile; state: ProfilesState; reload: () => Promise<void>; onMuseSetup: () => void }) {
+  const museStart = agentMode && state.museSetup === 'seen';
   const { route, beforeLeave } = useRoute();
   const [info, setInfo] = useState<ServerInfo | null>(null);
   const [onboarding, setOnboarding] = useState<OnboardingState | null>(null);
@@ -102,10 +113,10 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
   useEffect(() => {
     serverInfo.then(setInfo).catch(() => setInfo(null));
     onboardingApi
-      .get()
+      .get(me.id)
       .then(setOnboarding)
       .catch(() => setOnboarding({ done: true, profile: null, hasOwnResume: true }));
-  }, []);
+  }, [me.id]);
 
   // 「프로필」 주소로 오면 프로필 고르기 화면(관리)으로 나간다.
   useEffect(() => {
@@ -203,6 +214,7 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
         <JobsView
           profileId={me.id}
           beforeLeave={beforeLeave}
+          museStart={museStart}
           selectedId={route.page === 'jobs' ? route.sub : null}
           providers={ws.providers}
           onResume={(id, jobId) => {
@@ -216,7 +228,7 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
 
       {/* 편집 중인 내용이 화면 이동으로 사라지지 않도록 항상 띄워 두고 숨긴다. */}
       <ProfileView sub={resumeEditorSub} jobId={route.jobId} applicationId={route.applicationId} onTitle={() => undefined} />
-      {route.page === 'profile' && <CareerNotes />}
+      {route.page === 'profile' && <CareerNotes profileId={me.id} museStart={museStart} />}
 
       {route.page === 'settings' && (
         <Settings
@@ -225,8 +237,9 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
           providers={ws.providers}
           onChange={ws.reloadProviders}
           onRestartOnboarding={async () => {
-            await onboardingApi.reset();
-            setOnboarding(await onboardingApi.get());
+            if (museStart) return onMuseSetup();
+            await onboardingApi.reset(me.id);
+            setOnboarding(await onboardingApi.get(me.id));
             go('welcome');
           }}
           onManageProfiles={() => void leave()}
@@ -236,6 +249,7 @@ function Shell({ me, state, reload }: { me: Profile; state: ProfilesState; reloa
       {route.page === 'welcome' && onboarding && (
         <Onboarding
           initial={onboarding}
+          profileId={me.id}
           profileName={me.name}
           providers={ws.providers}
           onProvidersChange={ws.reloadProviders}

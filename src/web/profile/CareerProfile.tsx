@@ -12,12 +12,12 @@ const fields = [
   { key: 'phone', label: '전화번호', type: 'tel', maxLength: 50, autoComplete: 'tel' },
 ] as const;
 
-export function CareerProfile({ duration }: { duration: string }) {
+export function CareerProfile({ profileId, duration }: { profileId: string; duration: string }) {
   const [saved, setSaved] = useState<Basics | null>(null);
   useEffect(() => {
     let active = true;
     onboardingApi
-      .get()
+      .get(profileId)
       .then(({ profile }) => {
         if (active) setSaved(profile);
       })
@@ -27,7 +27,7 @@ export function CareerProfile({ duration }: { duration: string }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [profileId]);
   const [basics, setBasics] = useState<Basics | null>(null);
   const [links, setLinks] = useState('');
   const [loading, setLoading] = useState(false);
@@ -38,7 +38,7 @@ export function CareerProfile({ duration }: { duration: string }) {
     setLoading(true);
     setError(null);
     try {
-      const { profile } = await onboardingApi.get();
+      const { profile } = await onboardingApi.get(profileId);
       setBasics(profile ?? { name: '', links: [] });
       setLinks(profile?.links.join('\n') ?? '');
     } catch (err) {
@@ -53,7 +53,7 @@ export function CareerProfile({ duration }: { duration: string }) {
     setSaving(true);
     setError(null);
     try {
-      setSaved(await onboardingApi.saveProfile({ ...basics, links: links.split('\n') }));
+      setSaved(await onboardingApi.saveProfile(profileId, { ...basics, links: links.split('\n') }));
       setBasics(null);
       toast('기본 정보를 저장했습니다.');
     } catch (err) {

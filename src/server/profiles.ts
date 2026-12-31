@@ -23,6 +23,7 @@ import { integrationRoutes } from './integrations.js';
 import { mcpRoutes } from './mcp.js';
 import { createDymNotifier, publish } from './notify.js';
 import { createMcpOAuth } from './oauth.js';
+import { museSetupState, startMuseSetup } from './onboarding/index.js';
 import type { PdfRenderer } from './pdf.js';
 
 export const DEFAULT_PROFILE = 'default';
@@ -255,7 +256,8 @@ export class ProfileHub {
 
     api.get('/', (c) => {
       const current = this.verify(getCookie(c, PROFILE_COOKIE));
-      return c.json({ profiles: this.list(), current, colors: PROFILE_COLORS });
+      const museSetup = current && !this.deps.ai && museSetupState(this.storeFor(current).db);
+      return c.json({ profiles: this.list(), current, colors: PROFILE_COLORS, ...(museSetup && { museSetup }) });
     });
 
     api.post('/', async (c) => {
@@ -267,10 +269,25 @@ export class ProfileHub {
       if (body?.pin !== undefined && body.pin !== null && body.pin !== '' && !validPin(body.pin)) return c.json({ error: 'PIN은 숫자 4자리입니다.' }, 400);
       const id = randomUUID().slice(0, 8);
       const color = cleanColor(body?.color) ?? PROFILE_COLORS[this.rows().length % PROFILE_COLORS.length]!;
-      this.db
-        .prepare('INSERT INTO profiles (id, name, color, pin_hash, created_at) VALUES (?, ?, ?, ?, ?)')
-        .run(id, name, color, validPin(body?.pin) ? hashPin(body.pin) : null, new Date().toISOString());
-      this.storeFor(id);
+      // 저장소 초기화가 끝나야 목록에 추가한다. 실패해도 기존 폴더와 선택한 프로필은 건드리지 않는다.
+      const dir = join(config.dataDir, 'profiles', id);
+      let created = false;
+      let store: Store | undefined;
+      try {
+        mkdirSync(join(config.dataDir, 'profiles'), { recursive: true, mode: 0o700 });
+        mkdirSync(dir, { mode: 0o700 });
+        created = true;
+        store = Store.open(dir);
+        if (!this.deps.ai) startMuseSetup(store.db);
+        this.db
+          .prepare('INSERT INTO profiles (id, name, color, pin_hash, created_at) VALUES (?, ?, ?, ?, ?)')
+          .run(id, name, color, validPin(body?.pin) ? hashPin(body.pin) : null, new Date().toISOString());
+      } catch {
+        store?.close();
+        if (created) rmSync(dir, { recursive: true, force: true });
+        return c.json({ error: '프로필을 만들 수 없습니다. 다시 시도해 주세요.' }, 500);
+      }
+      this.stores.set(id, store);
       setProfile(c, id); // 만든 사람이 바로 그 프로필로 들어간다
       return c.json(
         this.list().find((p) => p.id === id),

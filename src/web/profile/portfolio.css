@@ -453,3 +453,21 @@
     grid-template-columns: 1fr;
   }
 }
+
+.dym-first-record {
+  display: grid;
+  gap: var(--hk-space-4);
+  padding-block-start: var(--hk-space-5);
+  border-block-start: 1px solid var(--hk-color-border-default);
+}
+.dym-first-record h2 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+.dym-first-record .hk-cluster .hk-btn {
+  max-inline-size: 100%;
+  block-size: auto;
+  min-block-size: 2.75rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
