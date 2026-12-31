@@ -1,0 +1,16 @@
+# Only application sources, manifests and build configuration enter the context.
+**
+!package.json
+!package-lock.json
+!LICENSE
+!tsconfig.json
+!tsconfig.server.json
+!vite.config.ts
+!bin/deungyongmun.js
+!src/server/**/*.ts
+!src/shared/**/*.ts
+!src/web/**/*.ts
+!src/web/**/*.tsx
+!src/web/**/*.css
+!src/web/index.html
+src/**/*.test.ts

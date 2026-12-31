@@ -1,0 +1,106 @@
+name: ARM64 image
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the tested commit image to GHCR
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}:sha-${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check sources and build on ARM64
+        run: |
+          set -eu
+          test "$(uname -m)" = aarch64
+          node scripts/check-privacy.mjs
+          docker build --platform linux/arm64 --tag "$IMAGE" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+
+      - name: Check login, SQLite, LadybugDB, sharp and Chromium PDF
+        run: |
+          set -eu
+          docker run -d --name dym-smoke --network none --read-only \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /tmp:rw,mode=1777 --tmpfs /data:rw,uid=1000,gid=1000,mode=0700 \
+            --shm-size 256m "$IMAGE"
+          trap 'docker rm -f dym-smoke >/dev/null' EXIT
+          docker exec -i dym-smoke node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFile } from 'node:fs/promises';
+          import { setTimeout as wait } from 'node:timers/promises';
+          import sharp from 'sharp';
+
+          assert.equal(process.getuid(), 1000);
+          assert.equal(process.getgid(), 1000);
+          const url = 'http://127.0.0.1:4747';
+          for (let i = 0; i < 30; i++) {
+            if ((await fetch(url + '/login').catch(() => null))?.ok) break;
+            await wait(1000);
+          }
+          const password = (await readFile('/data/state/auth-password', 'utf8')).trim();
+          const login = await fetch(url + '/login', {
+            method: 'POST', redirect: 'manual', body: new URLSearchParams({ username: 'admin', password }),
+          });
+          assert.equal(login.status, 302);
+          const cookies = [login.headers.getSetCookie()[0].split(';')[0]];
+          async function api(path, data) {
+            const res = await fetch(url + '/api/' + path, {
+              method: data ? 'POST' : 'GET', redirect: 'manual',
+              headers: { cookie: cookies.join('; '), 'content-type': 'application/json' },
+              body: JSON.stringify(data),
+            });
+            assert.ok(res.ok, path + ' ' + res.status);
+            for (const value of res.headers.getSetCookie()) cookies.push(value.split(';')[0]);
+            return res;
+          }
+          await api('profiles/default/select', {});
+          const [resume] = await (await api('resumes')).json();
+          await api('career/items', { name: 'Node.js', categoryId: 'skills', comment: '' });
+          assert.equal((await (await api('career')).json()).items[0].name, 'Node.js');
+          const img = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#fff' } }).webp().toBuffer();
+          assert.equal(img.toString('ascii', 8, 12), 'WEBP');
+          const pdf = Buffer.from(await (await api('resumes/' + resume.id + '/pdf')).arrayBuffer());
+          assert.equal(pdf.toString('ascii', 0, 5), '%PDF-');
+          assert.ok(pdf.includes('NotoSansKR'));
+          console.log('Image smoke test passed on', process.arch);
+          JS
+
+      - name: Log in to GHCR
+        if: inputs.publish
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish tested image
+        if: inputs.publish
+        run: |
+          set -eu
+          docker push "$IMAGE"
+          {
+            echo "### $IMAGE"
+            docker image inspect "$IMAGE" --format '{{index .RepoDigests 0}}'
+          } >> "$GITHUB_STEP_SUMMARY"
