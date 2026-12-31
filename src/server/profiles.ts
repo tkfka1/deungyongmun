@@ -23,6 +23,7 @@ import { integrationRoutes } from './integrations.js';
 import { mcpRoutes } from './mcp.js';
 import { createDymNotifier, publish } from './notify.js';
 import { createMcpOAuth } from './oauth.js';
+import { enrollmentView, ProfileEnrollments, type ProfilePlan } from './profileEnrollment.js';
 import { museSetupState, startMuseSetup } from './onboarding/index.js';
 import type { PdfRenderer } from './pdf.js';
 
@@ -98,6 +99,7 @@ export class ProfileHub {
   private secret: Buffer;
   private stores = new Map<string, Store>();
   private apps = new Map<string, Hono>();
+  private enrollments = new ProfileEnrollments();
   /** PIN 틀린 횟수. 5번 틀리면 30초 쉰다. */
   private failures = new Map<string, { count: number; until: number }>();
 
@@ -206,7 +208,108 @@ export class ProfileHub {
     return { ok: false, status: 403, error: 'PIN이 맞지 않습니다.' };
   }
 
+  private plan(
+    body: { name?: unknown; pin?: unknown; color?: unknown } | null,
+    sourceId?: string,
+  ): ProfilePlan | { error: string; status: 400 | 403 | 404 | 409 | 429 } {
+    const name = cleanName(body?.name);
+    if (!name) return { error: '프로필 이름을 입력해 주세요.', status: 400 };
+    const profiles = this.rows();
+    if (profiles.length >= MAX_PROFILES) return { error: `프로필은 ${MAX_PROFILES}개까지 만들 수 있습니다.`, status: 400 };
+    if (profiles.some((r) => r.name === name)) return { error: '같은 이름의 프로필이 있습니다.', status: 409 };
+    const id = randomUUID().replaceAll('-', '').slice(0, 16);
+    if (sourceId) {
+      const source = this.row(sourceId);
+      if (!source) return { error: '프로필을 찾을 수 없습니다.', status: 404 };
+      const check = this.pinOk(sourceId, body?.pin);
+      if (!check.ok) return check;
+      return { id, name, sourceId, color: cleanColor(source.color) ?? 'crimson', pinHash: source.pin_hash };
+    }
+    if (body?.pin !== undefined && body.pin !== null && body.pin !== '' && !validPin(body.pin)) return { error: 'PIN은 숫자 4자리입니다.', status: 400 };
+    const color = cleanColor(body?.color) ?? PROFILE_COLORS[profiles.length % PROFILE_COLORS.length]!;
+    return { id, name, color, pinHash: validPin(body?.pin) ? hashPin(body.pin) : null };
+  }
+
+  private snapshot(sourceId: string, dir: string) {
+    const sourceStore = this.storeFor(sourceId);
+    const targetPath = join(dir, 'deungyongmun.db');
+    sourceStore.db.prepare('VACUUM INTO ?').run(targetPath);
+    const snapshot = new DatabaseSync(targetPath);
+    try {
+      // 검토 이력은 복사하되 대기 중인 요청까지 새 프로필에서 다시 처리하지 않는다.
+      if (snapshot.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='job_reviews'").get()) {
+        snapshot.exec('UPDATE job_reviews SET question=NULL, requested_at=NULL, revision=lower(hex(randomblob(16)))');
+      }
+      // 기본 DB에는 모든 프로필의 연결 정보가 있다. hkaimcp 표와 이전 버전의 표를 모두 제외한다.
+      snapshot.exec(`
+            PRAGMA secure_delete = ON;
+            DROP TABLE IF EXISTS notify_deliveries;
+            DROP TABLE IF EXISTS notify_events;
+            DROP TABLE IF EXISTS notify_grok_pending;
+            DROP TABLE IF EXISTS notify_read_positions;
+            DROP TABLE IF EXISTS notify_readers;
+            DROP TABLE IF EXISTS notify_targets;
+            DROP TABLE IF EXISTS oauth_grants;
+            DROP TABLE IF EXISTS oauth_pending;
+            DROP TABLE IF EXISTS oauth_clients;
+            DROP TABLE IF EXISTS webhook_grok_setups;
+            DROP TABLE IF EXISTS webhook_deliveries;
+            DROP TABLE IF EXISTS webhook_targets;
+            DROP TABLE IF EXISTS mcp_polls;
+            DROP TABLE IF EXISTS mcp_connections;
+            DROP TABLE IF EXISTS mcp_keys;
+            DROP TABLE IF EXISTS mcp_oauth_refresh_seen;
+            DROP TABLE IF EXISTS mcp_oauth_grants;
+            DROP TABLE IF EXISTS mcp_oauth_codes;
+            DROP TABLE IF EXISTS mcp_oauth_approvals;
+            DROP TABLE IF EXISTS mcp_oauth_clients;
+            DROP TABLE IF EXISTS profiles;
+            DROP TABLE IF EXISTS ai_providers;
+            CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            DELETE FROM app_settings WHERE key NOT IN ('onboarding.done', 'profile.basics', 'career.intake');
+          `);
+    } finally {
+      snapshot.close();
+    }
+    copyCareerGraph(sourceStore.path, targetPath);
+  }
+
+  // OAuth 코드 교환 중에 호출된다. 복사 준비는 VACUUM INTO 때문에 트랜잭션 전에 한다.
+  private createProfile({ id, name, sourceId, color, pinHash }: ProfilePlan, saveGrant?: () => void) {
+    if (sourceId && this.row(sourceId)?.pin_hash !== pinHash) throw new Error('원본 프로필이 바뀌었습니다.');
+    const dir = join(this.deps.config.dataDir, 'profiles', id);
+    mkdirSync(join(this.deps.config.dataDir, 'profiles'), { recursive: true, mode: 0o700 });
+    mkdirSync(dir, { mode: 0o700 });
+    let store: Store | undefined;
+    try {
+      if (sourceId) this.snapshot(sourceId, dir);
+      else {
+        store = Store.open(dir);
+        if (saveGrant) startMuseSetup(store.db);
+      }
+      this.db.exec('BEGIN IMMEDIATE');
+      try {
+        const profiles = this.rows();
+        if (profiles.length >= MAX_PROFILES || profiles.some((r) => r.name === name)) throw new Error('등록할 수 없는 프로필입니다.');
+        this.db
+          .prepare('INSERT INTO profiles (id, name, color, pin_hash, created_at) VALUES (?, ?, ?, ?, ?)')
+          .run(id, name, color, pinHash, new Date().toISOString());
+        saveGrant?.();
+        this.db.exec('COMMIT');
+      } catch (err) {
+        this.db.exec('ROLLBACK');
+        throw err;
+      }
+    } catch (err) {
+      store?.close();
+      rmSync(dir, { recursive: true, force: true });
+      throw err;
+    }
+    if (store) this.stores.set(id, store);
+  }
+
   close() {
+    this.enrollments.clear();
     this.notifier.stop();
     clearInterval(this.purgeTimer);
     for (const [id, s] of this.stores) if (id !== DEFAULT_PROFILE) s.close();
@@ -221,11 +324,15 @@ export class ProfileHub {
         ? createMcpOAuth(
             this.db,
             config.mcpOrigin,
-            (cookie) => {
+            (cookie, c) => {
               const id = this.verify(cookie);
               const profile = id ? this.row(id) : null;
-              return profile ? { id: profile.id, name: profile.name } : null;
+              if (profile) return { id: profile.id, name: profile.name };
+              const entry = this.enrollments.get(c);
+              if (!entry || entry.connected) return null;
+              return { id: entry.plan.id, name: entry.plan.name, enrollment: entry.plan.sourceId ? 'copy' : 'new' };
             },
+            (id, saveGrant) => this.enrollments.complete(id, (plan) => this.createProfile(plan, saveGrant)),
             this.deps.clientDocuments,
           )
         : null;
@@ -254,118 +361,75 @@ export class ProfileHub {
       c.header('Referrer-Policy', 'same-origin');
     });
 
+    const museRequired = !this.deps.ai;
+    const selected = (c: Context) => this.verify(getCookie(c, PROFILE_COOKIE));
+    const required = (c: Context) => c.json({ error: '새 프로필은 Muse에서 연결해 주세요.' }, 409);
+    const expired = (c: Context) => c.json({ error: '연결 대기가 끝났습니다. 프로필 목록을 다시 확인해 주세요.' }, 410);
     api.get('/', (c) => {
-      const current = this.verify(getCookie(c, PROFILE_COOKIE));
-      const museSetup = current && !this.deps.ai && museSetupState(this.storeFor(current).db);
-      return c.json({ profiles: this.list(), current, colors: PROFILE_COLORS, ...(museSetup && { museSetup }) });
+      const current = selected(c);
+      const museSetup = current && museRequired && museSetupState(this.storeFor(current).db);
+      const entry = !current && this.enrollments.get(c);
+      return c.json({
+        profiles: this.list(),
+        current,
+        colors: PROFILE_COLORS,
+        ...(museRequired && { museRequired, museAvailable: !!oauth }),
+        ...(entry && oauth && { enrollment: enrollmentView(entry, oauth.origin) }),
+        ...(museSetup && { museSetup }),
+      });
     });
 
-    api.post('/', async (c) => {
-      const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
-      const name = cleanName(body?.name);
-      if (!name) return c.json({ error: '프로필 이름을 입력해 주세요.' }, 400);
-      if (this.rows().length >= MAX_PROFILES) return c.json({ error: `프로필은 ${MAX_PROFILES}개까지 만들 수 있습니다.` }, 400);
-      if (this.rows().some((r) => r.name === name)) return c.json({ error: '같은 이름의 프로필이 있습니다.' }, 409);
-      if (body?.pin !== undefined && body.pin !== null && body.pin !== '' && !validPin(body.pin)) return c.json({ error: 'PIN은 숫자 4자리입니다.' }, 400);
-      const id = randomUUID().slice(0, 8);
-      const color = cleanColor(body?.color) ?? PROFILE_COLORS[this.rows().length % PROFILE_COLORS.length]!;
-      // 저장소 초기화가 끝나야 목록에 추가한다. 실패해도 기존 폴더와 선택한 프로필은 건드리지 않는다.
-      const dir = join(config.dataDir, 'profiles', id);
-      let created = false;
-      let store: Store | undefined;
+    api.use('/enrollment', bodyLimit({ maxSize: 8192 }));
+    api.post('/enrollment', async (c) => {
+      if (!museRequired || !oauth) return c.json({ error: 'Muse 연결 설정이 필요합니다.' }, 409);
+      const body = await c.req.json().catch(() => null);
+      if (selected(c) || this.enrollments.get(c)) return c.json({ error: '프로필 목록을 다시 확인해 주세요.' }, 409);
+      if (body?.sourceId !== undefined && (typeof body.sourceId !== 'string' || !body.sourceId))
+        return c.json({ error: '복사할 프로필을 확인해 주세요.' }, 400);
+      const plan = this.plan(body, body?.sourceId);
+      if ('error' in plan) return c.json({ error: plan.error }, plan.status);
+      const entry = this.enrollments.start(c, plan);
+      if (!entry) return c.json({ error: '연결 대기가 많습니다. 잠시 뒤 다시 시도해 주세요.' }, 429);
+      return c.json(enrollmentView(entry, oauth.origin), 202);
+    });
+
+    api.post('/enrollment/:id/finish', (c) => {
+      const entry = this.enrollments.get(c);
+      if (!entry || entry.plan.id !== c.req.param('id') || selected(c)) return expired(c);
+      if (!entry.connected) return c.json({ connected: false }, 202);
+      const profile = this.row(entry.plan.id);
+      this.enrollments.discard(c);
+      if (!profile || profile.pin_hash !== entry.plan.pinHash) return expired(c);
+      setProfile(c, profile.id);
+      return c.json({ connected: true });
+    });
+
+    api.delete('/enrollment/:id', (c) => {
+      const entry = this.enrollments.get(c);
+      if (!entry || entry.plan.id !== c.req.param('id')) return expired(c);
+      this.enrollments.discard(c);
+      if (entry.connected) return c.json({ error: '이미 프로필이 만들어졌습니다.' }, 409);
+      return c.body(null, 204);
+    });
+
+    // 서버가 직접 AI를 제공하는 이전 모드에서만 연결 없이 추가할 수 있다.
+    const legacyCreate = async (c: Context, sourceId?: string) => {
+      if (museRequired) return required(c);
+      const plan = this.plan(await c.req.json().catch(() => null), sourceId);
+      if ('error' in plan) return c.json({ error: plan.error }, plan.status);
       try {
-        mkdirSync(join(config.dataDir, 'profiles'), { recursive: true, mode: 0o700 });
-        mkdirSync(dir, { mode: 0o700 });
-        created = true;
-        store = Store.open(dir);
-        if (!this.deps.ai) startMuseSetup(store.db);
-        this.db
-          .prepare('INSERT INTO profiles (id, name, color, pin_hash, created_at) VALUES (?, ?, ?, ?, ?)')
-          .run(id, name, color, validPin(body?.pin) ? hashPin(body.pin) : null, new Date().toISOString());
+        this.createProfile(plan);
       } catch {
-        store?.close();
-        if (created) rmSync(dir, { recursive: true, force: true });
         return c.json({ error: '프로필을 만들 수 없습니다. 다시 시도해 주세요.' }, 500);
       }
-      this.stores.set(id, store);
-      setProfile(c, id); // 만든 사람이 바로 그 프로필로 들어간다
+      if (!sourceId) setProfile(c, plan.id);
       return c.json(
-        this.list().find((p) => p.id === id),
+        this.list().find((profile) => profile.id === plan.id),
         201,
       );
-    });
-
-    api.post('/:id/copy', async (c) => {
-      const sourceId = c.req.param('id');
-      const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
-      const source = this.row(sourceId);
-      if (!source) return c.json({ error: '프로필을 찾을 수 없습니다.' }, 404);
-      const name = cleanName(body?.name);
-      if (!name) return c.json({ error: '복사본 이름을 입력해 주세요.' }, 400);
-      const profiles = this.rows();
-      if (profiles.length >= MAX_PROFILES) return c.json({ error: `프로필은 ${MAX_PROFILES}개까지 만들 수 있습니다.` }, 400);
-      if (profiles.some((profile) => profile.name === name)) return c.json({ error: '같은 이름의 프로필이 있습니다.' }, 409);
-      const check = this.pinOk(sourceId, body?.pin);
-      if (!check.ok) return c.json({ error: check.error }, check.status);
-
-      const id = randomUUID().slice(0, 8);
-      const dir = join(config.dataDir, 'profiles', id);
-      const sourceStore = this.storeFor(sourceId);
-      const targetPath = join(dir, 'deungyongmun.db');
-      mkdirSync(join(config.dataDir, 'profiles'), { recursive: true, mode: 0o700 });
-      mkdirSync(dir, { mode: 0o700 });
-      try {
-        sourceStore.db.prepare('VACUUM INTO ?').run(targetPath);
-        const snapshot = new DatabaseSync(targetPath);
-        try {
-          // 검토 이력은 복사하되 대기 중인 요청까지 새 프로필에서 다시 처리하지 않는다.
-          if (snapshot.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='job_reviews'").get()) {
-            snapshot.exec('UPDATE job_reviews SET question=NULL, requested_at=NULL, revision=lower(hex(randomblob(16)))');
-          }
-          // 기본 DB에는 모든 프로필의 연결 정보가 있다. hkaimcp 표와 이전 버전의 표를 모두 제외한다.
-          snapshot.exec(`
-            PRAGMA secure_delete = ON;
-            DROP TABLE IF EXISTS notify_deliveries;
-            DROP TABLE IF EXISTS notify_events;
-            DROP TABLE IF EXISTS notify_grok_pending;
-            DROP TABLE IF EXISTS notify_read_positions;
-            DROP TABLE IF EXISTS notify_readers;
-            DROP TABLE IF EXISTS notify_targets;
-            DROP TABLE IF EXISTS oauth_grants;
-            DROP TABLE IF EXISTS oauth_pending;
-            DROP TABLE IF EXISTS oauth_clients;
-            DROP TABLE IF EXISTS webhook_grok_setups;
-            DROP TABLE IF EXISTS webhook_deliveries;
-            DROP TABLE IF EXISTS webhook_targets;
-            DROP TABLE IF EXISTS mcp_polls;
-            DROP TABLE IF EXISTS mcp_connections;
-            DROP TABLE IF EXISTS mcp_keys;
-            DROP TABLE IF EXISTS mcp_oauth_refresh_seen;
-            DROP TABLE IF EXISTS mcp_oauth_grants;
-            DROP TABLE IF EXISTS mcp_oauth_codes;
-            DROP TABLE IF EXISTS mcp_oauth_approvals;
-            DROP TABLE IF EXISTS mcp_oauth_clients;
-            DROP TABLE IF EXISTS profiles;
-            DROP TABLE IF EXISTS ai_providers;
-            CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-            DELETE FROM app_settings WHERE key NOT IN ('onboarding.done', 'profile.basics', 'career.intake');
-          `);
-        } finally {
-          snapshot.close();
-        }
-        copyCareerGraph(sourceStore.path, targetPath);
-        this.db
-          .prepare('INSERT INTO profiles (id, name, color, pin_hash, created_at) VALUES (?, ?, ?, ?, ?)')
-          .run(id, name, source.color, source.pin_hash, new Date().toISOString());
-      } catch (err) {
-        rmSync(dir, { recursive: true, force: true });
-        throw err;
-      }
-      return c.json(
-        this.list().find((profile) => profile.id === id),
-        201,
-      );
-    });
+    };
+    api.post('/', (c) => legacyCreate(c));
+    api.post('/:id/copy', (c) => legacyCreate(c, c.req.param('id')));
 
     api.post('/:id/select', async (c) => {
       const id = c.req.param('id');
@@ -373,11 +437,13 @@ export class ProfileHub {
       const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
       const check = this.pinOk(id, body?.pin);
       if (!check.ok) return c.json({ error: check.error }, check.status);
+      this.enrollments.discard(c);
       setProfile(c, id);
       return c.json({ current: id });
     });
 
     api.post('/leave', (c) => {
+      this.enrollments.discard(c);
       deleteCookie(c, PROFILE_COOKIE, { path: '/' });
       return c.body(null, 204);
     });

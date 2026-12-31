@@ -48,11 +48,21 @@ export function App() {
   }, [reload]);
 
   const me = state?.profiles.find((p) => p.id === state.current) ?? null;
+  const museProfile = agentMode && (me ? state?.museSetup === 'pending' && me : state?.museRequired && state.enrollment);
+  const exitMuse = useCallback(
+    async (destination: 'home' | 'profile') => {
+      go(destination, null, { replace: true });
+      await reload();
+    },
+    [reload],
+  );
 
   return (
     <DialogProvider>
       <IconSprite />
-      {!state ? null : !me ? (
+      {!state ? null : museProfile ? (
+        <MuseSetup key={`${museProfile.id}-${me ? 'setup' : 'enroll'}`} profile={museProfile} onExit={exitMuse} />
+      ) : !me ? (
         <ProfileGate
           state={state}
           onChanged={reload}
@@ -68,15 +78,6 @@ export function App() {
             // 프로필을 바꾸면 화면 상태를 모두 새로 읽는다.
             go('home', null, { replace: true });
             window.location.reload();
-          }}
-        />
-      ) : agentMode && state.museSetup === 'pending' ? (
-        <MuseSetup
-          key={me.id}
-          profile={me}
-          onExit={async (destination) => {
-            go(destination, null, { replace: true });
-            await reload();
           }}
         />
       ) : (

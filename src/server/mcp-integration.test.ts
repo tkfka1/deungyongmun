@@ -8,11 +8,13 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { after, describe, test } from 'node:test';
+import { after, describe, test, type TestContext } from 'node:test';
 import { serve } from '@hono/node-server';
 import { auth, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { InvalidGrantError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
+import type { OAuthClientInformationMixed, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { McpError } from '@modelcontextprotocol/sdk/types.js';
 import { generateWebhookSecret, nodeTransport, pollRequest, verifyGrokWebhook, verifyStandardWebhook } from 'hkaimcp';
 import type { CareerGraph } from '../shared/career.js';
@@ -24,7 +26,7 @@ import { portfolioRevision } from './agentTools.js';
 import { createApp } from './app.js';
 import { makeAccount } from './config.js';
 import { Store } from './db.js';
-import { type HubDeps, ProfileHub } from './profiles.js';
+import { type HubDeps, ProfileHub, type ProfileView } from './profiles.js';
 
 const dirs: string[] = [];
 // Windows는 열려 있는 SQLite 파일을 지우지 못한다. 임시 폴더라 남아도 괜찮으니 거기서만 넘어간다 (profiles.test.ts와 같다).
@@ -172,6 +174,141 @@ async function oauthGrants(app: Awaited<ReturnType<typeof start>>) {
   return grants;
 }
 
+type TestApp = Awaited<ReturnType<typeof start>>;
+
+// 연결 절차가 생기기 전부터 존재하던 두 번째 프로필을 준비한다.
+async function selectExisting(app: TestApp, name: string) {
+  const id = randomBytes(4).toString('hex');
+  app.hub
+    .storeFor('default')
+    .db.prepare('INSERT INTO profiles (id, name, color, created_at) VALUES (?, ?, ?, ?)')
+    .run(id, name, 'jade', new Date().toISOString());
+  assert.equal((await app.call('POST', `/api/profiles/${id}/select`, {})).status, 200);
+  return { id };
+}
+
+const museDocument = 'https://connectors.muse.ai/oauth/dym-client.json';
+const callback = 'http://127.0.0.1:47322/callback';
+const metadata = { client_name: 'Muse', redirect_uris: [callback], token_endpoint_auth_method: 'none' };
+const museOptions = {
+  withOAuth: true,
+  clientDocuments: {
+    lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+    transport: async ({ url }) =>
+      url.href === museDocument
+        ? { status: 200, body: JSON.stringify({ client_id: museDocument, ...metadata }), headers: {} as Record<string, string> }
+        : { status: 404, body: '', headers: {} as Record<string, string> },
+  },
+} satisfies NonNullable<Parameters<typeof start>[1]>;
+
+async function startMuse(t: TestContext) {
+  const hooks = await receiver();
+  const app = await start(hooks, museOptions);
+  t.after(async () => {
+    await app.close();
+    await hooks.close();
+  });
+  return app;
+}
+
+// 두 클라이언트의 표시 이름은 같다. 하나만 Muse가 제공한 앱 정보 문서를 쓴다.
+function sdkProvider(muse: boolean) {
+  const state: { client?: OAuthClientInformationMixed; tokens?: OAuthTokens; authUrl?: URL; verifier?: string } = {};
+  const provider: OAuthClientProvider = {
+    redirectUrl: callback,
+    ...(muse && { clientMetadataUrl: museDocument }),
+    clientMetadata: { ...metadata, grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] },
+    clientInformation: () => state.client,
+    saveClientInformation: (c) => void (state.client = c),
+    tokens: () => state.tokens,
+    saveTokens: (t) => void (state.tokens = t),
+    redirectToAuthorization: (url) => void (state.authUrl = url),
+    saveCodeVerifier: (v) => void (state.verifier = v),
+    codeVerifier: () => state.verifier!,
+  };
+  return { state, provider };
+}
+
+interface Enrollment {
+  id: string;
+  name: string;
+  color: string;
+  issuer: string;
+  copy: boolean;
+}
+
+const enrollmentPath = '/api/profiles/enrollment';
+
+async function profiles(app: TestApp) {
+  const res = await app.call('GET', '/api/profiles');
+  assert.equal(res.status, 200);
+  return (await res.json()) as { current: string | null; profiles: ProfileView[]; enrollment?: Enrollment; museSetup?: string };
+}
+
+async function beginEnrollment(app: TestApp, input: { name: string; sourceId?: string; color?: string; pin?: string }) {
+  assert.equal((await app.call('POST', '/api/profiles/leave', {})).status, 204);
+  const before = await profiles(app);
+  const started = await app.call('POST', enrollmentPath, input);
+  assert.equal(started.status, 202);
+  const pending = (await started.json()) as Enrollment;
+  assert.ok(pending.id && pending.color);
+  assert.deepEqual(pending, { id: pending.id, name: input.name, color: input.color ?? pending.color, issuer: app.base, copy: !!input.sourceId });
+  const after = await profiles(app);
+  assert.equal(after.current, null);
+  assert.deepEqual(after.enrollment, pending);
+  assert.deepEqual(after.profiles, before.profiles);
+  return pending;
+}
+
+async function finishEnrollment(app: TestApp, pending: Enrollment, connected: boolean) {
+  const response = await app.call('POST', `${enrollmentPath}/${pending.id}/finish`, {});
+  assert.equal(response.status, connected ? 200 : 202);
+  assert.deepEqual(await response.json(), { connected });
+  const view = await profiles(app);
+  assert.equal(view.current, connected ? pending.id : null);
+  if (connected) {
+    assert.ok(!view.enrollment);
+    assert.equal(view.museSetup, pending.copy ? undefined : 'pending');
+  } else {
+    assert.deepEqual(view.enrollment, pending);
+    assert.ok(!view.profiles.some(({ id }) => id === pending.id));
+  }
+}
+
+async function consentPage(app: TestApp, muse: boolean) {
+  const { state, provider } = sdkProvider(muse);
+  const serverUrl = `${app.base}/mcp`;
+  assert.equal(await auth(provider, { serverUrl }), 'REDIRECT');
+  const authorize = await fetch(state.authUrl!, { redirect: 'manual' });
+  assert.equal(authorize.status, 303);
+  const next = new URL(authorize.headers.get('location')!);
+  const page = await app.call('GET', next.pathname + next.search);
+  return { provider, page, html: await page.text(), serverUrl };
+}
+
+async function approveEnrollment(app: TestApp, pending: Enrollment, write: boolean) {
+  const { provider, page, html, serverUrl } = await consentPage(app, true);
+  assert.equal(page.status, 200);
+  assert.ok(html.includes(pending.name) && html.includes(`프로필 ID ${pending.id}`));
+  const form = new URLSearchParams({
+    request: /name="request" value="([^"]+)"/.exec(html)?.[1] ?? '',
+    nonce: /name="nonce" value="([^"]+)"/.exec(html)?.[1] ?? '',
+    decision: 'allow',
+    ...(write && { write: '1' }),
+  });
+  const approved = await app.call('POST', '/oauth/consent', form.toString(), { 'content-type': 'application/x-www-form-urlencoded' });
+  assert.equal(approved.status, 303);
+  const authorizationCode = new URL(approved.headers.get('location')!).searchParams.get('code');
+  assert.ok(authorizationCode);
+  await finishEnrollment(app, pending, false);
+  return async () => {
+    assert.equal(await auth(provider, { serverUrl, authorizationCode }), 'AUTHORIZED');
+    const tokens = await provider.tokens();
+    assert.ok(tokens?.access_token);
+    return tokens.access_token;
+  };
+}
+
 const text = (result: unknown) => (result as { content: { text: string }[] }).content[0]?.text ?? '';
 const json = (result: unknown) => JSON.parse(text(result));
 
@@ -250,8 +387,7 @@ describe('MCP connections and notifications', () => {
     assert.equal((await reader.client.callTool({ name: 'register_job', arguments: posting })).isError, true);
     await assert.rejects(reader.client.request({ method: 'events/subscribe', params: {} }, z.looseObject({})), { code: -32601 });
     assert.deepEqual(json(await reader.client.callTool({ name: 'list_jobs' })), []);
-    const other = (await (await app.call('POST', '/api/profiles/default/copy', { name: '다른 프로필' })).json()) as { id: string };
-    await app.call('POST', `/api/profiles/${other.id}/select`, {});
+    const other = await selectExisting(app, '다른 프로필');
     const stale = { 'X-Dym-Profile': 'default' };
     assert.equal((await app.call('POST', '/api/mcp/keys', { name: '다른 탭', write: true }, stale)).status, 409);
     assert.equal((await app.call('GET', '/api/mcp/oauth', undefined, stale)).status, 409);
@@ -283,7 +419,7 @@ describe('MCP connections and notifications', () => {
     const hooks = await receiver();
     const app = await start(hooks);
     const original = await keyClient(app, '기존 프로필', true);
-    assert.equal((await app.call('POST', '/api/profiles', { name: '새 프로필' })).status, 201);
+    await selectExisting(app, '새 프로필');
     const reader = await keyClient(app, '경력 조회');
     const writer = await keyClient(app, '경력 편집', true);
     t.after(async () => {
@@ -347,7 +483,7 @@ describe('MCP connections and notifications', () => {
 
   test('검토 대기는 프로필에만 남고 권한과 현재 공고에 맞는 의견만 저장한다', async (t) => {
     const hooks = await receiver();
-    const app = await start(hooks);
+    const app = await start(hooks, museOptions);
     const { client } = await keyClient(app, '검토 편집', true);
     const { client: reader } = await keyClient(app, '검토 조회');
     t.after(async () => {
@@ -412,8 +548,10 @@ describe('MCP connections and notifications', () => {
     assert.equal((await view()).answer?.outdated, true);
     assert.equal((await save({ ...answer, reviewRevision: prior.reviewRevision })).isError, true);
     await app.call('PUT', path, { ...ask, revision: done.revision });
-    const other = (await (await app.call('POST', '/api/profiles/default/copy', { name: '복사본' })).json()) as { id: string };
-    await app.call('POST', `/api/profiles/${other.id}/select`, {});
+    const copy = await beginEnrollment(app, { name: '복사본', sourceId: 'default' });
+    const exchange = await approveEnrollment(app, copy, false);
+    await exchange();
+    await finishEnrollment(app, copy, true);
     assert.equal((await view()).pending, null);
     assert.equal((await view()).answer?.reason, answer.reason);
     assert.equal((await run('list_job_review_requests')).length, 1);
@@ -671,8 +809,7 @@ describe('MCP connections and notifications', () => {
       assert.equal((await app.call('PATCH', `/api/integrations/webhooks/${webhook.id}`, { url: 'http://127.0.0.1:1/x' })).status, 400);
 
       // 다른 프로필은 이 웹훅을 보지도 고치지도 못한다.
-      const other = (await (await app.call('POST', '/api/profiles', { name: '다른 프로필' })).json()) as { id: string };
-      await app.call('POST', `/api/profiles/${other.id}/select`, {});
+      await selectExisting(app, '다른 프로필');
       assert.deepEqual(await (await app.call('GET', '/api/integrations/webhooks')).json(), []);
       assert.equal((await app.call('DELETE', `/api/integrations/webhooks/${webhook.id}`)).status, 404);
       await app.call('POST', '/api/profiles/default/select', {});
@@ -746,25 +883,7 @@ describe('MCP connections and notifications', () => {
     const hooks = await receiver();
     const app = await start(hooks, { withOAuth: true });
     try {
-      const callback = 'http://127.0.0.1:47321/callback';
-      const state: Record<string, unknown> = {};
-      const provider: OAuthClientProvider = {
-        redirectUrl: callback,
-        clientMetadata: {
-          client_name: 'Muse',
-          redirect_uris: [callback],
-          grant_types: ['authorization_code', 'refresh_token'],
-          response_types: ['code'],
-          token_endpoint_auth_method: 'none',
-        },
-        clientInformation: () => state.client as never,
-        saveClientInformation: (c) => void (state.client = c),
-        tokens: () => state.tokens as never,
-        saveTokens: (t) => void (state.tokens = t),
-        redirectToAuthorization: (url) => void (state.authUrl = url),
-        saveCodeVerifier: (v) => void (state.verifier = v),
-        codeVerifier: () => state.verifier as string,
-      };
+      const { state, provider } = sdkProvider(false);
       assert.equal(await auth(provider, { serverUrl: `${app.base}/mcp`, scope: 'deungyongmun offline_access' }), 'REDIRECT');
       const authorize = await fetch(state.authUrl as URL, { redirect: 'manual' });
       assert.equal(authorize.status, 303);
@@ -804,7 +923,7 @@ describe('MCP connections and notifications', () => {
       assert.equal(approved.status, 303);
       const code = new URL(approved.headers.get('location') ?? '').searchParams.get('code') ?? '';
       assert.equal(await auth(provider, { serverUrl: `${app.base}/mcp`, authorizationCode: code }), 'AUTHORIZED');
-      assert.match((state.tokens as { access_token: string }).access_token, /^dym_at_/);
+      assert.match(state.tokens!.access_token, /^dym_at_/);
 
       const client = new Client({ name: 'oauth', version: '1' });
       await client.connect(new StreamableHTTPClientTransport(new URL(`${app.base}/mcp`), { authProvider: provider }));
@@ -821,7 +940,7 @@ describe('MCP connections and notifications', () => {
       assert.deepEqual(await oauthGrants(app), []);
       const denied = await fetch(`${app.base}/mcp`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${(state.tokens as { access_token: string }).access_token}`, 'content-type': 'application/json' },
+        headers: { Authorization: `Bearer ${state.tokens!.access_token}`, 'content-type': 'application/json' },
         body: '{}',
       });
       assert.equal(denied.status, 401);
@@ -837,41 +956,103 @@ describe('MCP connections and notifications', () => {
 });
 
 describe('Meta Muse', () => {
+  test('신규 프로필은 Muse 토큰 교환 직후부터 사용 가능하며 등록을 시작한 브라우저에서 선택한다', async (t) => {
+    const app = await startMuse(t);
+    const input = { name: '연결 테스트', color: 'jade', pin: '3579' };
+    for (const path of ['/api/profiles', '/api/profiles/default/copy', enrollmentPath]) {
+      assert.equal((await app.call('POST', path, input)).status, 409, path);
+    }
+    const pending = await beginEnrollment(app, input);
+    const { id, name } = pending;
+    await finishEnrollment(app, pending, false);
+    assert.equal((await app.call('POST', `/api/profiles/${id}/select`, { pin: input.pin })).status, 404);
+    const exchange = await approveEnrollment(app, pending, true);
+    assert.ok(!app.hub.list().some((profile) => profile.id === id));
+    const client = await connect(app, 'muse', await exchange());
+    t.after(() => client.close());
+    assert.deepEqual(json(await client.callTool({ name: 'get_workspace' })), { profileId: id, profile: name, write: true });
+    assert.deepEqual(json(await client.callTool({ name: 'list_resumes' })), []);
+    assert.deepEqual(
+      app.hub.list().filter((profile) => profile.id === id),
+      [{ id, name, color: input.color, locked: true, main: false }],
+    );
+    const otherBrowser = await fetch(`${app.base}${enrollmentPath}/${id}/finish`, {
+      method: 'POST',
+      headers: { cookie: `dym_session=${app.jar.get('dym_session')}`, Origin: app.base, 'content-type': 'application/json' },
+      body: '{}',
+    });
+    assert.ok(otherBrowser.status >= 400 && otherBrowser.status < 500);
+    await finishEnrollment(app, pending, true);
+    const grants = await oauthGrants(app);
+    assert.deepEqual(
+      grants.map(({ muse, write }) => [muse, write]),
+      [[true, true]],
+    );
+    await app.call('POST', '/api/profiles/leave', {});
+    assert.equal((await app.call('POST', `/api/profiles/${id}/select`, {})).status, 403);
+    assert.equal((await app.call('POST', `/api/profiles/${id}/select`, { pin: input.pin })).status, 200);
+  });
+
+  test('이름만 Muse인 클라이언트로는 가입할 수 없으며 승인한 뒤 취소해도 프로필이 생기지 않는다', async (t) => {
+    const app = await startMuse(t);
+    const before = app.hub.list();
+    const pending = await beginEnrollment(app, { name: '취소 테스트' });
+    const { page, html } = await consentPage(app, false);
+    assert.ok(page.status < 500);
+    assert.doesNotMatch(html, /name="decision" value="allow"/);
+    await finishEnrollment(app, pending, false);
+    const exchange = await approveEnrollment(app, pending, true);
+    assert.equal((await app.call('DELETE', `${enrollmentPath}/${pending.id}`)).status, 204);
+    assert.ok(!(await profiles(app)).enrollment);
+    await assert.rejects(exchange, InvalidGrantError);
+    assert.deepEqual(app.hub.list(), before);
+    assert.equal((await profiles(app)).current, null);
+    assert.equal((await app.call('POST', `/api/profiles/${pending.id}/select`, {})).status, 404);
+  });
+
+  test('복사본은 별도의 Muse 승인으로 생성되고 원본의 공고만 복제하며 연결과 수정 권한은 따라오지 않는다', async (t) => {
+    const app = await startMuse(t);
+    const source = await beginEnrollment(app, { name: '원본' });
+    const issue = await approveEnrollment(app, source, true);
+    const original = await connect(app, 'muse', await issue());
+    t.after(() => original.close());
+    await finishEnrollment(app, source, true);
+    const [initialGrant] = await oauthGrants(app);
+    const key = await keyClient(app, '별도 연결', true);
+    await key.client.close();
+    const posting = { company: '샘플 회사', title: '서버 개발자', description: '서버 개발 업무' };
+    const job = await original.callTool({ name: 'register_job', arguments: posting });
+    assert.ok(!job.isError, text(job));
+
+    const copy = await beginEnrollment(app, { name: '복사본', sourceId: source.id });
+    assert.notEqual(copy.id, source.id);
+    await finishEnrollment(app, copy, false);
+    const issueReadOnly = await approveEnrollment(app, copy, false);
+    const reader = await connect(app, 'muse', await issueReadOnly());
+    t.after(() => reader.close());
+    assert.deepEqual(json(await reader.callTool({ name: 'get_workspace' })), { profileId: copy.id, profile: copy.name, write: false });
+    assert.equal((await reader.callTool({ name: 'register_job', arguments: posting })).isError, true);
+    assert.equal(json(await reader.callTool({ name: 'list_jobs' }))[0].id, json(job).id);
+    await finishEnrollment(app, copy, true);
+    assert.deepEqual(await (await app.call('GET', '/api/mcp/keys')).json(), []);
+    const grants = await oauthGrants(app);
+    assert.deepEqual(
+      grants.map(({ muse, write }) => [muse, write]),
+      [[true, false]],
+    );
+    assert.notEqual(grants[0].id, initialGrant.id);
+    assert.equal((await app.call('DELETE', `/api/mcp/oauth/${grants[0].id}`)).status, 204);
+    assert.deepEqual(json(await original.callTool({ name: 'get_workspace' })), { profileId: source.id, profile: source.name, write: true });
+  });
+
   test('signs in with a client ID metadata document; the owner is told what to ask, and its checks show in settings', async () => {
     assert.equal(MUSE_REQUEST, pollRequest('등용문'), 'same sentence as hkaimcp');
     const hooks = await receiver();
-    const doc = 'https://connectors.muse.ai/oauth/dym-client.json';
-    const callback = 'http://127.0.0.1:47322/callback';
-    const app = await start(hooks, {
-      withOAuth: true,
-      clientDocuments: {
-        lookup: async () => [{ address: '93.184.216.34', family: 4 }],
-        transport: async ({ url }) =>
-          url.href === doc
-            ? {
-                status: 200,
-                body: JSON.stringify({ client_id: doc, client_name: 'Muse', redirect_uris: [callback], token_endpoint_auth_method: 'none' }),
-                headers: {} as Record<string, string>,
-              }
-            : { status: 404, body: '', headers: {} as Record<string, string> },
-      },
-    });
+    const app = await start(hooks, museOptions);
     try {
-      const state: Record<string, unknown> = {};
-      const provider: OAuthClientProvider & { clientMetadataUrl: string } = {
-        redirectUrl: callback,
-        clientMetadataUrl: doc,
-        clientMetadata: { client_name: 'Muse', redirect_uris: [callback], token_endpoint_auth_method: 'none' },
-        clientInformation: () => state.client as never,
-        saveClientInformation: (c) => void (state.client = c),
-        tokens: () => state.tokens as never,
-        saveTokens: (t) => void (state.tokens = t),
-        redirectToAuthorization: (url) => void (state.authUrl = url),
-        saveCodeVerifier: (v) => void (state.verifier = v),
-        codeVerifier: () => state.verifier as string,
-      };
+      const { state, provider } = sdkProvider(true);
       assert.equal(await auth(provider, { serverUrl: `${app.base}/mcp` }), 'REDIRECT');
-      assert.equal((state.authUrl as URL).searchParams.get('client_id'), doc);
+      assert.equal(state.authUrl?.searchParams.get('client_id'), museDocument);
       const authorize = await fetch(state.authUrl as URL, { redirect: 'manual' });
       const location = new URL(authorize.headers.get('location') ?? '');
       const html = await (await app.call('GET', location.pathname + location.search)).text();
@@ -882,7 +1063,7 @@ describe('Meta Muse', () => {
       const nonce = /name="nonce" value="([^"]+)"/.exec(html)?.[1] ?? '';
       const request = /name="request" value="([^"]+)"/.exec(html)?.[1] ?? '';
       const approval = new URLSearchParams({ request, nonce, decision: 'allow', write: '1' }).toString();
-      const other = (await (await app.call('POST', '/api/profiles', { name: '다른 탭에서 선택' })).json()) as { id: string };
+      const other = await selectExisting(app, '다른 탭에서 선택');
       const stale = await app.call('POST', '/oauth/consent', approval, { 'content-type': 'application/x-www-form-urlencoded' });
       assert.equal(stale.status, 400, 'consent cannot silently move to a different profile');
       await app.call('POST', '/api/profiles/default/select', {});
@@ -898,7 +1079,7 @@ describe('Meta Muse', () => {
       assert.equal(original.lastPoll, null);
       assert.equal(original.write, true);
       assert.equal(original.muse, true);
-      const originalHeaders = { Authorization: `Bearer ${(state.tokens as { access_token: string }).access_token}` };
+      const originalHeaders = { Authorization: `Bearer ${state.tokens!.access_token}` };
       const client = new Client({ name: 'muse', version: '1' });
       await client.connect(new StreamableHTTPClientTransport(new URL(`${app.base}/mcp`), { authProvider: provider }));
       assert.deepEqual(json(await client.callTool({ name: 'get_workspace' })), { profileId: 'default', profile: '나', write: true });
@@ -918,7 +1099,7 @@ describe('Meta Muse', () => {
       await app.call('POST', `/api/profiles/${other.id}/select`, {});
       assert.deepEqual(await oauthGrants(app), []);
       assert.equal((await app.call('DELETE', `/api/mcp/oauth/${original.id}`)).status, 404);
-      delete state.tokens;
+      state.tokens = undefined;
       assert.equal(await auth(provider, { serverUrl: `${app.base}/mcp` }), 'REDIRECT');
       const again = await fetch(state.authUrl as URL, { redirect: 'manual' });
       const next = new URL(again.headers.get('location') ?? '');
@@ -940,7 +1121,7 @@ describe('Meta Muse', () => {
       await reader.connect(new StreamableHTTPClientTransport(new URL(`${app.base}/mcp`), { authProvider: provider }));
       assert.deepEqual(json(await reader.callTool({ name: 'get_workspace' })), { profileId: other.id, profile: '다른 탭에서 선택', write: false });
       await reader.close();
-      const headers = { Authorization: `Bearer ${(state.tokens as { access_token: string }).access_token}` };
+      const headers = { Authorization: `Bearer ${state.tokens!.access_token}` };
       assert.equal((await app.call('GET', '/mcp', undefined, headers)).status, 405, 'valid token, POST required');
       assert.equal((await app.call('DELETE', `/api/profiles/${other.id}`, {})).status, 204);
       assert.equal((await app.call('POST', '/mcp', {}, headers)).status, 401);

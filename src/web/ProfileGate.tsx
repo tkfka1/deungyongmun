@@ -52,6 +52,7 @@ function Swatches({ value, colors, onChange }: { value: ProfileColor; colors: Pr
 }
 
 type Editing = { mode: 'add' } | { mode: 'edit' | 'copy'; profile: Profile } | null;
+const museUnavailable = 'Muse 연결 설정이 필요합니다.';
 
 export function ProfileGate({ state, onEntered, onChanged }: { state: ProfilesState; onEntered: (id: string) => void; onChanged: () => Promise<void> }) {
   const dialogs = useDialogs();
@@ -64,8 +65,10 @@ export function ProfileGate({ state, onEntered, onChanged }: { state: ProfilesSt
   const [pin, setPin] = useState('');
   const [currentPin, setCurrentPin] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [setupBlocked, setSetupBlocked] = useState(false);
   const [busy, setBusy] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
+  const needsSetup = state.museRequired && !state.museAvailable;
 
   useEffect(() => {
     document.title = '누가 쓰나요? · 登龍門';
@@ -89,6 +92,7 @@ export function ProfileGate({ state, onEntered, onChanged }: { state: ProfilesSt
   };
 
   const openAdd = () => {
+    if (needsSetup) return setSetupBlocked(true);
     setError(null);
     setName('');
     setColor(state.colors[state.profiles.length % state.colors.length] ?? 'crimson');
@@ -128,6 +132,7 @@ export function ProfileGate({ state, onEntered, onChanged }: { state: ProfilesSt
   const save = async (e: FormEvent) => {
     e.preventDefault();
     if (!editing || busy) return;
+    if (editing.mode !== 'edit' && needsSetup) return setError(museUnavailable);
     if (!name.trim()) return setError('프로필 이름을 입력해 주세요.');
     if (editing.mode !== 'copy' && pinOn && pin.length !== 4 && (editing.mode === 'add' || !editing.profile.locked))
       return setError('PIN 숫자 4자리를 입력해 주세요.');
@@ -135,7 +140,16 @@ export function ProfileGate({ state, onEntered, onChanged }: { state: ProfilesSt
     setBusy(true);
     setError(null);
     try {
-      if (editing.mode === 'add') {
+      if (state.museRequired && editing.mode !== 'edit') {
+        await profilesApi.enroll({
+          name: name.trim(),
+          ...(editing.mode === 'copy'
+            ? { sourceId: editing.profile.id, ...(editing.profile.locked && { pin: currentPin }) }
+            : { color, ...(pinOn && { pin }) }),
+        });
+        await onChanged();
+        setEditing(null);
+      } else if (editing.mode === 'add') {
         const p = await profilesApi.create({ name: name.trim(), color, ...(pinOn ? { pin } : {}) });
         onEntered(p.id);
       } else if (editing.mode === 'copy') {
@@ -187,6 +201,7 @@ export function ProfileGate({ state, onEntered, onChanged }: { state: ProfilesSt
   };
 
   const canAdd = state.profiles.length < 8;
+  const addLabel = state.museRequired ? 'Muse 연결하기' : editing?.mode === 'copy' ? '복사본 만들기' : '프로필 만들기';
 
   return (
     <main className="dym-gate" id="main">
@@ -230,6 +245,11 @@ export function ProfileGate({ state, onEntered, onChanged }: { state: ProfilesSt
           </li>
         )}
       </ul>
+      {setupBlocked && needsSetup && (
+        <p role="alert" className="hk-text-danger">
+          {museUnavailable}
+        </p>
+      )}
       <button className="dym-outline-btn" type="button" aria-pressed={manage} onClick={() => setManage((m) => !m)}>
         {manage ? '완료' : '프로필 관리'}
       </button>
@@ -250,7 +270,7 @@ export function ProfileGate({ state, onEntered, onChanged }: { state: ProfilesSt
       <FormDialog
         open={!!editing}
         title={editing?.mode === 'copy' ? '프로필 복사' : editing?.mode === 'add' ? '프로필 추가' : '프로필 편집'}
-        submitLabel={editing?.mode === 'copy' ? '복사본 만들기' : editing?.mode === 'add' ? '프로필 만들기' : '변경 사항 저장'}
+        submitLabel={editing?.mode === 'edit' ? '변경 사항 저장' : addLabel}
         busy={busy}
         error={error}
         onClose={() => setEditing(null)}
@@ -295,6 +315,7 @@ export function ProfileGate({ state, onEntered, onChanged }: { state: ProfilesSt
               type="button"
               disabled={busy}
               onClick={() => {
+                if (needsSetup) return setError(museUnavailable);
                 const profile = editing.profile;
                 setName(profile.name.slice(0, 17) + ' 복사');
                 setCurrentPin('');

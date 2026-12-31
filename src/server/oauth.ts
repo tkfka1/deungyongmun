@@ -12,7 +12,9 @@ import { escapeHtml } from '../shared/render.js';
 import { PROFILE_COOKIE, SESSION_COOKIE } from './auth.js';
 import { isLoopbackHost } from './config.js';
 
-type Profile = { id: string; name: string };
+type Profile = { id: string; name: string; enrollment?: 'new' | 'copy' };
+
+class InvalidEnrollment extends Error {}
 
 const GRANTS_PER_PROFILE = 25;
 const NONCE = /^[A-Za-z0-9_-]{43}$/;
@@ -37,7 +39,8 @@ const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(
 export function createMcpOAuth(
   db: DatabaseSync,
   origin: string,
-  getProfile: (cookie: string | undefined) => Profile | null,
+  getProfile: (cookie: string | undefined, c: Context) => Profile | null,
+  enroll: (id: string, saveGrant: () => void) => boolean,
   clientDocuments?: ClientMetadataDocumentOptions,
 ) {
   const configured = new URL(origin);
@@ -62,6 +65,7 @@ export function createMcpOAuth(
       .update(JSON.stringify([nonce, request, profile, getCookie(c, SESSION_COOKIE)]))
       .digest('base64url');
 
+  const store = sqliteStore(db);
   const oauth = createOAuthServer({
     issuer,
     resource: `${issuer}/mcp`,
@@ -74,7 +78,21 @@ export function createMcpOAuth(
     defaultScopes: ['read', 'write'],
     tokenPrefix: 'dym',
     resourceName: '등용문',
-    store: sqliteStore(db),
+    store: {
+      ...store,
+      saveGrant(grant) {
+        if (!grant.extra?.enrollment) return store.saveGrant(grant);
+        // hkaimcp가 클라이언트, 승인 코드, PKCE를 검증한 후에만 실행된다.
+        // sqliteStore는 동기로 쓰므로 프로필과 최초 연결을 같은 트랜잭션에서 확정한다.
+        if (
+          grant.extra.platform !== 'muse' ||
+          !enroll(grant.subject, () => {
+            if (store.saveGrant(grant) !== undefined) throw new Error('동기식 OAuth 저장소가 필요합니다.');
+          })
+        )
+          throw new InvalidEnrollment();
+      },
+    },
     // client_id가 HTTPS 주소인 클라이언트(OAuth Client ID Metadata Documents, MCP 2025-11-25)는 등록 없이 그 문서로 확인한다.
     clientIdMetadataDocuments: clientDocuments ?? true,
   });
@@ -90,7 +108,14 @@ export function createMcpOAuth(
   /** /.well-known/*, /register, /authorize, /token, /revoke. 로그인 없이 열려 있어야 한다. */
   const publicRoutes: MiddlewareHandler = async (c, next) => {
     const address = clientAddress(c);
-    return (await oauth.handle(c.req.raw, address ? { clientAddress: address } : {})) ?? next();
+    try {
+      return (await oauth.handle(c.req.raw, address ? { clientAddress: address } : {})) ?? next();
+    } catch (err) {
+      if (!(err instanceof InvalidEnrollment)) throw err;
+      c.header('Cache-Control', 'no-store');
+      c.header('Pragma', 'no-cache');
+      return c.json({ error: 'invalid_grant', error_description: 'Profile setup expired or was cancelled.' }, 400);
+    }
   };
 
   const consentRoutes = new Hono();
@@ -104,10 +129,13 @@ export function createMcpOAuth(
     if (!request.scopes.some(({ name }) => name === 'read' || name === 'deungyongmun')) {
       return c.html(page('<p>조회 권한이 필요합니다. 클라이언트에서 read 범위를 포함해 다시 요청하세요.</p>'), 400);
     }
-    const profile = getProfile(getCookie(c, PROFILE_COOKIE));
+    const profile = getProfile(getCookie(c, PROFILE_COOKIE), c);
     if (!profile) {
       const resume = `/oauth/consent?request=${encodeURIComponent(requestId)}`;
       return c.html(page(`<p>먼저 등용문에서 연결할 프로필을 선택하세요.</p><p><a href="/?authorize=${encodeURIComponent(resume)}">프로필 선택</a></p>`));
+    }
+    if (profile.enrollment && request.platform !== 'muse') {
+      return c.html(page('<p>새 프로필은 Muse에서 연결해 주세요.</p>'), 403);
     }
     if ((await oauth.grants(profile.id)).length >= GRANTS_PER_PROFILE) {
       return c.html(page('<p>연결을 추가하려면 설정에서 기존 OAuth 연결을 해제하세요.</p>'), 409);
@@ -123,7 +151,8 @@ export function createMcpOAuth(
 <dl><dt>클라이언트</dt><dd>${escapeHtml(who)}</dd>${request.clientIdHost ? `<dt>앱 정보를 올린 곳</dt><dd>${escapeHtml(request.clientIdHost)}</dd>` : ''}
 <dt>연결할 프로필</dt><dd>${escapeHtml(profile.name)}<small class="profile-id">프로필 ID ${escapeHtml(profile.id)}</small></dd>
 <dt>응답을 받을 곳</dt><dd>${escapeHtml(request.redirectLabel)}</dd></dl>
-${muse ? `<p>Meta Muse는 알림을 받지 못하고 정해 둔 때마다 확인합니다. 승인한 뒤 Muse에게 이렇게 말하세요: 「${escapeHtml(MUSE_REQUEST)}」</p>` : ''}
+${profile.enrollment === 'copy' ? '<p>연결이 끝나면 복사본이 생성됩니다. Muse는 복사한 이력서와 경력, 공고, 지원 기록을 읽을 수 있습니다.</p>' : profile.enrollment ? '<p>연결이 끝나면 이 이름으로 새 프로필을 만듭니다.</p>' : ''}
+${muse && !profile.enrollment ? `<p>Meta Muse는 알림을 받지 못하고 정해 둔 때마다 확인합니다. 승인한 뒤 Muse에게 이렇게 말하세요: 「${escapeHtml(MUSE_REQUEST)}」</p>` : ''}
 ${request.redirectKind === 'loopback' ? '<p>이 컴퓨터에서 연결을 시작한 앱인지 확인하세요.</p>' : ''}
 <p>이 앱이 선택한 프로필의 이력서, 경력, 공고, 지원 기록, 알림을 읽을 수 있습니다. 설정에서 언제든 연결을 해제할 수 있습니다.</p>
 <form method="post" action="/oauth/consent">
@@ -142,7 +171,7 @@ ${request.scopes.some(({ name }) => name === 'write') ? '<label><input type="che
     const cookie = getCookie(c, nonceCookie) ?? '';
     const requestId = typeof body.request === 'string' ? body.request : '';
     const decision = body.decision;
-    const profile = getProfile(getCookie(c, PROFILE_COOKIE));
+    const profile = getProfile(getCookie(c, PROFILE_COOKIE), c);
     const expired = () => c.html(page('<p>승인 요청이 만료되었거나 프로필이 바뀌었습니다. 클라이언트에서 다시 연결해 주세요.</p>'), 400);
     if (
       !profile ||
@@ -154,7 +183,7 @@ ${request.scopes.some(({ name }) => name === 'write') ? '<label><input type="che
       return expired();
     }
     const request = await oauth.pending(requestId);
-    if (!request) return expired();
+    if (!request || (profile.enrollment && request.platform !== 'muse')) return expired();
     const requested = request.scopes.map(({ name }) => name);
     const scopes: string[] = requested.filter((name) => name === 'read' || name === 'deungyongmun');
     if (decision === 'allow' && !scopes.length) return expired();
@@ -167,7 +196,7 @@ ${request.scopes.some(({ name }) => name === 'write') ? '<label><input type="che
       return c.html(page('<p>연결을 추가하려면 설정에서 기존 OAuth 연결을 해제하세요.</p>'), 409);
     }
     // 연결 표시에는 OAuth 서버가 판별한 플랫폼만 쓴다. 읽기·쓰기 권한은 승인한 범위로만 정한다.
-    const extra = request.platform === 'muse' ? { platform: request.platform } : undefined;
+    const extra = request.platform === 'muse' ? { platform: request.platform, ...(profile.enrollment && { enrollment: true }) } : undefined;
     const destination = decision === 'allow' ? await oauth.approve(requestId, { subject: profile.id, scopes, extra }) : await oauth.deny(requestId);
     return destination ? c.redirect(destination, 303) : expired();
   });

@@ -3,18 +3,28 @@
 // POST /__e2e/reset 은 데이터를 지우고 예시 이력서로 다시 시작한다 (테스트마다 호출).
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { serve } from '@hono/node-server';
 import type { CompletionRequest, CompletionResult } from '../src/server/ai/types.js';
 import { AiManager } from '../src/server/ai/manager.js';
 import { createApp, fontDir } from '../src/server/app.js';
+import { makeAccount } from '../src/server/config.js';
 import { Store } from '../src/server/db.js';
+import { startMuseSetup } from '../src/server/onboarding/index.js';
 import { PdfRenderer } from '../src/server/pdf.js';
 import { ProfileHub } from '../src/server/profiles.js';
 import { IMPORT_SYSTEM_PROMPT } from '../src/server/profile/importer.js';
 import { headingId } from '../src/shared/chatTargets.js';
 
 const port = Number(process.env.E2E_PORT ?? 4799);
+/** Muse 앱의 응답 주소(가짜). 서버와 다른 포트라야 hkaimcp가 허용한다.
+ * Chromium은 서버 리다이렉트(303) 뒤의 요청을 Playwright route로 가로채지 않으므로 이 포트에서 실제로 답한다. */
+export const MUSE_CALLBACK = `http://127.0.0.1:${port + 1}/callback`;
+createServer((_req, res) => {
+  res.writeHead(200, { 'content-type': 'text/plain' });
+  res.end('OK');
+}).listen(port + 1, '127.0.0.1');
 
 /** 채팅 요청에 돌려줄 답. 안전한 제안 1건, 새 숫자가 들어가 「확인 필요」가 되는 제안 1건, 선택지 질문 1개. */
 export const CHAT_REPLY = {
@@ -95,7 +105,9 @@ let store: Store | null = null;
 let hub: ProfileHub | null = null;
 let app: ReturnType<ProfileHub['root']>;
 
-function reset(onboarding = false, agentMode = false) {
+function reset(options = new URLSearchParams()) {
+  const agentMode = options.get('agent') === '1';
+  const oauth = agentMode && options.get('muse') === '1';
   // 앞 테스트의 요청이 아직 돌고 있을 수 있으니 이전 DB는 조금 뒤에 닫는다.
   const old = { store, hub, dataDir };
   if (old.store)
@@ -109,14 +121,34 @@ function reset(onboarding = false, agentMode = false) {
   store.seedIfEmpty();
   // claude CLI가 설치된 것처럼 보이게 하고 켜 둔다. 실제 실행은 FakeAi.complete가 대신한다.
   const ai = agentMode ? undefined : new FakeAi(store.db, (command) => (command === 'claude' ? '/usr/bin/claude' : null));
-  const config = { host: '127.0.0.1', account: null, dataDir };
-  hub = new ProfileHub({ config, store, pdf, ai, createApp: (s, publish) => createApp({ config, store: s, pdf, ai, publish }) });
+  const origin = `http://127.0.0.1:${port}`;
+  const config = { host: '127.0.0.1', account: oauth ? makeAccount('e2e', 'local-test-only') : null, dataDir, ...(oauth && { mcpOrigin: origin }) };
+  hub = new ProfileHub({
+    config,
+    store,
+    pdf,
+    ai,
+    createApp: (s, publish) => createApp({ config, store: s, pdf, ai, publish }),
+    // 외부에 접속하지 않고 클라이언트 정보 문서만 대체한다. 승인, 코드 교환, 권한 판별은 실제 서버가 처리한다.
+    clientDocuments: {
+      lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+      transport: async ({ url }) => {
+        // hkaimcp는 서버 자신의 origin으로 돌아오는 redirect를 막는다. 테스트는 다른 루프백 포트를 쓰고 브라우저에서 가로챈다.
+        const metadata = { client_id: url.href, client_name: 'Muse', redirect_uris: [MUSE_CALLBACK], token_endpoint_auth_method: 'none' };
+        return { status: 200, body: JSON.stringify(metadata), headers: {} };
+      },
+    },
+  });
+  if (options.get('existing') === '1') {
+    store.db.prepare("INSERT INTO profiles (id,name,color,created_at) VALUES ('existing','새 프로필','jade',?)").run(new Date().toISOString());
+    startMuseSetup(hub.storeFor('existing').db);
+  }
   app = hub.root();
   hub.appFor('default'); // 표를 만든다 (migrate)
   ai?.saveSetting('claude', { enabled: true });
   ai?.setDefault('claude');
   // 기본은 처음 설정을 마친 상태. 처음 설정 테스트만 ?onboarding=1로 초기화한다.
-  if (!onboarding) store.db.prepare("INSERT INTO app_settings (key, value) VALUES ('onboarding.done', 'e2e')").run();
+  if (options.get('onboarding') !== '1') store.db.prepare("INSERT INTO app_settings (key, value) VALUES ('onboarding.done', 'e2e')").run();
 }
 reset();
 
@@ -127,7 +159,7 @@ serve(
     fetch: (req) => {
       const url = new URL(req.url);
       if (url.pathname === '/__e2e/reset' && req.method === 'POST') {
-        reset(url.searchParams.get('onboarding') === '1', url.searchParams.get('agent') === '1');
+        reset(url.searchParams);
         return new Response(null, { status: 204 });
       }
       return app.fetch(req);

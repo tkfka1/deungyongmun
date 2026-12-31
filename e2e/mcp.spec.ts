@@ -117,7 +117,8 @@ test('에이전트 설정은 현재 프로필의 Muse 연결, 요청 예시, 승
 });
 
 test('수정은 명시적으로 허용한 MCP 키에서만 가능하고 이전 탭은 바뀐 프로필에 키를 발급하지 못한다', async ({ app, page }) => {
-  await app.useAgentMode();
+  await page.request.post('/__e2e/reset?agent=1&existing=1');
+  await expect(await page.request.post('/api/profiles/default/select', { data: {} })).toBeOK();
   await app.open('#/settings');
   const panel = page.getByRole('region', { name: 'MCP 연결' });
   await panel.getByRole('button', { name: '직접 만든 봇' }).click();
@@ -155,7 +156,7 @@ test('수정은 명시적으로 허용한 MCP 키에서만 가능하고 이전 �
   await issue.click();
   await panel.getByLabel('클라이언트 이름').fill('다른 탭에서 프로필 변경');
   await write.check();
-  await expect(await page.request.post('/api/profiles', { data: { name: '새 프로필' } })).toBeOK();
+  await expect(await page.request.post('/api/profiles/existing/select', { data: {} })).toBeOK();
   const blocked = page.waitForResponse((response) => response.url().endsWith('/api/mcp/keys') && response.request().method() === 'POST');
   await submit.click();
   expect((await blocked).status()).toBe(409);

@@ -7,6 +7,7 @@ import type { CareerIntake } from '../../shared/careerIntake.js';
 import { createApp } from '../app.js';
 import { Store } from '../db.js';
 import { startMuseSetup } from '../onboarding/index.js';
+import type { ProfilePlan } from '../profileEnrollment.js';
 import { ProfileHub } from '../profiles.js';
 import { careerGraph, profileGraph, saveCategory, saveItem, saveMemo } from './graph.js';
 import { getIntake, updateIntake } from './intake.js';
@@ -150,13 +151,15 @@ test('복사본에 인터뷰 답변을 보존하고, 원본과 별도로 수정�
     const settings = () => store.db.prepare("SELECT * FROM app_settings WHERE key <> 'career.intake' ORDER BY key").all();
     const before = { settings: settings(), documents: store.listResumes() };
     const source = await answer(await read(), { role: '개발', skipped: ['location'] });
-    const response = await hub.root().request('http://127.0.0.1/api/profiles/default/copy', {
-      method: 'POST',
-      headers: { host: '127.0.0.1', 'content-type': 'application/json' },
-      body: JSON.stringify({ name: '복사본' }),
-    });
-    assert.equal(response.status, 201);
-    const copy = hub.storeFor((await response.json()).id);
+    // Muse가 필요한 모드라 복사본은 Muse 토큰 교환이 만든다. 그 마지막 단계만 직접 부른다.
+    const internals = hub as unknown as {
+      plan(body: object, sourceId?: string): ProfilePlan | { error: string };
+      createProfile(plan: ProfilePlan, saveGrant?: () => void): void;
+    };
+    const plan = internals.plan({ name: '복사본' }, 'default');
+    assert.ok(!('error' in plan));
+    internals.createProfile(plan, () => {});
+    const copy = hub.storeFor(plan.id);
     const state = getIntake(copy);
     assert.deepEqual(state, { ...source, revision: state.revision });
     assert.notEqual(state.revision, source.revision);

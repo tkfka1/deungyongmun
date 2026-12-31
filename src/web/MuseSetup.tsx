@@ -1,16 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type McpOAuthStatus } from './api';
 import { firstRequest, latestMuseGrant, museUrl } from './muse';
-import { initial, profilesApi, type Profile } from './profilesApi';
+import { initial, profilesApi, type MuseEnrollment, type Profile } from './profilesApi';
 import { CopyField } from './ui/CopyField';
 import { Icon } from './ui/Icon';
 
 interface Props {
-  profile: Profile;
+  profile: Profile | MuseEnrollment;
   onExit: (destination: 'home' | 'profile') => Promise<void>;
 }
 
-/** 새 프로필의 첫 화면. 승인과 토큰 교환은 Muse에서 시작한 OAuth 흐름이 처리한다. */
+function staleEnrollment(error: unknown) {
+  const status = (error as { status?: number })?.status;
+  return status === 409 || status === 410;
+}
+
+/** 승인을 기다리는 동안에는 프로필 선택 쿠키가 없어도 가입 API만 사용할 수 있다. */
 export function MuseSetup({ profile, onExit }: Props) {
   const [status, setStatus] = useState<McpOAuthStatus>();
   const [error, setError] = useState('');
@@ -19,20 +24,36 @@ export function MuseSetup({ profile, onExit }: Props) {
   const [checked, setChecked] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const controller = useRef<AbortController | null>(null);
-  const grant = status && latestMuseGrant(status.grants);
-  const url = status?.issuer && new URL('/mcp', status.issuer).href;
+  const enrolling = 'copy' in profile;
+  const grant = !enrolling && status ? latestMuseGrant(status.grants) : undefined;
+  const issuer = enrolling ? profile.issuer : status?.issuer;
+  const url = issuer && new URL('/mcp', issuer).href;
   const title = grant ? 'Muse 연결 완료' : 'Muse 연결';
 
   const check = useCallback(
     async (manual = false) => {
+      // 포커스, 탭 전환과 주기 확인이 겹쳐도 생성 요청은 한 번만 보낸다.
+      if (enrolling && controller.current) return;
       controller.current?.abort();
       const request = new AbortController();
       controller.current = request;
-      setChecking(true);
-      setError('');
+      if (!enrolling || manual) setChecking(true);
       try {
+        if (enrolling) {
+          const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15000)]);
+          const result = await profilesApi.finishEnrollment(profile.id, signal).catch((err) => {
+            if (staleEnrollment(err)) return null;
+            throw err;
+          });
+          if (request.signal.aborted) return;
+          if (!result || result.connected) return await onExit('home');
+          setError('');
+          if (manual) setChecked(true);
+          return;
+        }
         const next = await api.mcpOAuth(profile.id, request.signal);
         if (request.signal.aborted) return;
+        setError('');
         setStatus(next);
         if (manual) setChecked(true);
       } catch (err) {
@@ -41,10 +62,11 @@ export function MuseSetup({ profile, onExit }: Props) {
           setError((err as Error).message);
         }
       } finally {
+        if (controller.current === request) controller.current = null;
         if (!request.signal.aborted) setChecking(false);
       }
     },
-    [profile.id],
+    [enrolling, profile.id, onExit],
   );
 
   useEffect(() => {
@@ -56,22 +78,30 @@ export function MuseSetup({ profile, onExit }: Props) {
     const refresh = () => {
       if (!document.hidden) void check();
     };
-    refresh();
+    const timer = enrolling ? window.setInterval(refresh, 3000) : undefined;
+    const initial = window.setTimeout(refresh, 0);
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
     return () => {
+      window.clearTimeout(initial);
+      window.clearInterval(timer);
       controller.current?.abort();
+      controller.current = null;
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [check, leaving]);
+  }, [check, leaving, enrolling]);
 
   async function leave(destination: 'home' | 'profile' | 'switch') {
     if (leaving) return;
     setExitError('');
     setLeaving(true);
     try {
-      if (destination === 'switch') await profilesApi.leave();
+      if (enrolling) {
+        await profilesApi.cancelEnrollment(profile.id).catch((err) => {
+          if (!staleEnrollment(err)) throw err;
+        });
+      } else if (destination === 'switch') await profilesApi.leave();
       else await api.finishMuseSetup(profile.id);
       await onExit(destination === 'profile' ? 'profile' : 'home');
     } catch (err) {
@@ -87,7 +117,13 @@ export function MuseSetup({ profile, onExit }: Props) {
           登龍門
         </span>
         <button type="button" className="hk-btn hk-btn--ghost" disabled={leaving} onClick={() => void leave('switch')}>
-          <Icon name="users" small /> 프로필 변경
+          {enrolling ? (
+            '만들기 취소'
+          ) : (
+            <>
+              <Icon name="users" small /> 프로필 변경
+            </>
+          )}
         </button>
       </div>
       <div className="dym-muse-setup__body">
@@ -97,6 +133,7 @@ export function MuseSetup({ profile, onExit }: Props) {
             {initial(profile.name)}
           </span>
           <strong>{profile.name}</strong>
+          {enrolling && profile.copy && <span>복사본</span>}
           <span>ID {profile.id}</span>
           {grant && (
             <span className="dym-muse-setup__scope">
@@ -130,9 +167,9 @@ export function MuseSetup({ profile, onExit }: Props) {
             {exitError || error}
           </p>
         )}
-        {checked && !grant && url && (
+        {checked && !grant && url && !error && (
           <p role="status" className="hk-text-ui">
-            아직 연결되지 않았습니다. 프로필 ID가 맞는지, Muse가 서버에 접속할 수 있는지 확인하세요.
+            아직 연결되지 않았습니다.
           </p>
         )}
         <div className="dym-muse-setup__actions">
@@ -151,9 +188,11 @@ export function MuseSetup({ profile, onExit }: Props) {
               <Icon name="refresh" small /> 연결 확인
             </button>
           )}
-          <button type="button" className="hk-btn hk-btn--ghost" disabled={leaving} onClick={() => void leave('home')}>
-            {grant ? '공고 보기' : '나중에 연결'}
-          </button>
+          {!enrolling && (
+            <button type="button" className="hk-btn hk-btn--ghost" disabled={leaving} onClick={() => void leave('home')}>
+              공고 보기
+            </button>
+          )}
         </div>
       </div>
     </main>

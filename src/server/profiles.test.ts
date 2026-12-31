@@ -7,7 +7,23 @@ import { sqliteStore } from 'hkaimcp/oauth';
 import { AiManager } from './ai/manager.js';
 import { createApp } from './app.js';
 import { Store } from './db.js';
+import type { ProfilePlan } from './profileEnrollment.js';
 import { DEFAULT_PROFILE, ProfileHub } from './profiles.js';
+
+type HubInternals = {
+  plan(body: object, sourceId?: string): ProfilePlan | { error: string };
+  createProfile(plan: ProfilePlan, saveGrant?: () => void): void;
+};
+
+// Muse가 필요한 모드에서는 Muse 토큰 교환이 프로필을 만든다(전체 흐름은 mcp-integration.test.ts).
+// 여기서는 토큰 교환이 부르는 마지막 단계만 직접 부른다.
+function enroll(hub: ProfileHub, body: { name: string; pin?: string; color?: string }, sourceId?: string) {
+  const internals = hub as unknown as HubInternals;
+  const plan = internals.plan(body, sourceId);
+  if ('error' in plan) throw new Error(plan.error);
+  internals.createProfile(plan, () => {});
+  return plan;
+}
 
 const dirs: string[] = [];
 // Windows는 열려 있는 SQLite 파일을 지우지 못한다. 임시 폴더라 남아도 괜찮으니 거기서만 넘어간다.
@@ -62,14 +78,16 @@ describe('profiles', () => {
     old.close();
 
     const agent = setup({ agentMode: true, dataDir: old.dataDir });
-    const fresh = await (await agent.call('POST', '/api/profiles', { name: '신규', pin: '1234' })).json();
-    assert.equal('museSetup' in fresh, false);
+    assert.equal((await agent.call('POST', '/api/profiles', { name: '연결 없이' })).status, 409);
+    assert.equal((await agent.call('POST', `/api/profiles/${existing.id}/copy`, { name: '연결 없이 복사' })).status, 409);
+    const fresh = enroll(agent.hub, { name: '신규', pin: '1234' });
+    assert.equal((await agent.call('POST', `/api/profiles/${fresh.id}/select`, { pin: '1234' })).status, 200);
     const selected = await (await agent.call('GET', '/api/profiles')).json();
     assert.equal(selected.current, fresh.id);
     assert.equal(selected.museSetup, 'pending');
     assert.deepEqual(await (await agent.call('GET', '/api/resumes')).json(), []);
     assert.deepEqual(await (await agent.call('GET', '/api/onboarding')).json(), { done: false, profile: null, hasOwnResume: false });
-    const copy = await (await agent.call('POST', `/api/profiles/${fresh.id}/copy`, { name: '복사', pin: '1234' })).json();
+    const copy = enroll(agent.hub, { name: '복사', pin: '1234' }, fresh.id);
     agent.close();
 
     const { call, close } = setup({ agentMode: true, dataDir: old.dataDir });
@@ -92,13 +110,14 @@ describe('profiles', () => {
   });
 
   test('finishing Muse setup is scoped to the selected profile and cannot grant or remove an MCP connection', async (t) => {
-    const { call, close } = setup({ agentMode: true });
+    const { hub, call, close } = setup({ agentMode: true });
     t.after(close);
     const finish = '/api/onboarding/muse/finish';
     const state = async () => (await call('GET', '/api/profiles')).json();
     assert.equal((await call('POST', finish, {})).status, 409);
-    const first = await (await call('POST', '/api/profiles', { name: '첫째' })).json();
-    const second = await (await call('POST', '/api/profiles', { name: '둘째' })).json();
+    const first = enroll(hub, { name: '첫째' });
+    const second = enroll(hub, { name: '둘째' });
+    assert.equal((await call('POST', `/api/profiles/${second.id}/select`, {})).status, 200);
     assert.equal((await call('POST', finish, {}, first.id)).status, 409);
     assert.equal((await state()).museSetup, 'pending');
     assert.equal((await call('POST', finish, {}, second.id)).status, 204);
@@ -114,8 +133,9 @@ describe('profiles', () => {
     assert.equal((await state()).museSetup, 'seen');
   });
 
+  // 연결 없이 바로 만드는 이전 모드로 검사한다. Muse 토큰 교환도 같은 createProfile을 거친다.
   test('a failed profile initialization leaves no profile, directory or cookie behind', async (t) => {
-    const { hub, call, close, dataDir } = setup({ agentMode: true });
+    const { hub, call, close, dataDir } = setup();
     t.after(close);
     await call('POST', '/api/profiles', { name: '기존' });
     const before = await (await call('GET', '/api/profiles')).json();

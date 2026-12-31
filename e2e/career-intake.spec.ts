@@ -1,15 +1,18 @@
 import { type App, expect, test } from './fixtures';
+import { approveMuse } from './muse';
 
 test.use({ noProfile: true });
 test.beforeEach(async ({ app }) => {
   await app.useAgentMode();
 });
 
-async function open(app: App, mode: 'read' | 'write' | 'offline' = 'write') {
+// 새 프로필은 Muse 승인으로만 생긴다(가입 흐름은 muse-setup.spec.ts). 여기서는 처음 설정 중인 프로필에서 시작한다.
+async function open(app: App, mode: 'read' | 'write' | 'offline' = 'write', muse = false) {
   const { page } = app;
-  const profile = await page.request.post('/api/profiles', { data: { name: '연습용' } });
-  await expect(profile).toBeOK();
-  const { id } = await profile.json();
+  await expect(await page.request.post(`/__e2e/reset?agent=1&existing=1${muse ? '&muse=1' : ''}`)).toBeOK();
+  if (muse) await expect(await page.request.post('/login', { form: { username: 'e2e', password: 'local-test-only' } })).toBeOK();
+  const id = 'existing';
+  await expect(await page.request.post(`/api/profiles/${id}/select`, { data: {} })).toBeOK();
   if (mode !== 'offline') {
     await page.route('**/api/mcp/oauth', (route) =>
       route.fulfill({
@@ -22,7 +25,7 @@ async function open(app: App, mode: 'read' | 'write' | 'offline' = 'write') {
   }
   await app.open('#/home');
   if (mode === 'offline') {
-    await page.getByRole('button', { name: '나중에 연결' }).click();
+    await page.getByRole('button', { name: '공고 보기' }).click();
     await page.getByRole('link', { name: '포트폴리오 열기' }).click();
   } else {
     const prompt = await page.getByLabel('Muse에 붙여 넣을 첫 요청').inputValue();
@@ -138,18 +141,32 @@ test('연결을 미룬 뒤 직접 조건을 입력하거나 Muse 설정으로 �
   await expect(panel).toContainText('어느 지역');
   await panel.getByRole('button', { name: 'Muse 연결' }).click();
   await expect(page.getByRole('heading', { name: 'Muse 연결' })).toBeVisible();
-  await page.getByRole('button', { name: '나중에 연결' }).click();
+  await page.getByRole('button', { name: '공고 보기' }).click();
   await page.getByRole('link', { name: '포트폴리오 열기' }).click();
   await expect(panel).toContainText('어느 지역');
 });
 
+async function copyWithMuse(app: App, sourceId: string, name: string) {
+  const { page } = app;
+  // API로만 가입한다. 열린 화면이 같은 가입을 확인하다 끝난 뒤 410을 받지 않도록 빈 페이지로 옮긴다.
+  await page.goto('about:blank');
+  await expect(await page.request.post('/api/profiles/leave', { data: {} })).toBeOK();
+  const started = await page.request.post('/api/profiles/enrollment', { data: { name, sourceId } });
+  expect(started.status()).toBe(202);
+  const { id } = await started.json();
+  await approveMuse(page, id, 'read');
+  const finished = await page.request.post(`/api/profiles/enrollment/${id}/finish`, { data: {} });
+  expect(await finished.json()).toEqual({ connected: true });
+  return id as string;
+}
+
 test('복사본은 공고 홈으로 바로 들어가고 희망 조건은 원본과 따로 편집한다', async ({ app, page }) => {
-  const { id, state } = await open(app, 'offline');
+  const { id, state } = await open(app, 'offline', true);
   await expect(await page.request.put('/api/career/intake', { data: { expectedRevision: (await state()).revision, role: '개발자' } })).toBeOK();
-  const copy = await page.request.post(`/api/profiles/${id}/copy`, { data: { name: '연습용 사본' } });
-  await expect(copy).toBeOK();
-  const clone = await copy.json();
-  await expect(await page.request.post(`/api/profiles/${clone.id}/select`, { data: {} })).toBeOK();
+  // 연결 없는 복사는 막힌다. 복사본도 Muse 승인으로만 생긴다(muse-setup.spec.ts, mcp-integration.test.ts).
+  expect((await page.request.post(`/api/profiles/${id}/copy`, { data: { name: '연습용 사본' } })).status()).toBe(409);
+  const clone = await copyWithMuse(app, id, '연습용 사본');
+  await expect(await page.request.post(`/api/profiles/${clone}/select`, { data: {} })).toBeOK();
   await app.open('#/home');
   await expect(page.getByRole('heading', { level: 1, name: '공고', exact: true })).toBeVisible();
   await app.nav('포트폴리오');

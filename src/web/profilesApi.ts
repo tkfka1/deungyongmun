@@ -10,7 +10,15 @@ export interface Profile {
   main: boolean;
 }
 
+export interface MuseEnrollment extends Pick<Profile, 'id' | 'name' | 'color'> {
+  issuer: string;
+  copy: boolean;
+}
+
 export interface ProfilesState {
+  museRequired?: boolean;
+  museAvailable?: boolean;
+  enrollment?: MuseEnrollment;
   museSetup?: 'pending' | 'seen';
   profiles: Profile[];
   current: string | null;
@@ -26,9 +34,10 @@ export const COLOR_LABEL: Record<ProfileColor, string> = {
   ember: '주황',
 };
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const res = await fetch(`/api/profiles${path}`, {
     method,
+    signal,
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -43,6 +52,9 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 export const profilesApi = {
   state: () => call<ProfilesState>('GET', ''),
+  enroll: (body: { name: string; color?: ProfileColor; pin?: string; sourceId?: string }) => call<MuseEnrollment>('POST', '/enrollment', body),
+  finishEnrollment: (id: string, signal: AbortSignal) => call<{ connected: boolean }>('POST', `/enrollment/${encodeURIComponent(id)}/finish`, {}, signal),
+  cancelEnrollment: (id: string) => call<void>('DELETE', `/enrollment/${encodeURIComponent(id)}`),
   create: (body: { name: string; color: ProfileColor; pin?: string }) => call<Profile>('POST', '', body),
   select: (id: string, pin?: string) => call<{ current: string }>('POST', `/${encodeURIComponent(id)}/select`, pin ? { pin } : {}),
   copy: (id: string, body: { name: string; pin?: string }) => call<Profile>('POST', `/${encodeURIComponent(id)}/copy`, body),
