@@ -348,7 +348,7 @@ export class ProfileHub {
             DROP TABLE IF EXISTS profiles;
             DROP TABLE IF EXISTS ai_providers;
             CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-            DELETE FROM app_settings WHERE key NOT IN ('onboarding.done', 'profile.basics');
+            DELETE FROM app_settings WHERE key NOT IN ('onboarding.done', 'profile.basics', 'career.intake');
           `);
         } finally {
           snapshot.close();

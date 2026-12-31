@@ -63,7 +63,7 @@ test('읽기 연결과 편집 연결의 도구 목록, 권한 힌트와 입력 �
   const editor = await setup(t);
   const tools = (await reader.client.listTools()).tools;
   const external = ['search_company_jobs', 'search_wanted_jobs', ...(process.env.DYM_SARAMIN_ACCESS_KEY?.trim() ? ['search_saramin_jobs'] : [])].sort();
-  assert.deepEqual(tools.map(({ name }) => name).sort(), ['get_resume_format', 'screen_job', 'search_jobs', ...external].sort());
+  assert.deepEqual(tools.map(({ name }) => name).sort(), ['get_career_interview', 'get_resume_format', 'screen_job', 'search_jobs', ...external].sort());
   assert.ok(tools.every((tool) => tool.annotations?.readOnlyHint && !tool.annotations.destructiveHint));
   assert.deepEqual(
     tools
@@ -75,18 +75,91 @@ test('읽기 연결과 편집 연결의 도구 목록, 권한 힌트와 입력 �
   await reader.call('register_job', posting, true);
   assert.equal(reader.jobs.all().length, 0);
   const available = (await editor.client.listTools()).tools;
-  assert.equal(available.length, tools.length + 7);
+  assert.equal(available.length, tools.length + 8);
   assert.ok(available.every((tool) => tool.inputSchema.additionalProperties === false));
   assert.deepEqual(
     available
       .filter((tool) => !tool.annotations?.readOnlyHint)
       .map(({ name }) => name)
       .sort(),
-    ['add_career_memo', 'register_job', 'save_job_cover', 'save_portfolio_item', 'save_resume', 'save_resume_note'],
+    ['add_career_memo', 'register_job', 'save_career_interview', 'save_job_cover', 'save_portfolio_item', 'save_resume', 'save_resume_note'],
   );
   await editor.call('register_job', { ...posting, profileId: 'other' }, true);
   await editor.call('get_resume_format', { profileId: 'other' }, true);
   assert.equal(editor.jobs.all().length, 0);
+});
+
+test('경력 인터뷰는 수정 권한과 명시적 승인, 최신 revision을 요구하고 성공할 때만 알린다', async (t) => {
+  const reader = await setup(t, false);
+  const view = await reader.call('get_career_interview');
+  assert.equal(view.write, false);
+  assert.match(view.guide, /읽기 전용/);
+  await reader.call('save_career_interview', { expectedRevision: view.revision, confirmed: true, role: '개발' }, true);
+  assert.deepEqual(await reader.call('get_career_interview'), view);
+  assert.deepEqual(reader.events, []);
+
+  const { call, events } = await setup(t);
+  const first = await call('get_career_interview');
+  assert.equal(first.write, true);
+  assert.equal(first.next.topic, 'role');
+  assert.match(first.guide, /승인/);
+  assert.match(first.guide, /save_portfolio_item/);
+  await call('get_career_interview', { profileId: 'another' }, true);
+  const save = 'save_career_interview';
+  const approved = { expectedRevision: first.revision, confirmed: true };
+  for (const invalid of [
+    approved,
+    { expectedRevision: first.revision, role: '개발' },
+    { confirmed: true, role: '개발' },
+    { ...approved, role: '개발', confirmed: false },
+    { ...approved, role: '개발', confirmed: 'true' },
+    { ...approved, role: '개발', profileId: 'another' },
+    { ...approved, skipped: ['unknown'] },
+    { ...approved, skipped: ['skills', 'skills'] },
+  ])
+    await call(save, invalid, true);
+  assert.deepEqual(await call('get_career_interview'), first);
+  assert.deepEqual(events, []);
+  const updated = await call(save, { ...approved, role: '서비스 개발', skipped: ['location'] });
+  assert.equal(updated.next.topic, 'level');
+  assert.notEqual(updated.revision, first.revision);
+  assert.deepEqual(updated.skipped, ['location']);
+  assert.equal(JSON.parse(await call(save, { ...approved, role: '운영' }, true)).status, 409);
+  assert.deepEqual(await call('get_career_interview'), { ...updated, write: true, guide: first.guide });
+  const resumed = await call(save, { confirmed: true, expectedRevision: updated.revision, skipped: [] });
+  assert.equal(resumed.next.topic, 'location');
+  assert.equal(resumed.role, '서비스 개발');
+  assert.deepEqual(events, ['career.updated', 'career.updated']);
+});
+
+test('경력 인터뷰는 포트폴리오 보완 후 다음 질문으로 넘어가며 기본 정보와 항목 원문, 코멘트를 반환하지 않는다', async (t) => {
+  const { store, call } = await setup(t);
+  savedProfile(store.db);
+  store.db
+    .prepare('INSERT INTO app_settings (key,value) VALUES (?,?)')
+    .run('profile.basics', JSON.stringify({ name: '가상 사용자', email: 'a@example.org', links: [] }));
+  const { revision } = await call('get_career_interview');
+  const goals = await call('save_career_interview', {
+    confirmed: true,
+    expectedRevision: revision,
+    role: '개발',
+    location: '서울',
+    level: 'experienced',
+    skipped: ['experience'],
+  });
+  assert.equal(goals.next.topic, 'projects');
+  const project = { categoryId: 'projects', name: '결제 서비스' };
+  const item = await call('save_portfolio_item', { ...project, appendComment: '비공개 코멘트' });
+  const followUp = await call('get_career_interview');
+  assert.equal(followUp.next.itemId, item.id);
+  assert.equal(followUp.next.topic, 'projects');
+  assert.notEqual(followUp.revision, goals.revision);
+  const stale = await call('save_career_interview', { confirmed: true, expectedRevision: goals.revision, skipped: [] }, true);
+  assert.equal(JSON.parse(stale).status, 409);
+  await call('save_portfolio_item', { ...project, id: item.id, expectedRevision: item.revision, detail: '정산 배치를 개선했습니다.' });
+  const next = await call('get_career_interview');
+  assert.equal(next.next.topic, 'skills');
+  assert.doesNotMatch(JSON.stringify([goals, followUp, stale, next]), /비공개 코멘트|가상 사용자|a@example.org|정산 배치/);
 });
 
 test('원티드 검색은 고정 주소만 사용하고 URL을 등록할 때는 요청을 보내지 않는다', async (t) => {

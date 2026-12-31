@@ -7,6 +7,7 @@ import { savedProfile } from '../onboarding/index.js';
 import { emptyResume, extractJsonObject } from '../profile/importer.js';
 import { careerGraph, profileGraph, readCategories, readGraph, saveCategory, saveItem, saveMemo } from './graph.js';
 import { itemInput, checkItem } from './input.js';
+import { getIntake, updateIntake } from './intake.js';
 import { interviewInput, interviewPrompts } from './interview.js';
 import { addCareerItems } from './resume.js';
 
@@ -40,7 +41,7 @@ export const careerModule: FeatureModule = {
   migrate() {},
   routes({ ai, store, db, publish }) {
     const app = new Hono();
-    const path = store.path + '.career.lbug';
+    const path = `${store.path}.career.lbug`;
     const graph = () => profileGraph(store.path);
     app.onError((error, c) => {
       console.error('[career]', error.message);
@@ -48,6 +49,14 @@ export const careerModule: FeatureModule = {
     });
 
     app.get('/', (c) => c.json(graph()));
+    app.get('/intake', (c) => c.json(getIntake(store)));
+    app.put('/intake', async (c) => {
+      const result = updateIntake(store, await c.req.json().catch(() => null));
+      if ('error' in result) return c.json({ error: result.error }, result.status);
+      publish?.('career.updated', {});
+      return c.json(result);
+    });
+
     app.post('/interview', async (c) => {
       const input = interviewInput.safeParse(await c.req.json().catch(() => null));
       if (!input.success) return c.json({ error: '인터뷰 항목을 확인해 주세요.' }, 400);

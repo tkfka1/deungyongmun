@@ -228,7 +228,7 @@ function Shell({ me, state, reload, onMuseSetup }: { me: Profile; state: Profile
 
       {/* 편집 중인 내용이 화면 이동으로 사라지지 않도록 항상 띄워 두고 숨긴다. */}
       <ProfileView sub={resumeEditorSub} jobId={route.jobId} applicationId={route.applicationId} onTitle={() => undefined} />
-      {route.page === 'profile' && <CareerNotes profileId={me.id} museStart={museStart} />}
+      {route.page === 'profile' && <CareerNotes profileId={me.id} museStart={museStart} onMuseSetup={onMuseSetup} />}
 
       {route.page === 'settings' && (
         <Settings

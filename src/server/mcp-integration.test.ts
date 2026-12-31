@@ -16,6 +16,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { McpError } from '@modelcontextprotocol/sdk/types.js';
 import { generateWebhookSecret, nodeTransport, pollRequest, verifyGrokWebhook, verifyStandardWebhook } from 'hkaimcp';
 import type { CareerGraph } from '../shared/career.js';
+import type { CareerIntake } from '../shared/careerIntake.js';
 import type { JobInsight, JobReview, RequirementReview } from '../shared/job.js';
 import { MUSE_REQUEST } from '../shared/integrations.js';
 import { z } from 'zod';
@@ -220,6 +221,7 @@ describe('MCP connections and notifications', () => {
     const editable = (await writer.client.listTools()).tools.map(({ name }) => name);
     for (const read of [
       'get_workspace',
+      'get_career_interview',
       'get_resume_format',
       'search_jobs',
       'search_wanted_jobs',
@@ -235,6 +237,7 @@ describe('MCP connections and notifications', () => {
       'save_job_analysis',
       'save_job_review',
       'save_resume',
+      'save_career_interview',
       'save_portfolio_item',
       'add_career_memo',
       'list_resume_notes',
@@ -274,6 +277,72 @@ describe('MCP connections and notifications', () => {
     await second.client.close();
     assert.equal((await app.call('DELETE', `/api/profiles/${other.id}`, {})).status, 204);
     assert.equal((await app.call('POST', '/mcp', {}, { Authorization: `Bearer ${second.key}` })).status, 401);
+  });
+
+  test('새 프로필에서 웹과 MCP가 같은 인터뷰를 이어 가고 다른 프로필은 읽거나 수정할 수 없다', async (t) => {
+    const hooks = await receiver();
+    const app = await start(hooks);
+    const original = await keyClient(app, '기존 프로필', true);
+    assert.equal((await app.call('POST', '/api/profiles', { name: '새 프로필' })).status, 201);
+    const reader = await keyClient(app, '경력 조회');
+    const writer = await keyClient(app, '경력 편집', true);
+    t.after(async () => {
+      await Promise.all([reader.client.close(), writer.client.close(), original.client.close()]);
+      await app.close();
+      await hooks.close();
+    });
+    const path = '/api/career/intake';
+    const view = async () => (await (await app.call('GET', path)).json()) as CareerIntake;
+    const read = async (connection: Client) => {
+      const reply = await connection.callTool({ name: 'get_career_interview' });
+      assert.ok(!reply.isError, text(reply));
+      return json(reply);
+    };
+    const save = (connection: Client, input: Record<string, unknown>) => connection.callTool({ name: 'save_career_interview', arguments: input });
+    assert.match(writer.client.getInstructions() ?? '', /get_career_interview/);
+    const first = await read(reader.client);
+    assert.equal(first.write, false);
+    assert.equal(first.next.topic, 'role');
+    assert.equal(first.revision, (await view()).revision);
+    const input = { expectedRevision: first.revision, role: '백엔드 개발', confirmed: true };
+    assert.equal((await save(reader.client, input)).isError, true);
+    assert.equal((await save(writer.client, { ...input, confirmed: false })).isError, true);
+    assert.equal((await save(writer.client, { ...input, profileId: 'default' })).isError, true);
+    assert.equal((await save(original.client, input)).isError, true);
+    assert.equal((await view()).revision, first.revision);
+    const saved = await save(writer.client, input);
+    assert.ok(!saved.isError, text(saved));
+    const goals = await view();
+    assert.deepEqual(json(saved), goals);
+    assert.equal(goals.next?.topic, 'location');
+    const updated = await app.call('PUT', path, {
+      expectedRevision: goals.revision,
+      location: '서울',
+      level: 'entry',
+      skipped: ['education', 'certifications'],
+    });
+    assert.equal(updated.status, 200);
+    const stale = await save(writer.client, { ...input, expectedRevision: goals.revision, location: '부산' });
+    assert.equal(stale.isError, true);
+    assert.equal(json(stale).status, 409);
+    const resumed = await read(reader.client);
+    assert.equal(resumed.location, '서울');
+    assert.equal(resumed.next.topic, 'projects');
+    const project = { categoryId: 'projects', name: '플랫폼 테스트', detail: '브라우저 테스트를 자동화했습니다.', appendComment: '개인 메모' };
+    const result = await writer.client.callTool({ name: 'save_portfolio_item', arguments: project });
+    assert.ok(!result.isError, text(result));
+    const followUp = await read(writer.client);
+    assert.equal(followUp.next.topic, 'skills');
+    assert.doesNotMatch(JSON.stringify(followUp), /개인 메모|브라우저 테스트/);
+    assert.equal((await view()).revision, followUp.revision);
+    const done = await save(writer.client, { confirmed: true, expectedRevision: followUp.revision, skipped: [...followUp.skipped, 'skills'] });
+    assert.ok(!done.isError, text(done));
+    assert.equal(json(done).next, null);
+    assert.deepEqual(await view(), json(done));
+    await app.call('POST', '/api/profiles/default/select', {});
+    assert.equal((await view()).role, '');
+    assert.equal((await read(original.client)).next.topic, 'role');
+    assert.equal((await read(reader.client)).next, null);
   });
 
   test('검토 대기는 프로필에만 남고 권한과 현재 공고에 맞는 의견만 저장한다', async (t) => {

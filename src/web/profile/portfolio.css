@@ -471,3 +471,65 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+.dym-intake {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--hk-space-3);
+  padding-block: var(--hk-space-5) var(--hk-space-2);
+  border-block-start: 1px solid var(--hk-color-border-default);
+}
+.dym-intake__row {
+  display: flex;
+  gap: var(--hk-space-2);
+  align-items: center;
+  justify-content: space-between;
+}
+.dym-intake h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: clamp(1.25rem, 2vw, 1.625rem);
+  line-height: 1.4;
+  letter-spacing: -0.02em;
+}
+.dym-intake p {
+  margin: 0;
+  line-height: 1.6;
+}
+.dym-intake .dym-intake__conditions {
+  justify-self: start;
+  max-inline-size: 100%;
+  min-block-size: 2.25rem;
+  block-size: auto;
+  padding: var(--hk-space-1) var(--hk-space-2);
+  margin: calc(-1 * var(--hk-space-2)) 0 0 calc(-1 * var(--hk-space-2));
+  font-weight: var(--hk-font-weight-medium);
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--dym-gold);
+}
+.dym-intake__conditions .hk-icon {
+  flex: none;
+}
+.dym-intake .hk-cluster {
+  gap: var(--hk-space-2);
+}
+.dym-intake .hk-btn {
+  min-block-size: 2.75rem;
+}
+.dym-intake__row .hk-btn {
+  flex: none;
+}
+.dym-intake .hk-cluster .hk-btn {
+  max-inline-size: 100%;
+  block-size: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 32rem) {
+  .dym-intake .hk-cluster .hk-btn {
+    padding-inline: var(--hk-space-3);
+    font-size: 0.875rem;
+  }
+}

@@ -3,7 +3,7 @@ import { MUSE_REQUEST } from '../shared/integrations.js';
 import { api, type McpOAuthGrant, type McpOAuthStatus } from './api';
 import type { Profile } from './profilesApi';
 import { findJobsTask, scheduledReviewTask } from './jobs/muse';
-import { workspaceCheck } from './muse';
+import { interviewTask, workspaceCheck } from './muse';
 import { CopyField } from './ui/CopyField';
 import { useDialogs } from './ui/dialogs';
 import { toast } from './ui/hk';
@@ -13,6 +13,7 @@ const dateTime = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeSty
 
 const requests = [
   { label: '연결 확인', text: '등용문 커넥터의 get_workspace로 연결된 프로필 이름과 내 권한을 확인해 줘. 내용을 변경하지 마.' },
+  { label: '경력 인터뷰', text: interviewTask() },
   {
     label: '공고 검색',
     text: findJobsTask,

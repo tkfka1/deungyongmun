@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type McpOAuthStatus } from './api';
-import { firstRequest, museUrl } from './muse';
+import { firstRequest, latestMuseGrant, museUrl } from './muse';
 import { initial, profilesApi, type Profile } from './profilesApi';
 import { CopyField } from './ui/CopyField';
 import { Icon } from './ui/Icon';
@@ -19,7 +19,7 @@ export function MuseSetup({ profile, onExit }: Props) {
   const [checked, setChecked] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const controller = useRef<AbortController | null>(null);
-  const grant = status?.grants.filter((item) => item.muse).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  const grant = status && latestMuseGrant(status.grants);
   const url = status?.issuer && new URL('/mcp', status.issuer).href;
   const title = grant ? 'Muse 연결 완료' : 'Muse 연결';
 

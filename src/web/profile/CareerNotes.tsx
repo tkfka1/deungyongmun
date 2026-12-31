@@ -1,10 +1,12 @@
 import { request } from '../api';
 import { agentMode } from '../agentMode';
 import { AgentRequest } from '../AgentRequest';
+import { careerMemoTask } from '../muse';
 import { useEffect, useState } from 'react';
 import { DEFAULT_CAREER_CATEGORIES, type CareerDraft, type CareerGraph, type CareerItemPayload } from '../../shared/career.js';
 import { employmentMonths } from '../../shared/careerDates.js';
 import { CareerItemDialog } from './CareerItemDialog';
+import { CareerIntakePanel } from './CareerIntakePanel';
 import { CareerRecords } from './CareerRecords';
 import { Icon } from '../ui/Icon';
 import { FormDialog } from '../ui/FormDialog';
@@ -22,7 +24,7 @@ function career<T>(profileId: string, path = '', body?: unknown) {
 
 type Edit = { type: 'category'; id: string; name: string } | { type: 'item'; id?: string; categoryId?: string };
 
-export function CareerNotes({ profileId, museStart }: { profileId: string; museStart: boolean }) {
+export function CareerNotes({ profileId, museStart, onMuseSetup }: { profileId: string; museStart: boolean; onMuseSetup: () => void }) {
   const [text, setText] = useState('');
   const [draft, setDraft] = useState<CareerDraft | null>(null);
   const [graph, setGraph] = useState<CareerGraph | null>(null);
@@ -74,9 +76,10 @@ export function CareerNotes({ profileId, museStart }: { profileId: string; museS
       .catch((err: Error) => setError(err.message));
   }, [profileId]);
 
+  const [showInterview, setShowInterview] = useState(museStart);
   const awaitingFirstRecord = museStart && graph?.items.length === 0;
   useEffect(() => {
-    if (!awaitingFirstRecord || edit || busy) return;
+    if (!showInterview || edit || busy) return;
     let active = true;
     const refresh = () => {
       void career<CareerGraph>(profileId).then(
@@ -93,7 +96,7 @@ export function CareerNotes({ profileId, museStart }: { profileId: string; museS
       active = false;
       window.removeEventListener('focus', refresh);
     };
-  }, [awaitingFirstRecord, profileId, edit, busy]);
+  }, [showInterview, profileId, edit, busy]);
 
   async function run(action: NonNullable<typeof busy>, work: () => Promise<void>) {
     setBusy(action);
@@ -116,6 +119,11 @@ export function CareerNotes({ profileId, museStart }: { profileId: string; museS
           <CareerProfile profileId={profileId} duration={duration} />
         </div>
         <div className="hk-cluster">
+          {agentMode && !museStart && (
+            <button type="button" className="hk-btn hk-btn--ghost hk-btn--sm" aria-expanded={showInterview} onClick={() => setShowInterview(!showInterview)}>
+              <Icon name="message" small /> 희망 조건과 경력
+            </button>
+          )}
           <a className="hk-btn hk-btn--ghost hk-btn--sm" href={href('resume', 'list')}>
             <Icon name="file" small /> 이력서 목록
           </a>
@@ -140,12 +148,24 @@ export function CareerNotes({ profileId, museStart }: { profileId: string; museS
       <p role="status" className="dym-career-notice">
         {notice}
       </p>
-      {agentMode ? (
-        <div className="hk-cluster">
-          <AgentRequest
-            label="Muse로 경력 메모 정리"
-            task="이어 보낼 메모에서 회사, 기간, 맡은 일, 사용 기술과 결과를 정리해 줘. get_career에서 기존 분류와 기록을 확인하고 중복은 합쳐 줘. 불확실한 부분은 물어보고, 승인하면 새 메모와 관계를 add_career_memo로 추가하고 기존 기록은 save_portfolio_item으로 수정해 줘."
+      {showInterview ? (
+        graph && (
+          <CareerIntakePanel
+            profileId={profileId}
+            graph={graph}
+            onMuseSetup={onMuseSetup}
+            onRecord={(categoryId, id) => openEdit({ type: 'item', categoryId, id })}
+            onRefresh={() =>
+              run('save', async () => {
+                setGraph(await career<CareerGraph>(profileId));
+                setNotice('최신 기록을 불러왔습니다.');
+              })
+            }
           />
+        )
+      ) : agentMode ? (
+        <div className="hk-cluster">
+          <AgentRequest label="Muse로 경력 메모 정리" task={careerMemoTask} />
           <button
             className="hk-btn hk-btn--sm hk-btn--ghost"
             type="button"
