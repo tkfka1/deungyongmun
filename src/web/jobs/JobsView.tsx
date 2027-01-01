@@ -743,6 +743,18 @@ export function JobsView({ profileId, museStart, selectedId, onResume, beforeLea
                     <Icon name="message" small /> Muse에 묻기
                   </button>
                 )}
+                <a
+                  className="hk-btn"
+                  href={href('interviews', 'new', showing.id, applicationId ?? undefined)}
+                  onClick={async (event) => {
+                    if (!edits.length || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+                    event.preventDefault();
+                    const destination = event.currentTarget.href;
+                    if (await confirmDiscard(false)) window.location.href = destination;
+                  }}
+                >
+                  모의면접
+                </a>
                 <button
                   type="button"
                   className="hk-btn dym-save-job"

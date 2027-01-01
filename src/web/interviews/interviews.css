@@ -1,0 +1,327 @@
+.dym-page.dym-interviews {
+  max-inline-size: 72rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+.dym-interviews :is(h2, h3, p, dl, dd, ul) {
+  margin: 0;
+}
+.dym-interviews h2 {
+  font-size: 1.25rem;
+}
+.dym-interviews h3 {
+  font-size: 1rem;
+}
+.dym-interview-head {
+  align-items: center;
+}
+.dym-interview-head h1 {
+  flex: 1 1 14rem;
+  min-inline-size: 0;
+  text-wrap: balance;
+}
+.dym-interview-head .hk-cluster {
+  gap: var(--hk-space-2);
+}
+.dym-interview-meta {
+  display: grid;
+  gap: var(--hk-space-2);
+  margin-block-start: calc(-1 * var(--hk-space-3));
+}
+.dym-interview-meta p:first-child,
+.dym-interview-back,
+.dym-interview-footer a {
+  font: var(--hk-text-ui);
+  color: var(--dym-text-muted);
+}
+.dym-interview-meta p + p {
+  white-space: pre-wrap;
+}
+.dym-interview-back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--hk-space-1);
+  align-self: flex-start;
+  text-decoration: none;
+}
+.dym-interview-back:hover,
+.dym-interview-footer a:hover {
+  color: var(--dym-gold);
+}
+.dym-interview-footer {
+  border-block-start: 1px solid var(--dym-ink-3);
+  padding-block-start: var(--hk-space-3);
+}
+.dym-interview-footer button {
+  margin-inline-start: auto;
+  color: var(--dym-text-muted);
+}
+.dym-interview-filters,
+.dym-interview-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--hk-space-3);
+}
+.dym-interview-filters .hk-input {
+  min-inline-size: 0;
+}
+.dym-interview-options {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.dym-interviews .dym-interview-history ul {
+  list-style: none;
+  padding: 0;
+  margin-block-start: var(--hk-space-4);
+}
+.dym-interview-history a {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: var(--hk-space-3);
+  padding: var(--hk-space-4) var(--hk-space-3);
+  border-block-end: 1px solid var(--dym-ink-3);
+  align-items: center;
+  color: var(--dym-text-muted);
+  text-decoration: none;
+}
+.dym-interview-history a:hover {
+  background: var(--dym-ink-1);
+}
+.dym-interview-history a:hover strong:first-child {
+  color: var(--dym-gold);
+}
+.dym-interview-history div strong {
+  color: var(--dym-text);
+  font-size: 1.1rem;
+}
+.dym-interview-history a div {
+  display: grid;
+  gap: var(--hk-space-1);
+  min-inline-size: 0;
+}
+.dym-interview-history :is(a strong:first-child, a p) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dym-interview-history a small,
+.dym-interview-history a p {
+  font: var(--hk-text-ui);
+}
+.dym-interview-history > p {
+  padding-block: var(--hk-space-6);
+}
+.dym-interview-total {
+  font-size: 1.25rem;
+  color: var(--dym-gold);
+}
+.dym-interviews .dym-interview-empty {
+  padding: clamp(1.5rem, 4vw, 3rem) var(--hk-space-4);
+  gap: var(--hk-space-3);
+}
+.dym-interview-empty .dym-interview-connection {
+  text-align: start;
+  max-inline-size: 34rem;
+  margin: var(--hk-space-5) auto 0;
+  border-block-start: 1px solid var(--dym-ink-3);
+  padding-block-start: var(--hk-space-4);
+}
+.dym-interview-connection {
+  display: grid;
+  gap: var(--hk-space-2);
+  font: var(--hk-text-ui);
+  color: var(--dym-text-muted);
+}
+.dym-interview-connection input {
+  width: 0;
+  min-inline-size: 0;
+}
+.dym-interview-connection strong {
+  color: var(--dym-gold);
+}
+.dym-interview-connection a {
+  color: var(--dym-text);
+}
+.dym-interview-pending,
+.dym-interview-report,
+.dym-interview-points {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(1.5rem, 5vw, 4rem);
+}
+.dym-interview-pending {
+  border-block-start: 1px solid var(--dym-ink-3);
+  padding-block: var(--hk-space-5);
+}
+.dym-interview-prompt summary {
+  cursor: pointer;
+  color: var(--dym-text-muted);
+  font: var(--hk-text-ui);
+}
+.dym-interview-prompt textarea {
+  margin-block-start: var(--hk-space-2);
+  inline-size: 100%;
+  min-block-size: 11rem;
+  line-height: 1.7;
+}
+.dym-interview-pending aside {
+  padding: var(--hk-space-5);
+  border-radius: var(--hk-radius-lg);
+  background: var(--dym-ink-1);
+}
+.dym-interview-pending aside :is(p, dd),
+.dym-interview-score p,
+.dym-interview-score span {
+  color: var(--dym-text-muted);
+  font: var(--hk-text-ui);
+}
+.dym-interview-pending aside dt {
+  font-weight: var(--hk-font-weight-semibold);
+  margin-block-start: var(--hk-space-4);
+}
+.dym-interview-pending aside :is(p, dd) {
+  margin-block-start: var(--hk-space-1);
+}
+.dym-interview-report {
+  grid-template-columns: minmax(11rem, 0.6fr) minmax(0, 1.4fr);
+  align-items: center;
+  background: var(--dym-ink-1);
+  border-radius: var(--hk-radius-lg);
+  padding: clamp(1rem, 3vw, 2rem);
+}
+.dym-interview-score strong {
+  font-size: 2.5rem;
+  color: var(--dym-gold);
+  letter-spacing: -0.03em;
+}
+.dym-interview-score h2 {
+  font-size: 1rem;
+}
+.dym-interview-marks,
+.dym-interview-marks div,
+.dym-interview-marks dd {
+  display: grid;
+  gap: var(--hk-space-3);
+  align-items: center;
+  font: var(--hk-text-ui);
+}
+.dym-interview-marks div {
+  grid-template-columns: 5rem minmax(0, 1fr);
+}
+.dym-interview-marks dd {
+  grid-template-columns: minmax(0, 1fr) 5rem;
+  text-align: end;
+}
+.dym-interview-marks dd span {
+  display: block;
+  background: var(--dym-ink-4);
+  height: 0.45rem;
+  border-radius: var(--hk-radius-sm);
+}
+.dym-interview-marks dd span span {
+  background: var(--dym-gold);
+}
+.dym-interview-notes > p,
+.dym-interview-review p,
+.dym-interview-points ul {
+  margin-block-start: var(--hk-space-2);
+  line-height: 1.8;
+  white-space: pre-wrap;
+}
+.dym-interview-points {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-block-start: var(--hk-space-5);
+}
+.dym-interview-points ul {
+  padding-inline-start: 1.2rem;
+  color: var(--dym-text-muted);
+}
+.dym-interview-points li::marker {
+  color: var(--dym-gold);
+}
+.dym-interview-answers {
+  margin-block-start: var(--hk-space-3);
+}
+.dym-interview-answers h2 {
+  margin-block-end: var(--hk-space-3);
+}
+.dym-interview-answers details {
+  border-block-start: 1px solid var(--dym-ink-3);
+}
+.dym-interview-answers summary {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr) auto auto;
+  align-items: baseline;
+  gap: var(--hk-space-3);
+  padding-block: var(--hk-space-4);
+  cursor: pointer;
+  list-style: none;
+}
+.dym-interview-answers summary::-webkit-details-marker {
+  display: none;
+}
+.dym-interview-index,
+.dym-interview-answers summary:hover,
+.dym-interview-answers summary span:nth-child(3) {
+  color: var(--dym-gold);
+}
+.dym-interview-answers details[open] summary svg {
+  transform: rotate(180deg);
+}
+.dym-interview-review {
+  padding: 0 2.75rem var(--hk-space-5);
+}
+.dym-interview-feedback {
+  margin-block-start: var(--hk-space-4);
+  background: var(--dym-ink-1);
+  border-radius: var(--hk-radius-lg);
+  padding: var(--hk-space-4);
+}
+.dym-interview-feedback p + h3 {
+  margin-block-start: var(--hk-space-3);
+}
+.dym-interview-review h3,
+.dym-interview-feedback ul {
+  color: var(--dym-text-muted);
+  font-size: 0.9rem;
+}
+.dym-interview-feedback ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--hk-space-2) var(--hk-space-5);
+  list-style: none;
+  padding: var(--hk-space-3) 0 0;
+  margin-block-start: var(--hk-space-3);
+  border-block-start: 1px solid var(--dym-ink-3);
+}
+.dym-interview-feedback strong {
+  color: var(--dym-text);
+}
+@media (max-width: 46rem) {
+  .dym-interview-pending,
+  .dym-interview-report,
+  .dym-interview-points {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--hk-space-4);
+  }
+  .dym-interview-score strong {
+    font-size: 2rem;
+  }
+  .dym-interview-review {
+    padding-inline: 0;
+  }
+  .dym-interview-answers summary {
+    gap: var(--hk-space-2);
+    grid-template-columns: 1.75rem minmax(0, 1fr) auto auto;
+  }
+  .dym-interview-answers summary svg {
+    align-self: center;
+  }
+  .dym-interview-head h1 {
+    flex-basis: auto;
+  }
+  .dym-interview-pending aside {
+    padding: var(--hk-space-4);
+  }
+}

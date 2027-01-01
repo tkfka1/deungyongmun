@@ -91,8 +91,8 @@ export function McpSettings({ profile }: { profile: Profile }) {
         MCP 연결
       </h2>
       <p className="hk-text-ui">
-        연결하면 에이전트가 <strong>「{profile.name}」</strong> 프로필의 공고, 이력서, 포트폴리오, 지원 기록과 알림을 읽을 수 있습니다. 프로필마다 따로
-        연결합니다.
+        연결하면 에이전트가 <strong>「{profile.name}」</strong> 프로필의 공고, 이력서, 포트폴리오, 지원 기록, 모의면접 답변과 평가, 알림을 읽을 수 있습니다.
+        프로필마다 따로 연결합니다.
       </p>
       <div className="hk-stack dym-connection-guide">
         <h3 className="hk-label">연결할 에이전트</h3>
@@ -231,7 +231,9 @@ export function McpSettings({ profile }: { profile: Profile }) {
                   <input type="checkbox" checked={write} disabled={busy} onChange={(event) => setWrite(event.target.checked)} />
                   <span>
                     수정 권한 허용
-                    <span className="hk-row-desc">공고·분석·문서·포트폴리오를 추가하거나 수정하고, 메모를 읽고 편집하며 웹훅을 관리할 수 있습니다.</span>
+                    <span className="hk-row-desc">
+                      공고·분석·문서·포트폴리오를 추가하거나 수정하고 모의면접 결과를 저장합니다. 메모 조회와 편집, 웹훅 관리도 가능합니다.
+                    </span>
                   </span>
                 </label>
                 <div className="hk-cluster">

@@ -15,6 +15,11 @@ const requests = [
   { label: '연결 확인', text: '등용문 커넥터의 get_workspace로 연결된 프로필 이름과 내 권한을 확인해 줘. 내용을 변경하지 마.' },
   { label: '경력 인터뷰', text: interviewTask() },
   {
+    label: '모의면접',
+    write: true,
+    text: 'list_mock_interviews에서 대기 중인 면접을 찾아 내가 고른 면접을 get_mock_interview로 열어 줘. 한 번에 한 질문씩 묻고 내 답을 기다려 줘. 끝나면 답변과 평가를 보여 주고 내가 승인한 뒤에만 save_mock_interview로 저장해 줘.',
+  },
+  {
     label: '공고 검색',
     text: findJobsTask,
   },
@@ -151,7 +156,9 @@ export function McpOAuthSettings({ profile, muse }: { profile: Profile; muse: bo
                 : '앱의 MCP 설정에 위 주소를 등록합니다. OpenAI dots에서는 ChatGPT 맞춤 MCP 앱을 사용합니다.'}
             </li>
             <li>OAuth 인증을 선택하고 등용문 승인 화면에서 프로필이 「{profile.name}」인지 확인합니다.</li>
-            <li>기본 권한은 읽기 전용입니다. 공고·분석·문서·포트폴리오 저장, 메모 조회·편집과 웹훅 관리가 필요하면 수정 권한을 선택한 뒤 승인합니다.</li>
+            <li>
+              기본 권한은 읽기 전용입니다. 공고·분석·문서·포트폴리오·모의면접 결과 저장, 메모 조회·편집과 웹훅 관리가 필요하면 수정 권한을 선택한 뒤 승인합니다.
+            </li>
           </ol>
         </>
       ) : (

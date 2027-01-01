@@ -240,6 +240,9 @@ export class ProfileHub {
       if (snapshot.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='job_reviews'").get()) {
         snapshot.exec('UPDATE job_reviews SET question=NULL, requested_at=NULL, revision=lower(hex(randomblob(16)))');
       }
+      if (snapshot.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='mock_interviews'").get()) {
+        snapshot.exec('DELETE FROM mock_interviews WHERE completed_at IS NULL');
+      }
       // 기본 DB에는 모든 프로필의 연결 정보가 있다. hkaimcp 표와 이전 버전의 표를 모두 제외한다.
       snapshot.exec(`
             PRAGMA secure_delete = ON;

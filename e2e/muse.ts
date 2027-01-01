@@ -15,6 +15,7 @@ export async function approveMuse(page: Page, id: string, mode: 'read' | 'write'
   let client: Awaited<ReturnType<OAuthClientProvider['clientInformation']>>;
   let url = '';
   let verifier = '';
+  let accessToken = '';
   const provider: OAuthClientProvider = {
     clientMetadataUrl: `https://${host}/oauth/client.json`,
     redirectUrl: callback,
@@ -24,7 +25,9 @@ export async function approveMuse(page: Page, id: string, mode: 'read' | 'write'
       client = info;
     },
     tokens: () => undefined,
-    saveTokens: () => {},
+    saveTokens: (tokens) => {
+      accessToken = tokens.access_token;
+    },
     redirectToAuthorization: (destination) => {
       url = destination.href;
     },
@@ -58,6 +61,7 @@ export async function approveMuse(page: Page, id: string, mode: 'read' | 'write'
     expect(state.enrollment.id).toBe(id);
     expect(state.profiles).not.toContainEqual(expect.objectContaining({ id }));
     expect(await auth(provider, { serverUrl, authorizationCode: code! })).toBe('AUTHORIZED');
+    return accessToken;
   } finally {
     await consent.close();
     await page.bringToFront();

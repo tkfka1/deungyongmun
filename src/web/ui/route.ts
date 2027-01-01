@@ -2,8 +2,8 @@
 // #/profile은 경력 기록, #/resume 아래는 이력서 목록·편집·가져오기·다듬기.
 import { useEffect, useState, useRef, type RefObject } from 'react';
 
-export type Page = 'home' | 'resume' | 'jobs' | 'tracker' | 'profile' | 'settings' | 'welcome' | 'profiles';
-const PAGES: Page[] = ['home', 'resume', 'jobs', 'tracker', 'profile', 'settings', 'welcome', 'profiles'];
+export type Page = 'home' | 'resume' | 'jobs' | 'tracker' | 'interviews' | 'profile' | 'settings' | 'welcome' | 'profiles';
+const PAGES: Page[] = ['home', 'resume', 'jobs', 'tracker', 'interviews', 'profile', 'settings', 'welcome', 'profiles'];
 
 export interface Route {
   page: Page;
@@ -23,12 +23,12 @@ export function parseRoute(hash: string): Route {
     return { page: 'resume', sub: sub === 'import' ? sub : `edit/${sub}` };
   }
   const route: Route = { page, sub };
-  if (page === 'resume' && sub) {
+  if ((page === 'resume' || page === 'interviews') && sub) {
     const params = new URLSearchParams(query);
     const jobId = params.get('job');
     const applicationId = params.get('application');
     if (jobId) route.jobId = jobId;
-    if (applicationId && sub.startsWith('edit/')) route.applicationId = applicationId;
+    if (applicationId && (page === 'interviews' || sub.startsWith('edit/'))) route.applicationId = applicationId;
   }
   return route;
 }
@@ -38,7 +38,7 @@ export function href(page: Page, sub?: string | null, jobId?: string | null, app
     page === 'resume' && sub?.startsWith('edit/')
       ? `#/resume/edit/${encodeURIComponent(sub.slice(5))}`
       : `#/${page}${sub ? `/${encodeURIComponent(sub)}` : ''}`;
-  if (page !== 'resume' || !sub) return path;
+  if ((page !== 'resume' && page !== 'interviews') || !sub) return path;
   const params = new URLSearchParams();
   if (jobId) params.set('job', jobId);
   if (applicationId) params.set('application', applicationId);

@@ -1,12 +1,14 @@
 import { expect, test } from './fixtures';
 
-const PAGES = ['#/home', '#/resume', '#/resume/list', '#/jobs', '#/tracker', '#/profile', '#/resume/import', '#/settings', '#/welcome'];
+const PAGES = ['#/home', '#/interviews', '#/resume', '#/resume/list', '#/jobs', '#/tracker', '#/profile', '#/resume/import', '#/settings', '#/welcome'];
 
 test.describe('모바일', () => {
   test('아래 탭 바로 화면을 오간다', async ({ app, page }) => {
     await app.open('#/home');
     const tabs = page.getByRole('navigation', { name: '아래 메뉴' });
-    await expect(tabs.getByRole('link')).toHaveText(['공고', '포트폴리오']);
+    await expect(tabs.getByRole('link')).toHaveText(['공고', '포트폴리오', '모의면접']);
+    await tabs.getByRole('link', { name: '모의면접' }).click();
+    await expect(page.locator('h1')).toHaveText('모의면접');
     await app.nav('포트폴리오');
     await expect(page.locator('h1')).toHaveText('포트폴리오');
     await app.nav('공고');

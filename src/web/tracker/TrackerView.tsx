@@ -115,6 +115,9 @@ export function TrackerView({ selectedId }: { selectedId: string | null }) {
                       <Icon name="briefcase" small /> 공고 보기
                     </a>
                   )}
+                  <a className="hk-btn" href={href('interviews', 'new', current.jobId, current.id)}>
+                    <Icon name="message" small /> 모의면접
+                  </a>
                   <button type="button" className="hk-btn" onClick={() => setEditing(current)}>
                     <Icon name="pencil" small /> 지원 기록 편집
                   </button>

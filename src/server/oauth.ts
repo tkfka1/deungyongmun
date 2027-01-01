@@ -71,8 +71,8 @@ export function createMcpOAuth(
     resource: `${issuer}/mcp`,
     consentUrl: `${issuer}/oauth/consent`,
     scopes: {
-      read: '선택한 프로필의 문서, 공고, 지원 기록, 경력 및 알림 조회',
-      write: '공고·분석·문서·포트폴리오 추가 및 수정, 메모 조회 및 편집, 웹훅 관리',
+      read: '선택한 프로필의 문서, 공고, 지원 기록, 모의면접 문답과 평가, 경력 및 알림 조회',
+      write: '공고·분석·문서·포트폴리오 추가 및 수정, 모의면접 결과 저장, 메모 조회 및 편집, 웹훅 관리',
       deungyongmun: '선택한 프로필 조회 (이전 버전)',
     },
     defaultScopes: ['read', 'write'],
@@ -151,14 +151,14 @@ export function createMcpOAuth(
 <dl><dt>클라이언트</dt><dd>${escapeHtml(who)}</dd>${request.clientIdHost ? `<dt>앱 정보를 올린 곳</dt><dd>${escapeHtml(request.clientIdHost)}</dd>` : ''}
 <dt>연결할 프로필</dt><dd>${escapeHtml(profile.name)}<small class="profile-id">프로필 ID ${escapeHtml(profile.id)}</small></dd>
 <dt>응답을 받을 곳</dt><dd>${escapeHtml(request.redirectLabel)}</dd></dl>
-${profile.enrollment === 'copy' ? '<p>연결이 끝나면 복사본이 생성됩니다. Muse는 복사한 이력서와 경력, 공고, 지원 기록을 읽을 수 있습니다.</p>' : profile.enrollment ? '<p>연결이 끝나면 이 이름으로 새 프로필을 만듭니다.</p>' : ''}
+${profile.enrollment === 'copy' ? '<p>연결이 끝나면 복사본이 생성됩니다. Muse는 복사한 이력서와 경력, 공고, 지원 기록, 완료된 모의면접을 읽을 수 있습니다.</p>' : profile.enrollment ? '<p>연결이 끝나면 이 이름으로 새 프로필을 만듭니다.</p>' : ''}
 ${muse && !profile.enrollment ? `<p>Meta Muse는 알림을 받지 못하고 정해 둔 때마다 확인합니다. 승인한 뒤 Muse에게 이렇게 말하세요: 「${escapeHtml(MUSE_REQUEST)}」</p>` : ''}
 ${request.redirectKind === 'loopback' ? '<p>이 컴퓨터에서 연결을 시작한 앱인지 확인하세요.</p>' : ''}
-<p>이 앱이 선택한 프로필의 이력서, 경력, 공고, 지원 기록, 알림을 읽을 수 있습니다. 설정에서 언제든 연결을 해제할 수 있습니다.</p>
+<p>이 앱이 선택한 프로필의 이력서, 경력, 공고, 지원 기록, 모의면접 문답과 평가, 알림을 읽을 수 있습니다. 설정에서 언제든 연결을 해제할 수 있습니다.</p>
 <form method="post" action="/oauth/consent">
 <input type="hidden" name="request" value="${escapeHtml(request.id)}">
 <input type="hidden" name="nonce" value="${nonce}">
-${request.scopes.some(({ name }) => name === 'write') ? '<label><input type="checkbox" name="write" value="1">공고·분석·문서·포트폴리오 추가 및 수정, 메모 조회 및 편집, 웹훅 관리 허용</label>' : ''}
+${request.scopes.some(({ name }) => name === 'write') ? '<label><input type="checkbox" name="write" value="1">공고·분석·문서·포트폴리오 추가 및 수정, 모의면접 결과 저장, 메모 조회 및 편집, 웹훅 관리 허용</label>' : ''}
 <button type="submit" name="decision" value="allow">연결 승인</button>
 <button type="submit" name="decision" value="deny">취소</button>
 </form>`),

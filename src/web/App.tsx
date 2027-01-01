@@ -4,6 +4,7 @@ import { agentMode, serverInfo } from './agentMode';
 import type { ServerInfo } from './api';
 import { ChatPanel } from './ChatPanel';
 import { MuseSetup } from './MuseSetup';
+import { Interviews } from './interviews/Interviews';
 import { JobsView } from './jobs/JobsView';
 import { Onboarding, onboardingApi, type OnboardingState } from './Onboarding';
 import { CareerNotes } from './profile/CareerNotes';
@@ -25,6 +26,7 @@ const TITLES: Record<Page, string> = {
   resume: '이력서',
   jobs: '공고',
   tracker: '지원 공고',
+  interviews: '모의면접',
   profile: '포트폴리오',
   settings: '설정',
   welcome: '처음 설정',
@@ -226,6 +228,7 @@ function Shell({ me, state, reload, onMuseSetup }: { me: Profile; state: Profile
       )}
 
       {route.page === 'tracker' && <TrackerView selectedId={route.sub} />}
+      {route.page === 'interviews' && <Interviews key={JSON.stringify([route.sub, route.jobId, route.applicationId])} route={route} />}
 
       {/* 편집 중인 내용이 화면 이동으로 사라지지 않도록 항상 띄워 두고 숨긴다. */}
       <ProfileView sub={resumeEditorSub} jobId={route.jobId} applicationId={route.applicationId} onTitle={() => undefined} />

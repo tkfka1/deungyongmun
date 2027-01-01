@@ -82,6 +82,10 @@ export function Topbar({
               <Icon name="chart" small />
               <span>지원 공고</span>
             </a>
+            <a className="dym-interview-nav" href={href('interviews')} aria-current={page === 'interviews' ? 'page' : undefined} title="모의면접">
+              <Icon name="message" small />
+              <span className="dym-header-label">모의면접</span>
+            </a>
           </nav>
           <a className="hk-btn hk-btn--icon" href={href('settings')} aria-label="설정" data-hk-tooltip="">
             <Icon name="settings" />
@@ -131,6 +135,10 @@ export function Topbar({
             {n.label}
           </a>
         ))}
+        <a href={href('interviews')} aria-current={page === 'interviews' ? 'page' : undefined}>
+          <Icon name="message" />
+          모의면접
+        </a>
       </nav>
     </>
   );

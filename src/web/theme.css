@@ -263,6 +263,7 @@ body {
   .dym-topbar {
     gap: 1rem;
   }
+  .dym-header-tools .dym-interview-nav,
   .dym-topbar .dym-topnav {
     display: none;
   }
@@ -277,7 +278,7 @@ body {
     inset: auto 0 0 0;
     z-index: var(--hk-z-sticky);
     display: grid;
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     padding-block-end: env(safe-area-inset-bottom);
     background: var(--dym-ink-1);
     border-block-start: 1px solid var(--dym-ink-3);

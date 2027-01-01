@@ -20,6 +20,7 @@ import { generateWebhookSecret, nodeTransport, pollRequest, verifyGrokWebhook, v
 import type { CareerGraph } from '../shared/career.js';
 import type { CareerIntake } from '../shared/careerIntake.js';
 import type { JobInsight, JobReview, RequirementReview } from '../shared/job.js';
+import type { MockInterview } from '../shared/mockInterview.js';
 import { MUSE_REQUEST } from '../shared/integrations.js';
 import { z } from 'zod';
 import { portfolioRevision } from './agentTools.js';
@@ -359,6 +360,8 @@ describe('MCP connections and notifications', () => {
     for (const read of [
       'get_workspace',
       'get_career_interview',
+      'get_mock_interview',
+      'list_mock_interviews',
       'get_resume_format',
       'search_jobs',
       'search_wanted_jobs',
@@ -375,6 +378,7 @@ describe('MCP connections and notifications', () => {
       'save_job_review',
       'save_resume',
       'save_career_interview',
+      'save_mock_interview',
       'save_portfolio_item',
       'add_career_memo',
       'list_resume_notes',
@@ -479,6 +483,185 @@ describe('MCP connections and notifications', () => {
     assert.equal((await view()).role, '');
     assert.equal((await read(original.client)).next.topic, 'role');
     assert.equal((await read(reader.client)).next, null);
+  });
+
+  test('Muse가 실제 문답을 승인 후 한 번만 저장하고, 총점은 각 답변의 점수로 계산한다', async (t) => {
+    const app = await startMuse(t);
+    const enrollment = await beginEnrollment(app, { name: '면접 연습' });
+    const issue = await approveEnrollment(app, enrollment, true);
+    const writer = await connect(app, 'muse', await issue());
+    t.after(() => writer.close());
+    const list = (status: string) => writer.callTool({ name: 'list_mock_interviews', arguments: { status } });
+    assert.deepEqual(json(await list('pending')), [], 'MCP를 먼저 열어도 면접 테이블이 준비된다');
+    await finishEnrollment(app, enrollment, true);
+    const { client: reader } = await keyClient(app, '면접 읽기');
+    t.after(() => reader.close());
+
+    const path = '/api/mock-interviews';
+    const request = { kind: '경험', focus: '장애 대응', questionCount: 2 };
+    const response = await app.call('POST', path, request);
+    assert.equal(response.status, 201);
+    const record = (await response.json()) as MockInterview;
+    const { id } = record;
+    const view = async () => (await (await app.call('GET', `${path}/${id}`)).json()) as MockInterview;
+    assert.equal(record.score, null);
+    assert.equal(record.status, 'pending');
+    assert.equal(record.company, '');
+    assert.equal(record.title, '');
+    assert.equal(json(await list('pending'))[0].id, id);
+    assert.deepEqual(json(await list('completed')), []);
+    const guide = json(await reader.callTool({ name: 'get_mock_interview', arguments: { id } }));
+    assert.equal(guide.focus, request.focus);
+    assert.equal(guide.write, false);
+    assert.equal(guide.criteria.length, 4);
+    assert.match(guide.instructions.join(' '), /읽기 전용/);
+    const answer = {
+      question: '장애를 어떻게 발견했나요?',
+      answer: '배포 직후 오류율이 오르는 것을 보고 담당자에게 알렸습니다.',
+      feedback: '장애를 발견한 시점과 직접 한 일을 설명했습니다.',
+      suggestion: '어떤 지표를 확인했는지도 설명해 보세요.',
+      scores: { relevance: 25, evidence: 19, reasoning: 11, clarity: 20 },
+    };
+    const result = {
+      summary: '발견 과정은 구체적이지만 복구 방법을 선택한 근거를 보완하세요.',
+      strengths: ['사례를 직접 겪은 순서대로 설명했습니다.'],
+      improvements: ['복구 판단 기준을 덧붙이세요.'],
+      answers: [
+        answer,
+        {
+          question: '그 다음에는 무엇을 했나요?',
+          answer: '직전 버전으로 되돌렸습니다.',
+          feedback: '복구 방법을 밝혔습니다.',
+          suggestion: '되돌린 이유와 결과도 알려주세요.',
+          scores: { relevance: 21, evidence: 12, reasoning: 0, clarity: 21 },
+        },
+      ],
+    };
+    const save = (change: Record<string, unknown> = {}, client = writer) =>
+      client.callTool({
+        name: 'save_mock_interview',
+        arguments: { id, confirmed: true, ...result, ...change },
+      });
+    assert.equal((await save({}, reader)).isError, true);
+    for (const invalid of [
+      { confirmed: false },
+      { confirmed: undefined },
+      { score: 100 },
+      { strengths: [] },
+      { improvements: [' '] },
+      { answers: [answer] },
+      ...[26, -1, 3.5, '20'].map((evidence) => ({ answers: [{ ...answer, scores: { ...answer.scores, evidence } }, answer] })),
+      { answers: [{ ...answer, answer: ' ' }, answer] },
+    ])
+      assert.equal((await save(invalid)).isError, true);
+    assert.deepEqual(await view(), record);
+    const saved = json(await save());
+    assert.equal(saved.score, 65);
+    assert.equal((await app.call('DELETE', `${path}/${id}?status=pending`, {})).status, 409);
+    assert.equal(saved.status, 'completed');
+    assert.ok(saved.completedAt);
+    assert.deepEqual(json(await save()), saved);
+    assert.equal((await save({ summary: '다른 평가' })).isError, true);
+    assert.deepEqual(await view(), { ...record, ...result, ...saved });
+    assert.deepEqual(json(await list('pending')), []);
+    const summaries = json(await list('completed'));
+    assert.equal(summaries[0].score, saved.score);
+    assert.ok(!('answers' in summaries[0]));
+    assert.deepEqual(await (await app.call('GET', path)).json(), summaries);
+    assert.deepEqual(json(await reader.callTool({ name: 'get_mock_interview', arguments: { id } })).answers, result.answers);
+
+    const next = (await (await app.call('POST', path, request)).json()) as MockInterview;
+    const copy = await beginEnrollment(app, { name: '면접 사본', sourceId: enrollment.id });
+    const issueCopy = await approveEnrollment(app, copy, false);
+    const clone = await connect(app, 'muse copy', await issueCopy());
+    t.after(() => clone.close());
+    await finishEnrollment(app, copy, true);
+    assert.deepEqual(json(await clone.callTool({ name: 'list_mock_interviews' })), summaries);
+    assert.equal((await clone.callTool({ name: 'get_mock_interview', arguments: { id: next.id } })).isError, true);
+    assert.equal((await app.call('DELETE', `${path}/${id}`, {})).status, 204);
+    assert.deepEqual(json(await list('completed')), summaries);
+  });
+
+  test('모의면접은 현재 프로필의 공고와 지원만 참조하고, 원본을 삭제해도 당시 회사와 직무를 보존한다', async (t) => {
+    const app = await startMuse(t);
+    const path = '/api/mock-interviews';
+    const { client } = await keyClient(app, '면접', true);
+    t.after(() => client.close());
+    const request = { kind: '직무', questionCount: 1, focus: '' };
+    const create = (extra: Record<string, unknown>) => app.call('POST', path, { ...request, ...extra });
+    for (const invalid of [
+      { kind: '없음' },
+      { questionCount: 0 },
+      { questionCount: 11 },
+      { questionCount: 1.5 },
+      { focus: 'x'.repeat(501) },
+      { status: 'completed' },
+      { company: '임의' },
+    ]) {
+      assert.equal((await create(invalid)).status, 400);
+    }
+    assert.equal((await create({ jobId: 'missing' })).status, 404);
+    const register = async (title: string) =>
+      json(await client.callTool({ name: 'register_job', arguments: { company: '가상 상점', title, description: '웹 서비스 운영' } })).id;
+    const jobId = await register('웹 개발자');
+    const otherId = await register('서버 개발자');
+    const application = (await (await app.call('POST', '/api/jobs/applications', { jobId })).json()) as { id: string };
+    const applicationId = application.id;
+    assert.equal((await create({ jobId: otherId, applicationId })).status, 404);
+    const record = (await (await create({ applicationId })).json()) as MockInterview;
+    const jobRecord = (await (await create({ jobId: otherId })).json()) as MockInterview;
+    const { id } = record;
+    assert.equal(record.jobId, jobId);
+    assert.equal(record.applicationId, applicationId);
+    assert.equal(record.company, '가상 상점');
+    assert.equal(record.title, '웹 개발자');
+    assert.equal(jobRecord.title, '서버 개발자');
+    assert.deepEqual(
+      json(await client.callTool({ name: 'list_mock_interviews', arguments: { offset: 1, limit: 1 } })).map((entry: MockInterview) => entry.id),
+      [id],
+    );
+    await selectExisting(app, '별도 프로필');
+    assert.equal((await app.call('POST', path, request, { 'X-Dym-Profile': 'default' })).status, 409);
+    assert.equal((await app.call('GET', `${path}/${id}`)).status, 404);
+    assert.equal((await app.call('DELETE', `${path}/${id}`, {})).status, 404);
+    assert.equal((await create({ jobId })).status, 404);
+    assert.equal((await create({ applicationId })).status, 404);
+    const { client: other } = await keyClient(app, '다른 면접', true);
+    t.after(() => other.close());
+    assert.deepEqual(json(await other.callTool({ name: 'list_mock_interviews' })), []);
+    assert.equal((await other.callTool({ name: 'get_mock_interview', arguments: { id } })).isError, true);
+    const save = (connection: Client) =>
+      connection.callTool({
+        name: 'save_mock_interview',
+        arguments: {
+          id,
+          confirmed: true,
+          summary: '경험을 보완하세요.',
+          strengths: ['간결한 답변'],
+          improvements: ['사례 추가'],
+          answers: [
+            {
+              question: '지원 동기는 무엇인가요?',
+              answer: '개발이 좋아서입니다.',
+              feedback: '사례가 없습니다.',
+              suggestion: '프로젝트 경험을 들려주세요.',
+              scores: { relevance: 12, evidence: 0, reasoning: 0, clarity: 8 },
+            },
+          ],
+        },
+      });
+    assert.equal((await save(other)).isError, true);
+    await app.call('POST', '/api/profiles/default/select', {});
+    assert.equal((await save(client)).isError, undefined);
+    assert.equal((await app.call('DELETE', `/api/jobs/applications/${applicationId}`, {})).status, 204);
+    assert.equal((await app.call('DELETE', `/api/jobs/${jobId}`, {})).status, 204);
+    const current = (await (await app.call('GET', `${path}/${id}`)).json()) as MockInterview;
+    assert.equal(current.title, record.title);
+    assert.equal(current.company, record.company);
+    assert.equal(current.score, 20);
+    assert.equal((await app.call('DELETE', `${path}/${id}?status=completed`, {})).status, 204);
+    assert.equal((await save(client)).isError, true);
+    assert.equal((await app.call('GET', `${path}/${id}`)).status, 404);
   });
 
   test('검토 대기는 프로필에만 남고 권한과 현재 공고에 맞는 의견만 저장한다', async (t) => {
