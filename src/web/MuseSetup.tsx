@@ -151,9 +151,13 @@ export function MuseSetup({ profile, onExit }: Props) {
           />
         ) : url ? (
           <>
-            <p>Muse에 이 주소로 맞춤 커넥터를 추가하고 등용문에서 승인하세요.</p>
+            <p>Muse에 이 주소로 OAuth 커넥터를 추가하세요. 저장하려면 읽기와 쓰기 권한을 요청하세요.</p>
             <CopyField label="MCP 서버 주소" value={url} action="주소 복사" copied="MCP 서버 주소를 복사했습니다." />
-            <p className="hk-text-ui hk-text-muted">기본 권한은 읽기 전용입니다. Muse로 경력과 공고를 저장하려면 수정을 허용하세요.</p>
+            {enrolling && (
+              <p className="hk-text-ui hk-text-muted">
+                Muse에서 다시 로그인하면 <strong>{profile.name}</strong>의 ‘이어서 연결’을 누르세요. 15분 안에 승인하고 이 화면으로 돌아오세요.
+              </p>
+            )}
           </>
         ) : status ? (
           <p>

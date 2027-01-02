@@ -194,12 +194,11 @@ export class ProfileHub {
     return a;
   }
 
-  private pinOk(id: string, pin: unknown): { ok: true } | { ok: false; status: 403 | 429; error: string } {
-    const r = this.row(id);
-    if (!r?.pin_hash) return { ok: true };
+  private pinOk(id: string, pin: unknown, hash = this.row(id)?.pin_hash): { ok: true } | { ok: false; status: 403 | 429; error: string } {
+    if (!hash) return { ok: true };
     const f = this.failures.get(id);
     if (f && f.until > Date.now()) return { ok: false, status: 429, error: 'PIN을 여러 번 틀렸습니다. 30초 뒤에 다시 시도해 주세요.' };
-    if (validPin(pin) && checkPin(pin, r.pin_hash)) {
+    if (validPin(pin) && checkPin(pin, hash)) {
       this.failures.delete(id);
       return { ok: true };
     }
@@ -322,20 +321,36 @@ export class ProfileHub {
   root(): Hono {
     const app = new Hono();
     const { config } = this.deps;
+    const pending = () => this.enrollments.pending().filter((plan) => !plan.sourceId || this.row(plan.sourceId)?.pin_hash === plan.pinHash);
     const oauth =
       config.mcpOrigin && config.account
         ? createMcpOAuth(
             this.db,
             config.mcpOrigin,
-            (cookie, c) => {
-              const id = this.verify(cookie);
-              const profile = id ? this.row(id) : null;
-              if (profile) return { id: profile.id, name: profile.name };
-              const entry = this.enrollments.get(c);
-              if (!entry || entry.connected) return null;
-              return { id: entry.plan.id, name: entry.plan.name, enrollment: entry.plan.sourceId ? 'copy' : 'new' };
+            {
+              current: (c) => {
+                const id = this.verify(getCookie(c, PROFILE_COOKIE));
+                const profile = id ? this.row(id) : null;
+                if (profile) return { id: profile.id, name: profile.name };
+                const entry = this.enrollments.get(c);
+                if (!entry || entry.connected) return null;
+                return { id: entry.plan.id, name: entry.plan.name, enrollment: entry.plan.sourceId ? 'copy' : 'new' };
+              },
+              waiting: () =>
+                pending().map(({ id, name, sourceId, pinHash }) => ({
+                  id,
+                  name,
+                  enrollment: sourceId ? 'copy' : 'new',
+                  locked: !!pinHash,
+                })),
+              unlock: (id, pin) => {
+                const plan = pending().find((candidate) => candidate.id === id);
+                if (!plan) return { ok: false, error: '연결 대기가 끝났습니다.' };
+                // 복사본은 원본과 PIN 시도 횟수를 공유한다.
+                return this.pinOk(plan.sourceId ?? id, pin, plan.pinHash);
+              },
+              complete: (id, saveGrant) => this.enrollments.complete(id, (plan) => this.createProfile(plan, saveGrant)),
             },
-            (id, saveGrant) => this.enrollments.complete(id, (plan) => this.createProfile(plan, saveGrant)),
             this.deps.clientDocuments,
           )
         : null;

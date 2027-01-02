@@ -1176,6 +1176,72 @@ describe('Meta Muse', () => {
     assert.equal((await app.call('POST', `/api/profiles/${id}/select`, { pin: input.pin })).status, 200);
   });
 
+  test('다른 브라우저에서 고른 대기는 승인 전까지 현재 프로필과 분리되고, 대상을 바꾸거나 취소한 요청은 승인할 수 없다', async (t) => {
+    const app = await startMuse(t);
+    const waiting = await beginEnrollment(app, { name: '휴대폰 <테스트>', pin: '3579' });
+    const phone = new Map(app.jar);
+    app.jar.clear();
+    const post = (path: string, fields: Record<string, string>) =>
+      app.call('POST', path, new URLSearchParams(fields).toString(), { 'content-type': 'application/x-www-form-urlencoded' });
+    await post('/login', { username: 'owner', password: PASSWORD });
+    assert.notEqual(app.jar.get('dym_session'), phone.get('dym_session'));
+    assert.equal((await app.call('POST', '/api/profiles/default/select', {})).status, 200);
+    const fake = await consentPage(app, false);
+    assert.ok(!fake.html.includes(waiting.id));
+    const { html } = await consentPage(app, true);
+    assert.match(html, /휴대폰 &lt;테스트&gt;/);
+    assert.ok(!html.includes(phone.get('dym_enrollment')!));
+    assert.match(html, /나 프로필로 연결/);
+    const submit = (page: string, decision: string, fields: Record<string, string>) =>
+      post('/oauth/consent', {
+        request: /name="request" value="([^"]+)"/.exec(page)![1]!,
+        nonce: /name="nonce" value="([^"]+)"/.exec(page)![1]!,
+        decision,
+        ...fields,
+      });
+    const target = { enrollment: waiting.id };
+    assert.equal((await submit(html, 'allow', target)).status, 400);
+    const approval = await (await submit(html, 'resume', { ...target, pin: '3579' })).text();
+    assert.ok(approval.includes(`프로필 ID ${waiting.id}`));
+    assert.equal((await submit(approval, 'allow', {})).status, 400);
+    assert.equal((await submit(html, 'resume', { ...target, pin: '3579' })).status, 400);
+    const view = await profiles(app);
+    assert.equal(view.current, 'default');
+    assert.equal(view.enrollment, undefined);
+    assert.equal((await app.call('DELETE', `${enrollmentPath}/${waiting.id}`)).status, 410);
+    const cancelled = await fetch(`${app.base}${enrollmentPath}/${waiting.id}`, {
+      method: 'DELETE',
+      headers: { origin: app.base, cookie: [...phone].map(([key, value]) => `${key}=${value}`).join('; ') },
+    });
+    assert.equal(cancelled.status, 204);
+    assert.equal((await submit(approval, 'allow', target)).status, 400);
+    assert.deepEqual(await oauthGrants(app), []);
+    assert.equal(app.hub.list().length, 1);
+  });
+
+  test('다른 브라우저에서 복사본의 PIN을 여러 번 틀리면 원본과 같은 대기 시간이 적용된다', async (t) => {
+    const app = await startMuse(t);
+    assert.equal((await app.call('PATCH', '/api/profiles/default', { pin: '2580' })).status, 200);
+    const copy = await beginEnrollment(app, { name: '준비 중인 사본', pin: '2580', sourceId: 'default' });
+    app.jar.delete('dym_enrollment');
+    let { html } = await consentPage(app, true);
+    assert.ok(html.includes(copy.name));
+    for (let i = 0; i < 5; i++) {
+      const input = new URLSearchParams({
+        request: /name="request" value="([^"]+)"/.exec(html)![1]!,
+        nonce: /name="nonce" value="([^"]+)"/.exec(html)![1]!,
+        decision: 'resume',
+        enrollment: copy.id,
+        pin: '0000',
+      });
+      const next = await app.call('POST', '/oauth/consent', input.toString(), { 'content-type': 'application/x-www-form-urlencoded' });
+      html = await next.text();
+      assert.match(html, /PIN이 맞지 않습니다/);
+      assert.doesNotMatch(html, /value="allow"/);
+    }
+    assert.equal((await app.call('POST', '/api/profiles/default/select', { pin: '2580' })).status, 429);
+  });
+
   test('이름만 Muse인 클라이언트로는 가입할 수 없으며 승인한 뒤 취소해도 프로필이 생기지 않는다', async (t) => {
     const app = await startMuse(t);
     const before = app.hub.list();

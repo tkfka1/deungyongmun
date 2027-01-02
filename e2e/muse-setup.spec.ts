@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import { devices, type Page } from '@playwright/test';
 import { type App, expect, test } from './fixtures';
 import { approveMuse, signIn } from './muse';
 
@@ -23,13 +23,17 @@ test('Muse 설정이 없을 때 신규 프로필 등록만 막고 기존 프로�
   expect((await state()).profiles).toEqual(before.profiles);
 });
 
-async function enroll(app: App) {
+async function enroll(app: App, pin?: string) {
   const { page } = app;
   await signIn(page);
   await page.goto('/');
   await page.getByRole('button', { name: '프로필 추가' }).click();
   await app.dialog.getByLabel('이름').fill('신규 지원자');
   await app.dialog.getByRole('radio', { name: '옥' }).click();
+  if (pin) {
+    await app.dialog.getByRole('switch', { name: /PIN으로 잠그기/ }).check({ force: true });
+    await app.dialog.getByLabel('PIN 숫자 4자리').fill(pin);
+  }
   const result = page.waitForResponse('**/api/profiles/enrollment');
   await app.dialog.getByRole('button', { name: 'Muse 연결하기' }).click();
   const response = await result;
@@ -94,6 +98,88 @@ test('승인 전 새로고침해도 연결 단계에 머무르고, 이름만 Mus
   expect(state.enrollment).toBeFalsy();
   expect(state.profiles).toHaveLength(1);
   expect(calls).toEqual([]);
+});
+
+test('Muse에서 먼저 연결을 요청하고 새 프로필을 추가하면 같은 승인 요청으로 돌아간다', async ({ page }) => {
+  await signIn(page);
+  await approveMuse(
+    page,
+    {
+      async prepare(consent) {
+        const request = new URL(consent.url()).searchParams.get('request');
+        expect(request).toBeTruthy();
+        await consent.getByRole('link', { name: '프로필 선택' }).click();
+        await consent.getByRole('button', { name: '프로필 추가' }).click();
+        const dialog = consent.getByRole('dialog');
+        await dialog.getByLabel('이름').fill('Muse에서 시작');
+        const pending = consent.waitForResponse('**/api/profiles/enrollment');
+        await dialog.getByRole('button', { name: 'Muse 연결하기' }).click();
+        const { id } = await (await pending).json();
+        await expect(consent).toHaveURL((url) => url.pathname === '/oauth/consent' && url.searchParams.get('request') === request);
+        await expect(consent.getByRole('main')).toContainText('Muse에서 시작');
+        return id;
+      },
+    },
+    'read',
+  );
+  await page.goto('/');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(['Muse 연결 완료']);
+  await expect(page.getByRole('main')).toContainText('Muse에서 시작');
+});
+
+test.describe('휴대폰과 Muse 앱이 서로 다른 브라우저를 사용할 때', () => {
+  const { viewport, isMobile, hasTouch, userAgent } = devices['Pixel 7']!;
+  test.use({ viewport, isMobile, hasTouch, userAgent });
+
+  for (const pin of [undefined, '2468']) {
+    test(`Muse에서 다시 로그인해 ${pin ? 'PIN을 건 ' : ''}프로필 생성을 이어서 승인하면 휴대폰에서 완료된다`, async ({ app, page, browser, baseURL }) => {
+      const id = await enroll(app, pin);
+      const muse = await browser.newContext({ ...devices['Pixel 7'], baseURL });
+      try {
+        await approveMuse(
+          page,
+          {
+            context: muse,
+            async prepare(consent) {
+              await expect(consent.getByRole('heading', { name: '등용문 로그인' })).toBeVisible();
+              await expect(consent.getByText('신규 지원자')).toHaveCount(0);
+              await consent.getByLabel('아이디').fill('e2e');
+              await consent.getByLabel('비밀번호').fill('local-test-only');
+              await consent.getByRole('button', { name: '로그인' }).click();
+              await expect(consent).toHaveURL(/\/oauth\/consent\?request=/);
+              const form = consent.locator('form').filter({ hasText: '신규 지원자' });
+              const resume = form.getByRole('button', { name: '이어서 연결' });
+              await expect(resume).toBeVisible();
+              expect(await consent.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+              if (pin) {
+                await form.getByLabel('프로필 PIN').fill('0000');
+                await resume.click();
+                await expect(consent.getByRole('main')).toContainText('PIN이 맞지 않습니다');
+                await expect(consent.getByRole('button', { name: '연결 승인' })).toHaveCount(0);
+                await form.getByLabel('프로필 PIN').fill(pin);
+              }
+              await resume.click();
+              await expect(consent.getByRole('button', { name: '연결 승인' })).toBeVisible();
+              await expect(consent.getByRole('main')).toContainText('신규 지원자');
+              // Muse는 승인만 진행한다. 가입을 끝내는 권한은 처음 시작한 브라우저에 남는다.
+              const other = await (await muse.request.get('/api/profiles')).json();
+              expect(other.current).toBeNull();
+              expect(other.enrollment).toBeUndefined();
+              return id;
+            },
+          },
+          'write',
+        );
+        await expect(page.getByRole('heading', { level: 1 })).toHaveText(['Muse 연결 완료']);
+        await expect(page.getByRole('main')).toContainText('읽기 및 수정');
+        const phone = await (await page.request.get('/api/profiles')).json();
+        expect(phone.current).toBe(id);
+        expect(phone.profiles).toMatchObject([{ id: 'default' }, { id, name: '신규 지원자', color: 'jade', locked: !!pin }]);
+      } finally {
+        await muse.close();
+      }
+    });
+  }
 });
 
 for (const write of [false, true]) {

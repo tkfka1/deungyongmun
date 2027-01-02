@@ -1,12 +1,16 @@
 import { auth, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
-import { expect, type Page } from '@playwright/test';
+import { expect, type BrowserContext, type Page } from '@playwright/test';
 
 export async function signIn(page: Page) {
   await expect(await page.request.post('/__e2e/reset?agent=1&muse=1')).toBeOK();
   await expect(await page.request.post('/login', { form: { username: 'e2e', password: 'local-test-only' } })).toBeOK();
 }
 
-export async function approveMuse(page: Page, id: string, mode: 'read' | 'write' | 'impostor') {
+export async function approveMuse(
+  page: Page,
+  target: string | { context?: BrowserContext; prepare: (consent: Page) => Promise<string> },
+  mode: 'read' | 'write' | 'impostor',
+) {
   const base = new URL((await page.request.get('/api/profiles')).url()).origin;
   const serverUrl = `${base}/mcp`;
   const host = mode === 'impostor' ? 'other.example.org' : 'connectors.muse.ai';
@@ -38,7 +42,8 @@ export async function approveMuse(page: Page, id: string, mode: 'read' | 'write'
   };
   expect(await auth(provider, { serverUrl })).toBe('REDIRECT');
   // 승인 뒤 브라우저는 Muse 응답 주소로 간다. e2e/server.ts가 그 포트에서 'OK'로 답한다.
-  const consent = await page.context().newPage();
+  const context = typeof target === 'string' ? page.context() : (target.context ?? page.context());
+  const consent = await context.newPage();
   try {
     const response = await consent.goto(url);
     if (mode === 'impostor') {
@@ -47,6 +52,7 @@ export async function approveMuse(page: Page, id: string, mode: 'read' | 'write'
       await expect(consent.getByRole('button', { name: '연결 승인' })).toHaveCount(0);
       return;
     }
+    const id = typeof target === 'string' ? target : await target.prepare(consent);
     await expect(consent.getByRole('main')).toContainText('Meta Muse');
     await expect(consent.getByRole('main')).toContainText(id);
     const write = consent.getByRole('checkbox');

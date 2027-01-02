@@ -33,11 +33,23 @@ const TITLES: Record<Page, string> = {
   profiles: '프로필',
 };
 
+function resumeConsent() {
+  const authorize = new URLSearchParams(window.location.search).get('authorize');
+  if (!authorize?.startsWith('/oauth/consent?')) return false;
+  const destination = new URL(authorize, window.location.origin);
+  if (destination.origin !== window.location.origin || destination.pathname !== '/oauth/consent' || destination.hash) return false;
+  window.location.replace(destination.pathname + destination.search);
+  return true;
+}
+
 export function App() {
   const [state, setState] = useState<ProfilesState | null>(null);
 
   const reload = useCallback(async () => {
-    setState(await profilesApi.state());
+    const next = await profilesApi.state();
+    // Muse에서 먼저 연결을 시작해 이 화면에서 신규 등록한 경우에도 같은 승인 요청으로 돌아간다.
+    if (next.enrollment && resumeConsent()) return;
+    setState(next);
   }, []);
 
   useEffect(() => {
@@ -69,14 +81,7 @@ export function App() {
           state={state}
           onChanged={reload}
           onEntered={() => {
-            const authorize = new URLSearchParams(window.location.search).get('authorize');
-            if (authorize?.startsWith('/oauth/consent?')) {
-              const destination = new URL(authorize, window.location.origin);
-              if (destination.origin === window.location.origin && destination.pathname === '/oauth/consent' && !destination.hash) {
-                window.location.replace(destination.pathname + destination.search);
-                return;
-              }
-            }
+            if (resumeConsent()) return;
             // 프로필을 바꾸면 화면 상태를 모두 새로 읽는다.
             go('home', null, { replace: true });
             window.location.reload();

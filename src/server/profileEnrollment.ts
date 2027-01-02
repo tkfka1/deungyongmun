@@ -41,6 +41,12 @@ export class ProfileEnrollments {
     return entry?.ticket === ticket ? entry : undefined;
   }
 
+  // 단일 계정의 로그인된 Muse 승인 화면에서만 조회한다. 생성·취소·완료용 표는 원래 브라우저에 남긴다.
+  pending() {
+    this.purge();
+    return [...this.entries.values()].filter((entry) => !entry.connected).map((entry) => entry.plan);
+  }
+
   discard(c: Context) {
     const entry = this.get(c);
     if (entry) this.entries.delete(entry.plan.id);
