@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { after, describe, test, type TestContext } from 'node:test';
 import { serve } from '@hono/node-server';
-import { auth, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
+import { auth, discoverOAuthProtectedResourceMetadata, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { InvalidGrantError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
@@ -154,9 +154,9 @@ async function start(
   };
 }
 
-async function connect(app: Awaited<ReturnType<typeof start>>, name: string, key: string) {
+async function connect(app: Awaited<ReturnType<typeof start>>, name: string, key: string, serverUrl = `${app.base}/mcp`) {
   const client = new Client({ name, version: '1' });
-  await client.connect(new StreamableHTTPClientTransport(new URL(`${app.base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${key}` } } }));
+  await client.connect(new StreamableHTTPClientTransport(new URL(serverUrl), { requestInit: { headers: { Authorization: `Bearer ${key}` } } }));
   return client;
 }
 
@@ -235,10 +235,25 @@ interface Enrollment {
   name: string;
   color: string;
   issuer: string;
+  mcpUrl: string;
   copy: boolean;
 }
 
 const enrollmentPath = '/api/profiles/enrollment';
+
+function checkProfileUrl(app: TestApp, url: string) {
+  const { pathname } = new URL(url);
+  assert.match(pathname, /^\/mcp\/p\/[0-9a-f]{32}$/);
+  assert.equal(url, app.base + pathname);
+}
+
+async function profileUrl(app: TestApp) {
+  const response = await app.call('GET', '/api/mcp/oauth');
+  assert.equal(response.status, 200);
+  const { mcpUrl } = (await response.json()) as { mcpUrl: string };
+  checkProfileUrl(app, mcpUrl);
+  return mcpUrl;
+}
 
 async function profiles(app: TestApp) {
   const res = await app.call('GET', '/api/profiles');
@@ -253,7 +268,15 @@ async function beginEnrollment(app: TestApp, input: { name: string; sourceId?: s
   assert.equal(started.status, 202);
   const pending = (await started.json()) as Enrollment;
   assert.ok(pending.id && pending.color);
-  assert.deepEqual(pending, { id: pending.id, name: input.name, color: input.color ?? pending.color, issuer: app.base, copy: !!input.sourceId });
+  checkProfileUrl(app, pending.mcpUrl);
+  assert.deepEqual(pending, {
+    id: pending.id,
+    name: input.name,
+    color: input.color ?? pending.color,
+    issuer: app.base,
+    mcpUrl: pending.mcpUrl,
+    copy: !!input.sourceId,
+  });
   const after = await profiles(app);
   assert.equal(after.current, null);
   assert.deepEqual(after.enrollment, pending);
@@ -268,6 +291,7 @@ async function finishEnrollment(app: TestApp, pending: Enrollment, connected: bo
   const view = await profiles(app);
   assert.equal(view.current, connected ? pending.id : null);
   if (connected) {
+    assert.equal(await profileUrl(app), pending.mcpUrl);
     assert.ok(!view.enrollment);
     assert.equal(view.museSetup, pending.copy ? undefined : 'pending');
   } else {
@@ -276,28 +300,33 @@ async function finishEnrollment(app: TestApp, pending: Enrollment, connected: bo
   }
 }
 
-async function consentPage(app: TestApp, muse: boolean) {
+async function consentPage(app: TestApp, muse: boolean, serverUrl = `${app.base}/mcp`) {
   const { state, provider } = sdkProvider(muse);
-  const serverUrl = `${app.base}/mcp`;
   assert.equal(await auth(provider, { serverUrl }), 'REDIRECT');
+  assert.equal(state.authUrl?.searchParams.get('resource'), serverUrl);
   const authorize = await fetch(state.authUrl!, { redirect: 'manual' });
   assert.equal(authorize.status, 303);
   const next = new URL(authorize.headers.get('location')!);
   const page = await app.call('GET', next.pathname + next.search);
-  return { provider, page, html: await page.text(), serverUrl };
+  return { state, provider, page, html: await page.text(), serverUrl };
 }
 
-async function approveEnrollment(app: TestApp, pending: Enrollment, write: boolean) {
-  const { provider, page, html, serverUrl } = await consentPage(app, true);
-  assert.equal(page.status, 200);
-  assert.ok(html.includes(pending.name) && html.includes(`프로필 ID ${pending.id}`));
+function submitApproval(app: TestApp, html: string, write: boolean, pin?: string) {
   const form = new URLSearchParams({
     request: /name="request" value="([^"]+)"/.exec(html)?.[1] ?? '',
     nonce: /name="nonce" value="([^"]+)"/.exec(html)?.[1] ?? '',
     decision: 'allow',
     ...(write && { write: '1' }),
+    ...(pin && { pin }),
   });
-  const approved = await app.call('POST', '/oauth/consent', form.toString(), { 'content-type': 'application/x-www-form-urlencoded' });
+  return app.call('POST', '/oauth/consent', form.toString(), { 'content-type': 'application/x-www-form-urlencoded' });
+}
+
+async function approveEnrollment(app: TestApp, pending: Enrollment, write: boolean, url?: string) {
+  const { provider, page, html, serverUrl } = await consentPage(app, true, url);
+  assert.equal(page.status, 200);
+  assert.ok(html.includes(pending.name) && html.includes(`프로필 ID ${pending.id}`));
+  const approved = await submitApproval(app, html, write);
   assert.equal(approved.status, 303);
   const authorizationCode = new URL(approved.headers.get('location')!).searchParams.get('code');
   assert.ok(authorizationCode);
@@ -1135,6 +1164,151 @@ describe('MCP connections and notifications', () => {
       await app.close();
       await hooks.close();
     }
+  });
+});
+
+describe('프로필 전용 MCP 주소', () => {
+  const metadataUrl = (url: string) => new URL(`/.well-known/oauth-protected-resource${new URL(url).pathname}`, url).href;
+  const probe = (url: string, token: string) => fetch(url, { redirect: 'manual', headers: { Authorization: `Bearer ${token}` } });
+  const tokenRequest = (app: TestApp, fields: Record<string, string>) =>
+    fetch(`${app.base}/token`, { method: 'POST', body: new URLSearchParams({ client_id: museDocument, ...fields }) });
+
+  test('대기 주소의 OAuth 메타데이터가 같은 주소를 가리키며 프로필 생성과 이름 변경 뒤에도 주소가 유지된다', async (t) => {
+    const app = await startMuse(t);
+    const original = await profileUrl(app);
+    const pending = await beginEnrollment(app, { name: '별도 연결', sourceId: 'default' });
+    const url = pending.mcpUrl;
+    assert.notEqual(url, original);
+    const challenge = await fetch(url, { redirect: 'manual' });
+    assert.equal(challenge.status, 401);
+    assert.ok(challenge.headers.get('www-authenticate')?.includes(`resource_metadata="${metadataUrl(url)}"`));
+    const info = await discoverOAuthProtectedResourceMetadata(url);
+    assert.equal(info.resource, url);
+    assert.deepEqual(info.authorization_servers, [app.base]);
+    assert.ok(!JSON.stringify(info).includes(pending.name));
+    const impostor = await consentPage(app, false, url);
+    assert.equal(impostor.page.status, 403);
+    const exchange = await approveEnrollment(app, pending, true, url);
+    const token = await exchange();
+    await finishEnrollment(app, pending, true);
+    const client = await connect(app, 'scoped', token, url);
+    t.after(() => client.close());
+    assert.deepEqual(json(await client.callTool({ name: 'get_workspace' })), { profileId: pending.id, profile: pending.name, write: true });
+    assert.equal((await app.call('PATCH', `/api/profiles/${pending.id}`, { name: '이름 변경' })).status, 200);
+    assert.equal(await profileUrl(app), url);
+    assert.equal((await app.call('DELETE', `/api/profiles/${pending.id}`, {})).status, 204);
+    assert.equal((await probe(url, token)).status, 404);
+    assert.equal((await fetch(metadataUrl(url))).status, 404);
+  });
+
+  test('다른 프로필이 선택된 경우 주소의 PIN을 확인하고 승인 코드와 갱신 토큰, 접근 토큰을 그 주소에만 허용한다', async (t) => {
+    const app = await startMuse(t);
+    const shared = `${app.base}/mcp`;
+    const url = await profileUrl(app);
+    assert.equal((await app.call('PATCH', '/api/profiles/default', { pin: '4268' })).status, 200);
+    const other = await selectExisting(app, '현재 선택한 프로필');
+    const otherUrl = await profileUrl(app);
+    assert.notEqual(url, otherUrl);
+    const { state, provider, html } = await consentPage(app, true, url);
+    assert.match(html, /프로필 ID default/);
+    assert.match(html, /name="pin"/);
+    assert.doesNotMatch(html, /현재 선택한 프로필|이어서 연결|기존 프로필 선택/);
+    const retry = await (await submitApproval(app, html, true, '0000')).text();
+    assert.match(retry, /PIN이 맞지 않습니다/);
+    const approved = await submitApproval(app, retry, true, '4268');
+    assert.equal(approved.status, 303);
+    const code = new URL(approved.headers.get('location')!).searchParams.get('code');
+    assert.ok(code);
+    assert.equal((await profiles(app)).current, other.id);
+
+    // 다른 전용 주소나 공통 주소를 명시한 요청이 올바른 코드와 갱신 토큰을 소모해선 안 된다.
+    const rejectMismatch = async (params: Record<string, string>) => {
+      for (const resource of [otherUrl, shared]) {
+        const response = await tokenRequest(app, { resource, ...params });
+        assert.equal(response.status, 400);
+        assert.equal(((await response.json()) as { error: string }).error, 'invalid_target');
+      }
+    };
+    await rejectMismatch({ grant_type: 'authorization_code', code, code_verifier: state.verifier!, redirect_uri: callback });
+    assert.equal(await auth(provider, { serverUrl: url, authorizationCode: code }), 'AUTHORIZED');
+    const issued = state.tokens!;
+    await rejectMismatch({ grant_type: 'refresh_token', refresh_token: issued.refresh_token! });
+    assert.equal(await auth(provider, { serverUrl: url }), 'AUTHORIZED');
+    const refreshed = state.tokens!.access_token;
+    assert.notEqual(refreshed, issued.access_token);
+    assert.equal((await probe(url, issued.access_token)).status, 401);
+    for (const foreign of [otherUrl, shared]) assert.equal((await probe(foreign, refreshed)).status, 401);
+    const client = await connect(app, 'refreshed', refreshed, url);
+    t.after(() => client.close());
+    assert.deepEqual(json(await client.callTool({ name: 'get_workspace' })), { profileId: 'default', profile: '나', write: true });
+    assert.deepEqual(await oauthGrants(app), []);
+    assert.equal((await app.call('POST', '/api/profiles/default/select', { pin: '4268' })).status, 200);
+    assert.equal((await oauthGrants(app)).length, 1);
+  });
+
+  test('코드 교환과 갱신 시 resource를 생략해도 승인한 전용 주소가 유지된다', async (t) => {
+    const app = await startMuse(t);
+    const url = await profileUrl(app);
+    const { state, html } = await consentPage(app, false, url);
+    const approved = await submitApproval(app, html, false);
+    const code = new URL(approved.headers.get('location')!).searchParams.get('code')!;
+    const client_id = state.client!.client_id;
+    const response = await tokenRequest(app, { client_id, grant_type: 'authorization_code', code, code_verifier: state.verifier!, redirect_uri: callback });
+    assert.equal(response.status, 200);
+    const issued = (await response.json()) as OAuthTokens;
+    const refresh = await tokenRequest(app, { client_id, grant_type: 'refresh_token', refresh_token: issued.refresh_token! });
+    assert.equal(refresh.status, 200);
+    const token = ((await refresh.json()) as OAuthTokens).access_token;
+    assert.equal((await probe(url, token)).status, 405);
+    assert.equal((await probe(`${app.base}/mcp`, token)).status, 401);
+  });
+
+  test('공통 주소의 OAuth 승인은 전용 주소로 이전되지 않으며 수동 키는 자기 프로필에서만 동작한다', async (t) => {
+    const app = await startMuse(t);
+    const url = await profileUrl(app);
+    const { provider, serverUrl, html } = await consentPage(app, true);
+    const approved = await submitApproval(app, html, true);
+    const code = new URL(approved.headers.get('location')!).searchParams.get('code')!;
+    assert.equal(await auth(provider, { serverUrl, authorizationCode: code }), 'AUTHORIZED');
+    const token = (await provider.tokens())!.access_token;
+    assert.equal((await probe(serverUrl, token)).status, 405);
+    assert.equal((await probe(url, token)).status, 401);
+    const key = await keyClient(app, '프로필 수동 연결', true);
+    await key.client.close();
+    const client = await connect(app, 'named', key.key, url);
+    t.after(() => client.close());
+    await selectExisting(app, '다른 연결');
+    assert.equal((await probe(await profileUrl(app), key.key)).status, 401);
+    assert.deepEqual(json(await client.callTool({ name: 'get_workspace' })), { profileId: 'default', profile: '나', write: true });
+  });
+
+  test('등록을 취소하면 주소와 발급된 코드가 모두 무효가 되고 다른 프로필로 연결되지 않는다', async (t) => {
+    const app = await startMuse(t);
+    const pending = await beginEnrollment(app, { name: '취소할 프로필' });
+    const { mcpUrl } = pending;
+    const { html, state } = await consentPage(app, true, mcpUrl);
+    const approved = await submitApproval(app, html, true);
+    const code = new URL(approved.headers.get('location')!).searchParams.get('code')!;
+    assert.ok(code);
+    assert.equal((await app.call('DELETE', `${enrollmentPath}/${pending.id}`)).status, 204);
+    assert.equal((await app.call('POST', '/api/profiles/default/select', {})).status, 200);
+    for (const url of [mcpUrl, `${app.base}/mcp/p/${'0'.repeat(32)}`]) {
+      assert.equal((await fetch(url, { redirect: 'manual' })).status, 404);
+      assert.equal((await fetch(metadataUrl(url), { redirect: 'manual' })).status, 404);
+    }
+    const stale = await fetch(state.authUrl!, { redirect: 'manual' });
+    assert.equal(stale.status, 400);
+    assert.equal(((await stale.json()) as { error: string }).error, 'invalid_target');
+    const response = await tokenRequest(app, {
+      resource: mcpUrl,
+      grant_type: 'authorization_code',
+      code,
+      code_verifier: state.verifier!,
+      redirect_uri: callback,
+    });
+    assert.equal(response.status, 400);
+    assert.deepEqual(await oauthGrants(app), []);
+    assert.equal(app.hub.list().length, 1);
   });
 });
 

@@ -3,7 +3,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { getConnInfo } from '@hono/node-server/conninfo';
-import { type ClientMetadataDocumentOptions, createOAuthServer, type PendingView, sqliteStore } from 'hkaimcp/oauth';
+import { type ClientMetadataDocumentOptions, type PendingView, sqliteStore } from 'hkaimcp/oauth';
 import { type Context, Hono, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
@@ -11,12 +11,15 @@ import { MUSE_REQUEST } from '../shared/integrations.js';
 import { escapeHtml } from '../shared/render.js';
 import { SESSION_COOKIE } from './auth.js';
 import { isLoopbackHost } from './config.js';
+import { mcpResources } from './mcpResources.js';
 
-type Profile = { id: string; name: string; enrollment?: 'new' | 'copy' };
+type Profile = { id: string; name: string; enrollment?: 'new' | 'copy'; locked?: boolean };
 
 type WaitingProfile = Profile & { enrollment: 'new' | 'copy'; locked: boolean };
 
 interface ConsentProfiles {
+  path(id: string): string;
+  existing(): Profile[];
   current(c: Context): Profile | null;
   waiting(): WaitingProfile[];
   unlock(id: string, pin: unknown): { ok: true } | { ok: false; error: string };
@@ -25,6 +28,8 @@ interface ConsentProfiles {
 
 class InvalidEnrollment extends Error {}
 
+const pinField =
+  '<label class="pin">프로필 PIN<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required></label>';
 const GRANTS_PER_PROFILE = 25;
 const NONCE = /^[A-Za-z0-9_-]{43}$/;
 
@@ -39,8 +44,8 @@ p,dt,dd{line-height:1.6}dt{color:#d4b9af}dd{margin:0 0 8px}form{display:flex;fle
 .profile-id{display:block;color:#d4b9af;font-variant-numeric:tabular-nums}
 main{min-width:0;word-break:keep-all}p{margin:12px 0}
 .waiting{display:grid;grid-template-columns:minmax(0,1fr);border-top:1px solid #51453f;padding-top:20px}
-.waiting strong{font-size:20px}.waiting label{display:grid;gap:6px;margin:4px 0}
-.waiting input{font:inherit;width:100%;background:#171412;color:inherit;border:1px solid #796d66;border-radius:7px;padding:10px;min-height:44px}
+.waiting strong{font-size:20px}.pin{width:100%;display:grid;gap:6px;margin:4px 0}
+.pin input{font:inherit;width:100%;background:#171412;color:inherit;border:1px solid #796d66;border-radius:7px;padding:10px;min-height:44px}
 .other{background:#39302d;width:100%}a{display:inline-flex;align-items:center;min-height:44px}
 [role=alert]{color:#ffbbac}@media(max-width:440px){body{padding:12px}main{padding:20px}}
 button,a{font:inherit}a{color:#ffbbac}button{color:#fff;background:#a82d23;border:0;border-radius:7px;min-height:44px;padding:8px 14px;cursor:pointer}
@@ -70,42 +75,59 @@ export function createMcpOAuth(db: DatabaseSync, origin: string, profiles: Conse
   // 다른 요청이나 다른 탭에서 바뀐 프로필로 이전 승인 폼을 제출할 수 없게 한다.
   const consentSecret = randomBytes(32);
   // 선택 단계와 승인 단계를 구분하고, 다른 브라우저의 대기를 골라도 현재 프로필은 그대로 둔다.
-  const bindConsent = (c: Context, nonce: string, request: string, current: Profile | null, target: string | null) =>
+  const bindConsent = (c: Context, nonce: string, request: string, current: Profile | null, target: Profile | null) =>
     createHmac('sha256', consentSecret)
-      .update(JSON.stringify([nonce, request, current?.id, target, getCookie(c, SESSION_COOKIE)]))
+      .update(JSON.stringify([nonce, request, current?.id, target?.id, target?.name, target?.enrollment, getCookie(c, SESSION_COOKIE)]))
       .digest('base64url');
 
   const store = sqliteStore(db);
-  const oauth = createOAuthServer({
-    issuer,
-    resource: `${issuer}/mcp`,
-    consentUrl: `${issuer}/oauth/consent`,
-    scopes: {
-      read: '선택한 프로필의 문서, 공고, 지원 기록, 모의면접 문답과 평가, 경력 및 알림 조회',
-      write: '공고·분석·문서·포트폴리오 추가 및 수정, 모의면접 결과 저장, 메모 조회 및 편집, 웹훅 관리',
-      deungyongmun: '선택한 프로필 조회 (이전 버전)',
-    },
-    defaultScopes: ['read', 'write'],
-    tokenPrefix: 'dym',
-    resourceName: '등용문',
-    store: {
-      ...store,
-      saveGrant(grant) {
-        if (!grant.extra?.enrollment) return store.saveGrant(grant);
-        // hkaimcp가 클라이언트, 승인 코드, PKCE를 검증한 후에만 실행된다.
-        // sqliteStore는 동기로 쓰므로 프로필과 최초 연결을 같은 트랜잭션에서 확정한다.
-        if (
-          grant.extra.platform !== 'muse' ||
-          !profiles.complete(grant.subject, () => {
-            if (store.saveGrant(grant) !== undefined) throw new Error('동기식 OAuth 저장소가 필요합니다.');
-          })
-        )
-          throw new InvalidEnrollment();
+  const mcpUrl = (id: string) => issuer + profiles.path(id);
+  const targetFor = (resource: string) => [...profiles.existing(), ...profiles.waiting()].find((item) => mcpUrl(item.id) === resource);
+  const resources = mcpResources(
+    {
+      issuer,
+      consentUrl: `${issuer}/oauth/consent`,
+      scopes: {
+        read: '선택한 프로필의 문서, 공고, 지원 기록, 모의면접 문답과 평가, 경력 및 알림 조회',
+        write: '공고·분석·문서·포트폴리오 추가 및 수정, 모의면접 결과 저장, 메모 조회 및 편집, 웹훅 관리',
+        deungyongmun: '선택한 프로필 조회 (이전 버전)',
       },
+      defaultScopes: ['read', 'write'],
+      tokenPrefix: 'dym',
+      resourceName: '등용문',
+      store: {
+        ...store,
+        saveGrant(grant) {
+          if (grant.resource !== issuer + '/mcp' && grant.resource !== mcpUrl(grant.subject)) throw new InvalidEnrollment();
+          if (!grant.extra?.enrollment) return store.saveGrant(grant);
+          // hkaimcp가 클라이언트, 승인 코드, PKCE를 검증한 후에만 실행된다.
+          // sqliteStore는 동기로 쓰므로 프로필과 최초 연결을 같은 트랜잭션에서 확정한다.
+          if (
+            grant.extra.platform !== 'muse' ||
+            !profiles.complete(grant.subject, () => {
+              if (store.saveGrant(grant) !== undefined) throw new Error('동기식 OAuth 저장소가 필요합니다.');
+            })
+          )
+            throw new InvalidEnrollment();
+        },
+      },
+      // client_id가 HTTPS 주소인 클라이언트(OAuth Client ID Metadata Documents, MCP 2025-11-25)는 등록 없이 그 문서로 확인한다.
+      clientIdMetadataDocuments: clientDocuments ?? true,
     },
-    // client_id가 HTTPS 주소인 클라이언트(OAuth Client ID Metadata Documents, MCP 2025-11-25)는 등록 없이 그 문서로 확인한다.
-    clientIdMetadataDocuments: clientDocuments ?? true,
-  });
+    (path) => targetFor(issuer + path)?.id,
+  );
+  const oauth = resources.shared;
+
+  // 경로에 지정한 프로필은 저장된 인가 요청에서만 결정한다. 삭제·취소 후에는 공통 주소로 돌아가지 않는다.
+  async function pending(id: string) {
+    const request = await oauth.pending(id);
+    if (!request) return;
+    const resource = (await store.getPending(id))?.resource;
+    if (!resource) return;
+    if (resource === issuer + '/mcp') return { request, target: undefined };
+    const target = targetFor(resource);
+    if (target) return { request, target };
+  }
 
   const clientAddress = (c: Context) => {
     try {
@@ -119,7 +141,7 @@ export function createMcpOAuth(db: DatabaseSync, origin: string, profiles: Conse
   const publicRoutes: MiddlewareHandler = async (c, next) => {
     const address = clientAddress(c);
     try {
-      return (await oauth.handle(c.req.raw, address ? { clientAddress: address } : {})) ?? next();
+      return (await resources.handle(c, address)) ?? next();
     } catch (err) {
       if (!(err instanceof InvalidEnrollment)) throw err;
       c.header('Cache-Control', 'no-store');
@@ -139,7 +161,7 @@ export function createMcpOAuth(db: DatabaseSync, origin: string, profiles: Conse
     await next();
   });
 
-  function formFields(c: Context, request: PendingView, current: Profile | null, target: string | null) {
+  function formFields(c: Context, request: PendingView, current: Profile | null, target: Profile | null) {
     const nonce = randomBytes(32).toString('base64url');
     setCookie(c, nonceCookie, bindConsent(c, nonce, request.id, current, target), { ...cookieOptions, maxAge: 600 });
     return `<input type="hidden" name="request" value="${escapeHtml(request.id)}">
@@ -157,7 +179,7 @@ export function createMcpOAuth(db: DatabaseSync, origin: string, profiles: Conse
 ${fields}<input type="hidden" name="enrollment" value="${escapeHtml(profile.id)}">
 <div><strong>${escapeHtml(profile.name)}</strong>${profile.enrollment === 'copy' ? ' · 복사본' : ''}
 <small class="profile-id">프로필 ID ${escapeHtml(profile.id)}</small></div>
-${profile.locked ? '<label>프로필 PIN<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" required></label>' : ''}
+${profile.locked ? pinField : ''}
 <button type="submit" name="decision" value="resume">이어서 연결</button></form>`,
       )
       .join('');
@@ -174,14 +196,15 @@ ${error ? `<p role="alert">${escapeHtml(error)}</p>` : ''}${entries}${local}`,
     );
   }
 
-  async function approval(c: Context, request: PendingView, profile: Profile, current: Profile | null) {
+  async function approval(c: Context, request: PendingView, profile: Profile, current: Profile | null, scoped = false, error?: string) {
     if (profile.enrollment && request.platform !== 'muse') {
       return c.html(page('<p>새 프로필은 Muse에서 연결해 주세요.</p>'), 403);
     }
     if ((await oauth.grants(profile.id)).length >= GRANTS_PER_PROFILE) {
       return c.html(page('<p>연결을 추가하려면 설정에서 기존 OAuth 연결을 해제하세요.</p>'), 409);
     }
-    const fields = formFields(c, request, current, profile.id);
+    const fields = formFields(c, request, current, profile);
+    const requirePin = scoped && profile.id !== current?.id && profile.locked;
     const muse = request.platform === 'muse';
     const who = request.platform === 'grok' ? 'Grok Bot' : muse ? 'Meta Muse' : (request.clientName ?? request.redirectLabel);
     return c.html(
@@ -195,21 +218,25 @@ ${request.redirectKind === 'loopback' ? '<p>이 컴퓨터에서 연결을 시작
 <p>이 앱이 선택한 프로필의 이력서, 경력, 공고, 지원 기록, 모의면접 문답과 평가, 알림을 읽을 수 있습니다. 설정에서 언제든 연결을 해제할 수 있습니다.</p>
 <form method="post" action="/oauth/consent">
 ${fields}
-${profile.id !== current?.id ? `<input type="hidden" name="enrollment" value="${escapeHtml(profile.id)}">` : ''}
+${error ? `<p role="alert">${escapeHtml(error)}</p>` : ''}
+${requirePin ? pinField : ''}
+${!scoped && profile.id !== current?.id ? `<input type="hidden" name="enrollment" value="${escapeHtml(profile.id)}">` : ''}
 ${request.scopes.some(({ name }) => name === 'write') ? '<label><input type="checkbox" name="write" value="1">공고·분석·문서·포트폴리오 추가 및 수정, 모의면접 결과 저장, 메모 조회 및 편집, 웹훅 관리 허용</label>' : ''}
 <button type="submit" name="decision" value="allow">연결 승인</button>
-<button type="submit" name="decision" value="deny">취소</button>
+<button type="submit" name="decision" value="deny" formnovalidate>취소</button>
 </form>`),
     );
   }
 
   consentRoutes.get('/oauth/consent', async (c) => {
-    const request = await oauth.pending(c.req.query('request') ?? '');
-    if (!request) return c.html(page('<p>연결 요청이 만료되었습니다. 클라이언트에서 연결을 다시 시작해 주세요.</p>'), 400);
+    const connection = await pending(c.req.query('request') ?? '');
+    if (!connection) return c.html(page('<p>연결 요청이 만료되었습니다. 클라이언트에서 연결을 다시 시작해 주세요.</p>'), 400);
+    const { request, target } = connection;
     if (!request.scopes.some(({ name }) => name === 'read' || name === 'deungyongmun')) {
       return c.html(page('<p>조회 권한이 필요합니다. 클라이언트에서 read 범위를 포함해 다시 요청하세요.</p>'), 400);
     }
     const current = profiles.current(c);
+    if (target) return approval(c, request, target, current, true);
     const waiting = request.platform === 'muse' ? profiles.waiting().filter((item) => item.id !== current?.id) : [];
     if (!current || (waiting.length && c.req.query('selected') !== '1')) return choose(c, request, current, waiting);
     return approval(c, request, current, current);
@@ -223,12 +250,14 @@ ${request.scopes.some(({ name }) => name === 'write') ? '<label><input type="che
     const decision = body.decision;
     const current = profiles.current(c);
     const expired = () => c.html(page('<p>승인 요청이 만료되었거나 프로필이 바뀌었습니다. 클라이언트에서 다시 연결해 주세요.</p>'), 400);
-    const valid = (target: string | null) => NONCE.test(nonce) && NONCE.test(cookie) && same(bindConsent(c, nonce, requestId, current, target), cookie);
-    const request = await oauth.pending(requestId);
-    if (!request) return expired();
+    const valid = (target: Profile | null) => NONCE.test(nonce) && NONCE.test(cookie) && same(bindConsent(c, nonce, requestId, current, target), cookie);
+    const connection = await pending(requestId);
+    if (!connection) return expired();
+    const { request, target: scoped } = connection;
+    if (scoped && body.enrollment !== undefined) return expired();
 
     if (decision === 'resume' || decision === 'current') {
-      if (!valid(null) || request.platform !== 'muse') return expired();
+      if (scoped || !valid(null) || request.platform !== 'muse') return expired();
       if (decision === 'current') return current ? approval(c, request, current, current) : expired();
       const waiting = profiles.waiting().filter((item) => item.id !== current?.id);
       const target = waiting.find((item) => item.id === body.enrollment);
@@ -238,9 +267,9 @@ ${request.scopes.some(({ name }) => name === 'write') ? '<label><input type="che
       return approval(c, request, target, current);
     }
 
-    const profile = body.enrollment === undefined ? current : request.platform === 'muse' && profiles.waiting().find((item) => item.id === body.enrollment);
-    if (!profile || !valid(profile.id) || (decision !== 'allow' && decision !== 'deny') || (profile.enrollment && request.platform !== 'muse'))
-      return expired();
+    const profile =
+      scoped ?? (body.enrollment === undefined ? current : request.platform === 'muse' && profiles.waiting().find((item) => item.id === body.enrollment));
+    if (!profile || !valid(profile) || (decision !== 'allow' && decision !== 'deny') || (profile.enrollment && request.platform !== 'muse')) return expired();
     const requested = request.scopes.map(({ name }) => name);
     const scopes: string[] = requested.filter((name) => name === 'read' || name === 'deungyongmun');
     if (decision === 'allow' && !scopes.length) return expired();
@@ -248,12 +277,19 @@ ${request.scopes.some(({ name }) => name === 'write') ? '<label><input type="che
       if (body.write !== '1' || !requested.includes('write')) return expired();
       scopes.push('write');
     }
+    if (decision === 'allow' && scoped && scoped.id !== current?.id && scoped.locked) {
+      const check = profiles.unlock(scoped.id, body.pin);
+      if (!check.ok) return approval(c, request, scoped, current, true, check.error);
+    }
     deleteCookie(c, nonceCookie, cookieOptions);
     if (decision === 'allow' && (await oauth.grants(profile.id)).length >= GRANTS_PER_PROFILE) {
       return c.html(page('<p>연결을 추가하려면 설정에서 기존 OAuth 연결을 해제하세요.</p>'), 409);
     }
     // 연결 표시에는 OAuth 서버가 판별한 플랫폼만 쓴다. 읽기·쓰기 권한은 승인한 범위로만 정한다.
-    const extra = request.platform === 'muse' ? { platform: request.platform, ...(profile.enrollment && { enrollment: true }) } : undefined;
+    const extra = {
+      ...(scoped && { profileAddress: true }),
+      ...(request.platform === 'muse' && { platform: request.platform, ...(profile.enrollment && { enrollment: true }) }),
+    };
     const destination = decision === 'allow' ? await oauth.approve(requestId, { subject: profile.id, scopes, extra }) : await oauth.deny(requestId);
     return destination ? c.redirect(destination, 303) : expired();
   });
@@ -262,15 +298,12 @@ ${request.scopes.some(({ name }) => name === 'write') ? '<label><input type="che
     origin: issuer,
     publicRoutes,
     consentRoutes,
-    resourceMetadataUrl: oauth.resourceMetadataUrl,
-    /** 예전 deungyongmun 범위로 승인한 연결은 조회 권한만 가진다. */
-    async authenticate(authorization: string | undefined) {
-      const access = await oauth.authenticate(authorization);
-      return access ? { profile_id: access.subject, id: access.grantId, write: access.scopes.includes('write') } : undefined;
-    },
+    mcpUrl,
+    endpoint: resources.endpoint,
     async grants(profileId: string) {
       return (await oauth.grants(profileId)).map((grant) => ({
         id: grant.id,
+        profileAddress: grant.extra?.profileAddress === true,
         name: grant.clientName ?? grant.redirectLabel,
         host: grant.redirectLabel,
         ...(grant.extra?.platform === 'muse' && { muse: true as const }),

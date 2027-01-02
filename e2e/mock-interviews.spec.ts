@@ -13,7 +13,7 @@ test('Muse에서 모의면접을 저장하면 평가와 질문별 기록이 새�
   await app.dialog.getByLabel('이름').fill('면접 연습');
   const enrollment = page.waitForResponse('**/api/profiles/enrollment');
   await app.dialog.getByRole('button', { name: 'Muse 연결하기' }).click();
-  const { id: profileId } = await (await enrollment).json();
+  const { id: profileId, mcpUrl } = await (await enrollment).json();
   await expect(page.getByRole('heading', { name: 'Muse 연결', exact: true })).toBeVisible();
   const token = await approveMuse(page, profileId, 'write');
   await page.getByText('공고 보기', { exact: true }).click();
@@ -67,7 +67,7 @@ test('Muse에서 모의면접을 저장하면 평가와 질문별 기록이 새�
   const strengths = ['원인을 좁히는 과정이 명확합니다.'];
   const improvements = ['응답 시간의 변화 폭을 수치로 말해 보세요.'];
   const agent = new Client({ name: 'muse-interview-e2e', version: '1' });
-  await agent.connect(new StreamableHTTPClientTransport(new URL('/mcp', page.url()), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
+  await agent.connect(new StreamableHTTPClientTransport(new URL(mcpUrl), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
   try {
     const interview = await agent.callTool({ name: 'get_mock_interview', arguments: { id } });
     expect(interview.isError).toBeFalsy();

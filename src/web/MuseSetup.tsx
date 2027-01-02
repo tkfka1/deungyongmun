@@ -26,8 +26,7 @@ export function MuseSetup({ profile, onExit }: Props) {
   const controller = useRef<AbortController | null>(null);
   const enrolling = 'copy' in profile;
   const grant = !enrolling && status ? latestMuseGrant(status.grants) : undefined;
-  const issuer = enrolling ? profile.issuer : status?.issuer;
-  const url = issuer && new URL('/mcp', issuer).href;
+  const url = enrolling ? profile.mcpUrl : status?.mcpUrl;
   const title = grant ? 'Muse 연결 완료' : 'Muse 연결';
 
   const check = useCallback(
@@ -151,13 +150,9 @@ export function MuseSetup({ profile, onExit }: Props) {
           />
         ) : url ? (
           <>
-            <p>Muse에 이 주소로 OAuth 커넥터를 추가하세요. 저장하려면 읽기와 쓰기 권한을 요청하세요.</p>
+            <p>Muse에 이 프로필 전용 주소를 등록하세요. 경력과 공고를 저장하려면 읽기와 쓰기 권한을 요청하세요.</p>
             <CopyField label="MCP 서버 주소" value={url} action="주소 복사" copied="MCP 서버 주소를 복사했습니다." />
-            {enrolling && (
-              <p className="hk-text-ui hk-text-muted">
-                Muse에서 다시 로그인하면 <strong>{profile.name}</strong>의 ‘이어서 연결’을 누르세요. 15분 안에 승인하고 이 화면으로 돌아오세요.
-              </p>
-            )}
+            {enrolling && <p className="hk-text-ui hk-text-muted">승인 화면에서 프로필 이름과 ID를 확인하세요. 15분 안에 연결한 뒤 이 화면으로 돌아오세요.</p>}
           </>
         ) : status ? (
           <p>

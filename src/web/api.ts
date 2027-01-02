@@ -13,6 +13,7 @@ export type ResumeSummary = Omit<ResumeRecord, 'data'>;
 export type ResumeDetails = ResumeRecord & { hasSubmissionPdf: boolean };
 
 export interface McpOAuthGrant {
+  profileAddress: boolean;
   muse?: true;
   id: string;
   host: string;
@@ -24,6 +25,7 @@ export interface McpOAuthGrant {
 }
 
 export interface McpOAuthStatus {
+  mcpUrl: string | null;
   issuer: string | null;
   grants: McpOAuthGrant[];
 }

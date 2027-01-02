@@ -328,6 +328,9 @@ export class ProfileHub {
             this.db,
             config.mcpOrigin,
             {
+              // 서명용 비밀값은 기본 DB에 유지된다. 이름 변경과 재시작 후에도 주소가 같다.
+              path: (id) => '/mcp/p/' + createHmac('sha256', this.secret).update(`mcp-address:${id}`).digest('hex').slice(0, 32),
+              existing: () => this.list(),
               current: (c) => {
                 const id = this.verify(getCookie(c, PROFILE_COOKIE));
                 const profile = id ? this.row(id) : null;
@@ -344,6 +347,7 @@ export class ProfileHub {
                   locked: !!pinHash,
                 })),
               unlock: (id, pin) => {
+                if (this.row(id)) return this.pinOk(id, pin);
                 const plan = pending().find((candidate) => candidate.id === id);
                 if (!plan) return { ok: false, error: '연결 대기가 끝났습니다.' };
                 // 복사본은 원본과 PIN 시도 횟수를 공유한다.
@@ -355,6 +359,7 @@ export class ProfileHub {
           )
         : null;
     if (oauth) {
+      app.use('/token', bodyLimit({ maxSize: 16 * 1024 }));
       app.use('*', oauth.publicRoutes);
       setInterval(() => void oauth.purge(), 60 * 60_000).unref();
     }
@@ -392,7 +397,7 @@ export class ProfileHub {
         current,
         colors: PROFILE_COLORS,
         ...(museRequired && { museRequired, museAvailable: !!oauth }),
-        ...(entry && oauth && { enrollment: enrollmentView(entry, oauth.origin) }),
+        ...(entry && oauth && { enrollment: enrollmentView(entry, oauth.origin, oauth.mcpUrl(entry.plan.id)) }),
         ...(museSetup && { museSetup }),
       });
     });
@@ -408,7 +413,7 @@ export class ProfileHub {
       if ('error' in plan) return c.json({ error: plan.error }, plan.status);
       const entry = this.enrollments.start(c, plan);
       if (!entry) return c.json({ error: '연결 대기가 많습니다. 잠시 뒤 다시 시도해 주세요.' }, 429);
-      return c.json(enrollmentView(entry, oauth.origin), 202);
+      return c.json(enrollmentView(entry, oauth.origin, oauth.mcpUrl(entry.plan.id)), 202);
     });
 
     api.post('/enrollment/:id/finish', (c) => {
@@ -535,7 +540,11 @@ export class ProfileHub {
       const id = this.verify(getCookie(c, PROFILE_COOKIE));
       if (!id) return c.json({ error: '프로필을 먼저 골라 주세요.', code: 'profile_required' }, 409);
       const grants = oauth ? await oauth.grants(id) : [];
-      return c.json({ issuer: oauth ? config.mcpOrigin : null, grants: grants.map((g) => ({ ...g, lastPoll: mcp.lastPoll(id, `grant:${g.id}`) })) });
+      return c.json({
+        issuer: oauth?.origin ?? null,
+        mcpUrl: oauth?.mcpUrl(id) ?? null,
+        grants: grants.map((g) => ({ ...g, lastPoll: mcp.lastPoll(id, `grant:${g.id}`) })),
+      });
     });
     app.delete('/api/mcp/oauth/:id', async (c) => {
       const profile = this.verify(getCookie(c, PROFILE_COOKIE));

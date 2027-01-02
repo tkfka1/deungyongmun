@@ -86,12 +86,13 @@ export function mcpRoutes(
     if (origin !== undefined && origin !== url.origin) return c.body(null, 403);
     await next();
   });
-  remote.all('/', async (c) => {
+  remote.all('*', async (c) => {
     const token = /^Bearer ([A-Za-z0-9_-]{20,128})$/i.exec(c.req.header('Authorization') ?? '')?.[1];
     const hashed = token?.startsWith('dym_mcp_') ? digest(token) : null;
     const inboundUrl = new URL(c.req.url);
     if (c.req.header('X-Forwarded-Proto') === 'https') inboundUrl.protocol = 'https:';
-    const oauthHere = oauth && inboundUrl.origin === oauth.origin ? oauth : undefined;
+    const oauthHere = oauth && inboundUrl.origin === oauth.origin ? oauth.endpoint(inboundUrl.pathname) : undefined;
+    if (inboundUrl.pathname !== '/mcp' && !oauthHere) return c.notFound();
     const findKey = () =>
       hashed &&
       (db
@@ -103,15 +104,16 @@ export function mcpRoutes(
     `)
         .get(hashed, hashed) as { profile_id: string; id: string; can_write: number } | undefined);
     const key = findKey();
-    const grant = key ? undefined : token ? await oauthHere?.authenticate(c.req.header('Authorization')) : undefined;
+    const access = !key && token ? await oauthHere?.server.authenticate(c.req.header('Authorization')) : undefined;
+    const grant = access && { id: access.grantId, profile_id: access.subject, write: access.scopes.includes('write') };
     const profile = key ? { ...key, kind: 'key', write: key.can_write === 1 } : grant ? { ...grant, kind: 'grant' } : undefined;
     // OAuth 승인이 끝나도 코드 교환 전 프로필이 삭제될 수 있다. 저장소를 열기 전에 반드시 확인한다.
     const owner = profile && db.prepare('SELECT name FROM profiles WHERE id = ?').get(profile.profile_id);
-    if (!profile || !owner) {
+    if (!profile || !owner || (oauthHere?.profileId && profile.profile_id !== oauthHere.profileId)) {
       // RFC 6750: a token was sent but not accepted, so the client should refresh it or sign in again.
       const invalid = c.req.header('Authorization') ? ', error="invalid_token"' : '';
       const challenge = oauthHere
-        ? `Bearer realm="Deungyongmun", resource_metadata="${oauthHere.resourceMetadataUrl}"${invalid}`
+        ? `Bearer realm="Deungyongmun", resource_metadata="${oauthHere.server.resourceMetadataUrl}"${invalid}`
         : `Bearer realm="Deungyongmun"${invalid}`;
       return c.json({ error: 'MCP 인증이 필요합니다.' }, 401, { 'WWW-Authenticate': challenge });
     }

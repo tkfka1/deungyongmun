@@ -84,11 +84,13 @@ test('에이전트 설정은 현재 프로필의 Muse 연결, 요청 예시, 승
   await expect(prompt).toHaveValue(/30분.*list_unread_activity/);
 
   const createdAt = '2026-01-01T00:00:00Z';
+  const mcpUrl = 'https://dym.example.org/mcp/p/0123456789abcdef0123456789abcdef';
   await page.route('**/api/mcp/oauth', async (route) => {
     expect(route.request().headers()['x-dym-profile']).toBe('default');
     await route.fulfill({
       json: {
         issuer: 'https://dym.example.org',
+        mcpUrl,
         grants: [
           { id: 'reader', name: '조회용', host: 'reader.example.org', write: false, createdAt },
           { id: 'editor', name: '편집용', host: 'editor.example.org', write: true, createdAt, lastPoll: createdAt },
@@ -97,7 +99,7 @@ test('에이전트 설정은 현재 프로필의 Muse 연결, 요청 예시, 승
     });
   });
   await panel.getByRole('button', { name: 'OAuth 연결 새로고침' }).click();
-  await expect(panel.getByLabel('OAuth 서버 주소')).toHaveValue('https://dym.example.org/mcp');
+  await expect(panel.getByLabel('OAuth 서버 주소')).toHaveValue(mcpUrl);
   const grants = panel.getByRole('list', { name: '승인된 OAuth 연결' });
   await expect(grants.getByRole('listitem').filter({ hasText: 'reader.example.org' })).toContainText('읽기 전용');
   await expect(grants.getByRole('listitem').filter({ hasText: 'editor.example.org' })).toContainText('읽기 및 수정');

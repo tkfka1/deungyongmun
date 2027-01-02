@@ -42,6 +42,7 @@ async function enroll(app: App, pin?: string) {
   const enrollment = await response.json();
   expect(enrollment).toMatchObject({ name: '신규 지원자', color: 'jade', issuer: new URL(page.url()).origin, copy: false });
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(['Muse 연결']);
+  await expect(page.getByLabel('MCP 서버 주소')).toHaveValue(enrollment.mcpUrl);
   await expect(page.getByRole('main')).toContainText('신규 지원자');
   await expect(page.getByRole('main')).toContainText(enrollment.id);
   await expect(page.getByRole('button', { name: /나중에 연결|공고 보기|포트폴리오 열기/ })).toHaveCount(0);
@@ -105,6 +106,7 @@ test('Muse에서 먼저 연결을 요청하고 새 프로필을 추가하면 같
   await approveMuse(
     page,
     {
+      shared: true,
       async prepare(consent) {
         const request = new URL(consent.url()).searchParams.get('request');
         expect(request).toBeTruthy();
@@ -132,39 +134,59 @@ test.describe('휴대폰과 Muse 앱이 서로 다른 브라우저를 사용할 
   const { viewport, isMobile, hasTouch, userAgent } = devices['Pixel 7']!;
   test.use({ viewport, isMobile, hasTouch, userAgent });
 
-  for (const pin of [undefined, '2468']) {
-    test(`Muse에서 다시 로그인해 ${pin ? 'PIN을 건 ' : ''}프로필 생성을 이어서 승인하면 휴대폰에서 완료된다`, async ({ app, page, browser, baseURL }) => {
+  for (const { title, shared, pin, preselected } of [
+    { title: '공통 주소에서 만들던 프로필을 선택한다', shared: true },
+    { title: '공통 주소에서 PIN을 확인한 뒤 만들던 프로필을 선택한다', shared: true, pin: '2468' },
+    { title: '전용 주소로 로그인하면 해당 프로필만 바로 승인할 수 있다', pin: '2468' },
+    { title: '다른 프로필이 열려 있어도 전용 주소의 프로필에만 연결한다', preselected: true },
+  ]) {
+    test(title, async ({ app, page, browser, baseURL }) => {
       const id = await enroll(app, pin);
+      const server = await page.getByLabel('MCP 서버 주소').inputValue();
       const muse = await browser.newContext({ ...devices['Pixel 7'], baseURL });
       try {
-        await approveMuse(
+        if (preselected) {
+          await expect(await muse.request.post('/login', { form: { username: 'e2e', password: 'local-test-only' } })).toBeOK();
+          await expect(await muse.request.post('/api/profiles/default/select', { data: {} })).toBeOK();
+        }
+        const token = await approveMuse(
           page,
           {
+            shared,
             context: muse,
             async prepare(consent) {
-              await expect(consent.getByRole('heading', { name: '등용문 로그인' })).toBeVisible();
-              await expect(consent.getByText('신규 지원자')).toHaveCount(0);
-              await consent.getByLabel('아이디').fill('e2e');
-              await consent.getByLabel('비밀번호').fill('local-test-only');
-              await consent.getByRole('button', { name: '로그인' }).click();
+              if (!preselected) {
+                await expect(consent.getByRole('heading', { name: '등용문 로그인' })).toBeVisible();
+                await expect(consent.getByText('신규 지원자')).toHaveCount(0);
+                await consent.getByLabel('아이디').fill('e2e');
+                await consent.getByLabel('비밀번호').fill('local-test-only');
+                await consent.getByRole('button', { name: '로그인' }).click();
+              }
               await expect(consent).toHaveURL(/\/oauth\/consent\?request=/);
-              const form = consent.locator('form').filter({ hasText: '신규 지원자' });
-              const resume = form.getByRole('button', { name: '이어서 연결' });
-              await expect(resume).toBeVisible();
+              const resume = consent.getByRole('button', { name: '이어서 연결' });
+              const approve = consent.getByRole('button', { name: '연결 승인' });
+              await expect(shared ? resume : approve).toBeVisible();
+              await expect(consent.getByRole('main')).toContainText('신규 지원자');
+              if (!shared) {
+                await expect(resume).toHaveCount(0);
+                await expect(consent.getByRole('link', { name: /프로필 선택/ })).toHaveCount(0);
+                await expect(consent.getByRole('main')).not.toContainText('프로필 ID default');
+              }
               expect(await consent.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
               if (pin) {
-                await form.getByLabel('프로필 PIN').fill('0000');
-                await resume.click();
+                const field = consent.getByLabel('프로필 PIN');
+                await field.fill('0000');
+                await (shared ? resume : approve).click();
                 await expect(consent.getByRole('main')).toContainText('PIN이 맞지 않습니다');
-                await expect(consent.getByRole('button', { name: '연결 승인' })).toHaveCount(0);
-                await form.getByLabel('프로필 PIN').fill(pin);
+                if (shared) await expect(approve).toHaveCount(0);
+                await field.fill(pin);
               }
-              await resume.click();
-              await expect(consent.getByRole('button', { name: '연결 승인' })).toBeVisible();
+              if (shared) await resume.click();
+              await expect(approve).toBeVisible();
               await expect(consent.getByRole('main')).toContainText('신규 지원자');
               // Muse는 승인만 진행한다. 가입을 끝내는 권한은 처음 시작한 브라우저에 남는다.
               const other = await (await muse.request.get('/api/profiles')).json();
-              expect(other.current).toBeNull();
+              expect(other.current).toBe(preselected ? 'default' : null);
               expect(other.enrollment).toBeUndefined();
               return id;
             },
@@ -176,6 +198,15 @@ test.describe('휴대폰과 Muse 앱이 서로 다른 브라우저를 사용할 
         const phone = await (await page.request.get('/api/profiles')).json();
         expect(phone.current).toBe(id);
         expect(phone.profiles).toMatchObject([{ id: 'default' }, { id, name: '신규 지원자', color: 'jade', locked: !!pin }]);
+        if (preselected) {
+          const other = await (await muse.request.get('/api/mcp/oauth')).json();
+          expect(other.grants).toHaveLength(0);
+          expect(other.mcpUrl).not.toBe(server);
+          const headers = { Authorization: `Bearer ${token}` };
+          expect((await muse.request.get(server, { headers })).status()).toBe(405);
+          expect((await muse.request.get(other.mcpUrl, { headers })).status()).toBe(401);
+          expect((await muse.request.get('/mcp', { headers })).status()).toBe(401);
+        }
       } finally {
         await muse.close();
       }
@@ -190,8 +221,7 @@ for (const write of [false, true]) {
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
     const read = () => page.evaluate(() => navigator.clipboard.readText());
     const id = await enroll(app);
-    const server = new URL('/mcp', page.url()).href;
-    await expect(page.getByLabel('MCP 서버 주소')).toHaveValue(server);
+    const server = await page.getByLabel('MCP 서버 주소').inputValue();
     await expect(page.getByRole('link', { name: 'Muse 열기' })).toHaveAttribute('href', 'https://muse.ai/');
     await app.expectAccessible();
     if (!write) expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
@@ -206,6 +236,7 @@ for (const write of [false, true]) {
     expect(response.request().postDataJSON()).toEqual({});
     expect(await response.json()).toMatchObject({ connected: true });
     expect((await grants).headers()['x-dym-profile']).toBe(id);
+    expect((await (await page.request.get('/api/mcp/oauth')).json()).mcpUrl).toBe(server);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(['Muse 연결 완료']);
     await expect(page.getByRole('main')).toContainText(permission);
     const state = await (await page.request.get('/api/profiles')).json();
@@ -224,6 +255,8 @@ for (const write of [false, true]) {
     else await finish(page, id, '공고 보기', '공고');
     await page.reload();
     await expect(page.getByRole('heading', { level: 1, name: write ? '포트폴리오' : '공고', exact: true })).toBeVisible();
+    await page.goto('/#/settings');
+    await expect(page.getByLabel('OAuth 서버 주소')).toHaveValue(server);
   });
 }
 

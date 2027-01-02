@@ -80,7 +80,7 @@ export class ProfileEnrollments {
   }
 }
 
-export function enrollmentView({ plan }: Enrollment, issuer: string) {
+export function enrollmentView({ plan }: Enrollment, issuer: string, mcpUrl: string) {
   const { id, name, color, sourceId } = plan;
-  return { id, name, color, issuer, copy: !!sourceId };
+  return { id, name, color, issuer, mcpUrl, copy: !!sourceId };
 }

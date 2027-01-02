@@ -33,14 +33,14 @@ function Connection({ oauth }: { oauth: McpOAuthStatus | null }) {
         <a href={href('settings')}>MCP 연결 설정</a>
       </div>
       {!canWrite &&
-        (oauth.issuer ? (
+        (oauth.mcpUrl ? (
           <>
             <p>
               {grants.length
-                ? '기존 연결을 해제한 뒤 수정 권한을 허용해 다시 연결하세요.'
+                ? '이 프로필 전용 주소로 다시 연결하고 수정 권한을 허용하세요.'
                 : 'Muse의 맞춤 커넥터에 이 주소를 등록하고 승인 화면에서 수정 권한을 선택하세요.'}
             </p>
-            <CopyField label="MCP 서버 주소" value={new URL('/mcp', oauth.issuer).href} action="주소 복사" copied="MCP 주소를 복사했습니다." />
+            <CopyField label="MCP 서버 주소" value={oauth.mcpUrl} action="주소 복사" copied="MCP 주소를 복사했습니다." />
           </>
         ) : (
           <p>결과를 저장하려면 이 서버에 Muse 연결 설정이 필요합니다.</p>

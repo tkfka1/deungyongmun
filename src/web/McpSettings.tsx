@@ -22,7 +22,7 @@ export function McpSettings({ profile }: { profile: Profile }) {
   const [client, setClient] = useState<Client>(agentMode ? 'muse' : 'codex');
   const [write, setWrite] = useState(false);
   const oauthClient = client === 'muse' || client === 'oauth';
-  const url = new URL('/mcp', window.location.origin).href;
+  const [url, setUrl] = useState<string>();
   const codexCommand = `codex mcp add deungyongmun --url ${url} --bearer-token-env-var DYM_MCP_TOKEN`;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: loadAttempt starts a new request after a load failure.
@@ -31,9 +31,12 @@ export function McpSettings({ profile }: { profile: Profile }) {
     let active = true;
     setError('');
     setKeys(undefined);
-    void api.mcpKeys(profile.id).then(
-      (items) => {
-        if (active) setKeys(items);
+    setUrl(undefined);
+    void Promise.all([api.mcpKeys(profile.id), api.mcpOAuth(profile.id)]).then(
+      ([items, oauth]) => {
+        if (!active) return;
+        setKeys(items);
+        setUrl(oauth.mcpUrl ?? new URL('/mcp', window.location.origin).href);
       },
       (err: Error) => {
         if (active) setError(err.message);
@@ -116,13 +119,13 @@ export function McpSettings({ profile }: { profile: Profile }) {
             </button>
           ))}
         </div>
-        {!oauthClient && <CopyField label="서버 주소" value={url} action="주소 복사" copied="서버 주소를 복사했습니다." />}
+        {!oauthClient && url && <CopyField label="서버 주소" value={url} action="주소 복사" copied="서버 주소를 복사했습니다." />}
         {client === 'codex' ? (
           <>
             <p className="hk-text-ui hk-text-muted">
               아래에서 클라이언트 키를 발급하고 Codex를 실행할 터미널의 <code>DYM_MCP_TOKEN</code> 환경 변수에 설정하세요.
             </p>
-            <CopyField label="Codex 등록 명령" value={codexCommand} action="명령 복사" copied="Codex 등록 명령을 복사했습니다." multiline />
+            {url && <CopyField label="Codex 등록 명령" value={codexCommand} action="명령 복사" copied="Codex 등록 명령을 복사했습니다." multiline />}
           </>
         ) : oauthClient ? (
           <McpOAuthSettings profile={profile} muse={client === 'muse'} />

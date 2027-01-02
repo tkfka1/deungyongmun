@@ -12,6 +12,7 @@ export interface Profile {
 
 export interface MuseEnrollment extends Pick<Profile, 'id' | 'name' | 'color'> {
   issuer: string;
+  mcpUrl: string;
   copy: boolean;
 }
 

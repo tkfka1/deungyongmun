@@ -146,13 +146,13 @@ export function McpOAuthSettings({ profile, muse }: { profile: Profile; muse: bo
       <h4 className="hk-label" id="s-mcp-oauth">
         {muse ? 'Muse 맞춤 커넥터 설정' : 'OAuth 연결 설정'}
       </h4>
-      {status?.issuer ? (
+      {status?.mcpUrl ? (
         <>
-          <CopyField label="OAuth 서버 주소" value={new URL('/mcp', status.issuer).href} action="주소 복사" copied="OAuth 서버 주소를 복사했습니다." />
+          <CopyField label="OAuth 서버 주소" value={status.mcpUrl} action="주소 복사" copied="OAuth 서버 주소를 복사했습니다." />
           <ol className="hk-text-ui dym-connection-steps">
             <li>
               {muse
-                ? 'Muse에서 맞춤 커넥터를 추가하고 위 주소를 붙여 넣습니다.'
+                ? 'Muse에서 맞춤 커넥터를 추가하고 이 프로필 전용 주소를 붙여 넣습니다.'
                 : '앱의 MCP 설정에 위 주소를 등록합니다. OpenAI dots에서는 ChatGPT 맞춤 MCP 앱을 사용합니다.'}
             </li>
             <li>OAuth 인증을 선택하고 등용문 승인 화면에서 프로필이 「{profile.name}」인지 확인합니다.</li>
@@ -171,7 +171,7 @@ export function McpOAuthSettings({ profile, muse }: { profile: Profile; muse: bo
       <p className="hk-text-ui hk-text-muted">
         {muse ? 'Muse 서버' : '연결할 앱'}에서 등용문의 HTTPS 주소에 접근할 수 있어야 합니다. 내부망 전용 주소라면 연결이 제한될 수 있습니다.
       </p>
-      {status?.issuer && (
+      {status?.mcpUrl && (
         <div className="hk-stack dym-connection-guide">
           <h4 className="hk-label">이 프로필의 OAuth 연결</h4>
           {status.grants.length > 0 ? (
@@ -182,7 +182,8 @@ export function McpOAuthSettings({ profile, muse }: { profile: Profile; muse: bo
                     <span className="hk-list__title dym-connection-wrap">{grant.name}</span>
                     {grant.host && grant.host !== grant.name && <span className="hk-list__meta">{grant.host}</span>}
                     <span className="hk-list__meta">
-                      {grant.write ? '읽기 및 수정' : '읽기 전용'} · 승인일 <time dateTime={grant.createdAt}>{date.format(new Date(grant.createdAt))}</time>
+                      {grant.profileAddress ? '프로필 전용 주소' : '기존 공통 주소'} · {grant.write ? '읽기 및 수정' : '읽기 전용'} · 승인일{' '}
+                      <time dateTime={grant.createdAt}>{date.format(new Date(grant.createdAt))}</time>
                       {grant.lastPoll && (
                         <>
                           {' · 정기 확인 '}

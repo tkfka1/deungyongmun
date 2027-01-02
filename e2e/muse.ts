@@ -8,11 +8,19 @@ export async function signIn(page: Page) {
 
 export async function approveMuse(
   page: Page,
-  target: string | { context?: BrowserContext; prepare: (consent: Page) => Promise<string> },
+  target: string | { shared?: boolean; context?: BrowserContext; prepare: (consent: Page) => Promise<string> },
   mode: 'read' | 'write' | 'impostor',
 ) {
-  const base = new URL((await page.request.get('/api/profiles')).url()).origin;
-  const serverUrl = `${base}/mcp`;
+  const profiles = await page.request.get('/api/profiles');
+  const base = new URL(profiles.url()).origin;
+  const shared = typeof target !== 'string' && target.shared;
+  const serverUrl: string = shared ? `${base}/mcp` : (await profiles.json()).enrollment.mcpUrl;
+  if (!shared) {
+    const endpoint = new URL(serverUrl);
+    expect(endpoint.origin).toBe(base);
+    expect(endpoint.pathname).toMatch(/^\/mcp\/p\/[a-f0-9]{32}$/);
+    expect(serverUrl).toBe(`${base}${endpoint.pathname}`);
+  }
   const host = mode === 'impostor' ? 'other.example.org' : 'connectors.muse.ai';
   // e2e/server.ts의 MUSE_CALLBACK과 같다. 서버와 다른 루프백 포트라야 hkaimcp가 허용한다.
   const callback = `http://127.0.0.1:${Number(new URL(base).port) + 1}/callback`;
@@ -41,6 +49,7 @@ export async function approveMuse(
     codeVerifier: () => verifier,
   };
   expect(await auth(provider, { serverUrl })).toBe('REDIRECT');
+  expect(new URL(url).searchParams.get('resource')).toBe(serverUrl);
   // 승인 뒤 브라우저는 Muse 응답 주소로 간다. e2e/server.ts가 그 포트에서 'OK'로 답한다.
   const context = typeof target === 'string' ? page.context() : (target.context ?? page.context());
   const consent = await context.newPage();
