@@ -112,12 +112,13 @@ test('Muse에서 먼저 연결을 요청하고 새 프로필을 추가하면 같
         await consent.getByRole('button', { name: '프로필 추가' }).click();
         const dialog = consent.getByRole('dialog');
         await dialog.getByLabel('이름').fill('Muse에서 시작');
-        const pending = consent.waitForResponse('**/api/profiles/enrollment');
         await dialog.getByRole('button', { name: 'Muse 연결하기' }).click();
-        const { id } = await (await pending).json();
         await expect(consent).toHaveURL((url) => url.pathname === '/oauth/consent' && url.searchParams.get('request') === request);
         await expect(consent.getByRole('main')).toContainText('Muse에서 시작');
-        return id;
+        // 승인 화면으로 이동하면 Chromium이 이전 화면의 응답 본문을 버릴 수 있다.
+        const state = await (await consent.request.get('/api/profiles')).json();
+        expect(state.enrollment).toMatchObject({ name: 'Muse에서 시작', id: expect.any(String) });
+        return state.enrollment.id;
       },
     },
     'read',
